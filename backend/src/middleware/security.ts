@@ -24,10 +24,23 @@ export function corsOptions(allowedOrigins: readonly string[]): CorsOptions {
 }
 
 /** Global /api limit (PRD §8): 100 requests per minute per IP. */
-export function apiRateLimiter() {
+export function apiRateLimiter(limit = 100) {
+  return perMinuteLimiter(limit);
+}
+
+/**
+ * Auth limit (PRD §8): 10 requests per minute per IP on /api/v1/auth and the platform login.
+ * Every request counts, successful ones too: forgot-password always answers 200, so skipping
+ * successes would leave it unlimited.
+ */
+export function authRateLimiter(limit = 10) {
+  return perMinuteLimiter(limit);
+}
+
+function perMinuteLimiter(limit: number) {
   return rateLimit({
     windowMs: 60_000,
-    limit: 100,
+    limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     handler: (_req, res) => {

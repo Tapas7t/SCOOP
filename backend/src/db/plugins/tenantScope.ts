@@ -59,12 +59,26 @@ function sameId(a: unknown, b: Types.ObjectId): boolean {
   return (a instanceof Types.ObjectId || typeof a === 'string') && b.equals(a);
 }
 
-export function tenantScope(schema: Schema): void {
+export interface TenantScopeOptions {
+  /**
+   * Default true. false only for collections that also hold platform-level records with no
+   * tenant (audit log). Queries in a tenant context still filter by tenantId, so tenants never
+   * see those records; unscoped creates may leave tenantId null.
+   */
+  tenantIdRequired?: boolean;
+}
+
+/** A model's attributes plus the tenantId the plugin adds (InferSchemaType can't see it). */
+export type WithTenant<T> = T & { tenantId: Types.ObjectId };
+
+export function tenantScope(schema: Schema, options: TenantScopeOptions = {}): void {
+  const required = options.tenantIdRequired ?? true;
   schema.add({
     tenantId: {
       type: Schema.Types.ObjectId,
       ref: 'Tenant',
-      required: true,
+      required,
+      ...(required ? {} : { default: null }),
       index: true,
       immutable: true,
     },

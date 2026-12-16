@@ -1,11 +1,9 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { createApp } from './app.js';
-
-const ALLOWED_ORIGIN = 'http://localhost:5173';
+import { ALLOWED_ORIGIN, createTestApp } from './test/testApp.js';
 
 function makeApp(isDatabaseReady = () => false) {
-  return createApp({ nodeEnv: 'test', corsOrigins: [ALLOWED_ORIGIN], isDatabaseReady });
+  return createTestApp({ isDatabaseReady }).app;
 }
 
 describe('health routes', () => {

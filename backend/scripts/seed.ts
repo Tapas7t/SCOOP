@@ -1,19 +1,24 @@
 // `npm run db:seed`: demo data for development. Idempotent (upserts by slug / email), so it is
 // safe to run any number of times. Refuses to run when NODE_ENV=production.
 //
-// Passwords: seeded users get a placeholder that is NOT a valid bcrypt hash, so nobody can log
-// in as them until the auth step adds a way to set a password.
+// Passwords: every demo user gets the known dev password below (bcrypt-hashed in the database).
+// It is printed only when NODE_ENV=development. Users seeded before auth existed (placeholder
+// hash) are upgraded; a demo user whose password was changed since is left alone.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { connectDatabase, describeDbError, disconnectDatabase } from '../src/config/db.js';
 import { formatEnvProblems, parseEnv } from '../src/config/envSchema.js';
 import { runWithTenant } from '../src/db/tenantContext.js';
+import { hashPassword } from '../src/modules/auth/password.js';
 import { Tenant } from '../src/modules/tenants/tenant.model.js';
 import { User } from '../src/modules/users/user.model.js';
 import type { UserRole } from '../src/modules/users/user.roles.js';
 import { configureLogger } from '../src/utils/logger.js';
 
-const PLACEHOLDER_PASSWORD_HASH = '!seed-placeholder:not-a-bcrypt-hash:login-disabled';
+/** Dev-only demo password. The seed refuses to run in production. */
+const DEV_PASSWORD = 'scoop-dev-password';
+/** Written by the Step 0.4 seed; replaced with the dev password hash on the next run. */
+const LEGACY_PLACEHOLDER_HASH = '!seed-placeholder:not-a-bcrypt-hash:login-disabled';
 
 interface SeedUser {
   name: string;
@@ -67,6 +72,7 @@ try {
   await connectDatabase({ uri: env.MONGODB_URI, dnsServers: env.DNS_SERVERS });
   // Build indexes (unique slug / email) before upserting, so a re-run can't create duplicates.
   await Promise.all([Tenant.init(), User.init()]);
+  const devPasswordHash = await hashPassword(DEV_PASSWORD);
 
   for (const demo of DEMO_TENANTS) {
     const tenantResult = await Tenant.updateOne(
@@ -90,13 +96,17 @@ try {
                 role: user.role,
                 status: 'active',
                 availability: 'available',
-                passwordHash: PLACEHOLDER_PASSWORD_HASH,
+                passwordHash: devPasswordHash,
               },
             },
             { upsert: true, runValidators: true },
           );
           createdUsers += result.upsertedCount;
         }
+        await User.updateMany(
+          { email: { $in: demo.users.map((u) => u.email) }, passwordHash: LEGACY_PLACEHOLDER_HASH },
+          { $set: { passwordHash: devPasswordHash } },
+        );
         const agents = await User.countDocuments({ role: 'agent' });
         await Tenant.updateOne({ _id: tenant._id }, { $set: { 'usage.agents': agents } });
       },
@@ -109,6 +119,13 @@ try {
     );
   }
   console.log('Seed complete.');
+  if (env.NODE_ENV === 'development') {
+    console.log(`\nDev password for every demo user: ${DEV_PASSWORD}`);
+    for (const demo of DEMO_TENANTS) {
+      console.log(`  ${demo.name}:`);
+      for (const user of demo.users) console.log(`    ${user.role.padEnd(5)}  ${user.email}`);
+    }
+  }
 } catch (error) {
   console.log('Seed failed:', JSON.stringify(describeDbError(error)));
   process.exitCode = 1;

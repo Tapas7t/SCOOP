@@ -62,12 +62,13 @@ export const envSchema = z
     CORS_ORIGINS: originList,
 
     // ── JWT ─────────────────────────────────────────────────────────────
-    // TODO(auth step): make the three secrets required once auth is built.
-    JWT_ACCESS_SECRET: secret(64).optional(),
-    JWT_REFRESH_SECRET: secret(64).optional(),
+    // Three different secrets, 64+ chars each (blueprint Section 6).
+    // JWT_REFRESH_SECRET is reserved: refresh tokens are opaque random values stored hashed.
+    JWT_ACCESS_SECRET: secret(64),
+    JWT_REFRESH_SECRET: secret(64),
     JWT_ACCESS_EXPIRES_IN: duration.default('15m'),
     JWT_REFRESH_EXPIRES_IN: duration.default('7d'),
-    PLATFORM_JWT_SECRET: secret(64).optional(),
+    PLATFORM_JWT_SECRET: secret(64),
 
     // ── Google OAuth ────────────────────────────────────────────────────
     // TODO(auth step): optional by design (Google login is enabled only when all three are set).
@@ -76,14 +77,12 @@ export const envSchema = z
     GOOGLE_CALLBACK_URL: httpUrl.optional(),
 
     // ── Encryption ──────────────────────────────────────────────────────
-    // TODO(auth step): required once third-party tokens are stored.
-    ENCRYPTION_KEY: z
-      .string()
-      .regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hex characters (32 bytes)')
-      .optional(),
+    // AES-256-GCM key for third-party tokens (e.g. Google OAuth).
+    ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hex characters (32 bytes)'),
 
     // ── Email ───────────────────────────────────────────────────────────
-    // TODO(invites step): required once invite / reset emails are sent.
+    // Optional in development: without SMTP_HOST, invite / reset links are logged instead
+    // of emailed. Required in production (checked below).
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
     SMTP_USER: z.string().optional(),
@@ -116,27 +115,22 @@ export const envSchema = z
   })
   .superRefine((env, ctx) => {
     const secrets = [
+      ['JWT_ACCESS_SECRET', env.JWT_ACCESS_SECRET],
       ['JWT_REFRESH_SECRET', env.JWT_REFRESH_SECRET],
       ['PLATFORM_JWT_SECRET', env.PLATFORM_JWT_SECRET],
     ] as const;
-    for (const [name, value] of secrets) {
-      if (value !== undefined && value === env.JWT_ACCESS_SECRET) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [name],
-          message: 'must differ from JWT_ACCESS_SECRET',
-        });
+    secrets.forEach(([name, value], i) => {
+      const earlier = secrets.slice(0, i).find(([, other]) => other === value);
+      if (earlier) {
+        ctx.addIssue({ code: 'custom', path: [name], message: `must differ from ${earlier[0]}` });
       }
-    }
-    if (
-      env.PLATFORM_JWT_SECRET !== undefined &&
-      env.PLATFORM_JWT_SECRET === env.JWT_REFRESH_SECRET
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['PLATFORM_JWT_SECRET'],
-        message: 'must differ from JWT_REFRESH_SECRET',
-      });
+    });
+    if (env.NODE_ENV === 'production') {
+      for (const name of ['SMTP_HOST', 'EMAIL_FROM'] as const) {
+        if (env[name] === undefined) {
+          ctx.addIssue({ code: 'custom', path: [name], message: 'is required in production' });
+        }
+      }
     }
   });
 

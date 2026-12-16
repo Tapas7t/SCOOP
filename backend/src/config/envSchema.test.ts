@@ -7,6 +7,10 @@ const valid = {
   MONGODB_URI: 'mongodb+srv://user:pw@cluster0.example.net/scoop?retryWrites=true',
   CLIENT_URL: 'http://localhost:5173',
   CORS_ORIGINS: 'http://localhost:5173',
+  JWT_ACCESS_SECRET: 'a'.repeat(64),
+  JWT_REFRESH_SECRET: 'b'.repeat(64),
+  PLATFORM_JWT_SECRET: 'c'.repeat(64),
+  ENCRYPTION_KEY: 'd'.repeat(64),
 };
 
 describe('parseEnv', () => {
@@ -65,10 +69,35 @@ describe('parseEnv', () => {
   });
 
   it('rejects identical JWT secrets', () => {
-    const same = 'a'.repeat(64);
-    const result = parseEnv({ ...valid, JWT_ACCESS_SECRET: same, JWT_REFRESH_SECRET: same });
+    const same = 'e'.repeat(64);
+    const result = parseEnv({ ...valid, JWT_ACCESS_SECRET: same, PLATFORM_JWT_SECRET: same });
     expect(result.success).toBe(false);
     if (result.success) return;
-    expect(result.problems[0]?.name).toBe('JWT_REFRESH_SECRET');
+    expect(result.problems).toEqual([
+      { name: 'PLATFORM_JWT_SECRET', kind: 'invalid', rule: 'must differ from JWT_ACCESS_SECRET' },
+    ]);
+  });
+
+  it('requires the secrets and ENCRYPTION_KEY', () => {
+    const result = parseEnv({
+      MONGODB_URI: valid.MONGODB_URI,
+      CLIENT_URL: valid.CLIENT_URL,
+      CORS_ORIGINS: valid.CORS_ORIGINS,
+    });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.problems.map((p) => p.name).sort()).toEqual([
+      'ENCRYPTION_KEY',
+      'JWT_ACCESS_SECRET',
+      'JWT_REFRESH_SECRET',
+      'PLATFORM_JWT_SECRET',
+    ]);
+  });
+
+  it('requires SMTP_HOST and EMAIL_FROM only in production', () => {
+    const result = parseEnv({ ...valid, NODE_ENV: 'production' });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.problems.map((p) => p.name).sort()).toEqual(['EMAIL_FROM', 'SMTP_HOST']);
   });
 });

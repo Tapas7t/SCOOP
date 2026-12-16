@@ -1,0 +1,389 @@
+// Tenant-user authentication (PRD AUTH-2..AUTH-9).
+//
+// Cross-tenant lookups (by email or by token hash) run in withoutTenantScope with a reason;
+// everything after the lookup runs in runWithTenant for the user's own tenant.
+import type { Types } from 'mongoose';
+import { runWithTenant, type TenantContext, withoutTenantScope } from '../../db/tenantContext.js';
+import { inviteEmail, passwordResetEmail } from '../../services/emailTemplates.js';
+import { AppError } from '../../utils/AppError.js';
+import { assertTenantResource } from '../../utils/assertTenantResource.js';
+import { durationToMs } from '../../utils/duration.js';
+import { logger } from '../../utils/logger.js';
+import { Tenant } from '../tenants/tenant.model.js';
+import { User, type UserDocument } from '../users/user.model.js';
+import type { UserRole } from '../users/user.roles.js';
+import { type AuthDeps, LOCKOUT_MS, MAX_FAILED_LOGINS } from './auth.config.js';
+import { Invite, INVITE_TTL_HOURS } from './invite.model.js';
+import { hashPassword, verifyPassword } from './password.js';
+import { PASSWORD_RESET_TTL_MINUTES, PasswordReset } from './passwordReset.model.js';
+import { MAX_PREVIOUS_TOKEN_HASHES, Session } from './session.model.js';
+import { generateToken, hashToken, signTenantAccessToken } from './tokens.js';
+
+export interface RequestMeta {
+  ip: string | null;
+  userAgent: string | null;
+}
+
+/** The authenticated caller, from a verified tenant access token. */
+export interface AuthContext {
+  userId: string;
+  tenantId: string;
+  role: UserRole;
+  sessionId: string;
+}
+
+export interface IssuedTokens {
+  accessToken: string;
+  /** Access token lifetime in seconds. */
+  expiresIn: number;
+  refreshToken: string;
+}
+
+export interface SessionView {
+  id: string;
+  userAgent: string | null;
+  ip: string | null;
+  createdAt: Date;
+  lastUsedAt: Date;
+  expiresAt: Date;
+  current: boolean;
+}
+
+// Generic messages: never say whether an email exists or which check failed.
+const invalidCredentials = () =>
+  new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+const accountLocked = () =>
+  new AppError(423, 'ACCOUNT_LOCKED', 'Too many failed login attempts. Try again in 15 minutes.');
+const refreshInvalid = () =>
+  new AppError(401, 'REFRESH_TOKEN_INVALID', 'Session expired. Please log in again.');
+const tenantSuspended = () =>
+  new AppError(403, 'TENANT_SUSPENDED', 'This business account is suspended. Contact support.');
+const linkInvalid = () =>
+  new AppError(400, 'INVALID_REQUEST', 'This link is invalid or has expired');
+
+function contextFor(user: { _id: Types.ObjectId; tenantId: Types.ObjectId; role: UserRole }) {
+  return {
+    tenantId: user.tenantId.toString(),
+    userId: user._id.toString(),
+    role: user.role,
+  } satisfies TenantContext;
+}
+
+function systemContext(tenantId: Types.ObjectId, userId: Types.ObjectId | null): TenantContext {
+  return { tenantId: tenantId.toString(), userId: userId?.toString() ?? null, role: 'system' };
+}
+
+export type AuthService = ReturnType<typeof createAuthService>;
+
+export function createAuthService({ config, mailer }: AuthDeps) {
+  const accessTtlSeconds = Math.floor(durationToMs(config.accessTokenTtl) / 1000);
+
+  function signAccess(user: UserDocument, sessionId: string): string {
+    return signTenantAccessToken(
+      {
+        sub: user._id.toString(),
+        tenantId: user.tenantId.toString(),
+        role: user.role,
+        sid: sessionId,
+      },
+      config.accessTokenSecret,
+      accessTtlSeconds,
+    );
+  }
+
+  async function startSession(user: UserDocument, meta: RequestMeta): Promise<IssuedTokens> {
+    const refreshToken = generateToken();
+    const session = await runWithTenant(contextFor(user), () =>
+      Session.create({
+        userId: user._id,
+        refreshTokenHash: hashToken(refreshToken),
+        userAgent: meta.userAgent,
+        ip: meta.ip,
+        expiresAt: new Date(Date.now() + config.refreshTokenTtlMs),
+      }),
+    );
+    return { accessToken: signAccess(user, session.id), expiresIn: accessTtlSeconds, refreshToken };
+  }
+
+  /** Counts a failed password; returns true when this failure locks the account. */
+  async function registerFailedLogin(user: UserDocument): Promise<boolean> {
+    return runWithTenant(contextFor(user), async () => {
+      const updated = await User.findOneAndUpdate(
+        { _id: user._id },
+        { $inc: { failedLogins: 1 } },
+        { returnDocument: 'after' },
+      );
+      if (!updated || updated.failedLogins < MAX_FAILED_LOGINS) return false;
+      await User.updateOne(
+        { _id: user._id },
+        { $set: { failedLogins: 0, lockUntil: new Date(Date.now() + LOCKOUT_MS) } },
+      );
+      logger.warn('Account locked after failed logins', {
+        userId: user._id.toString(),
+        tenantId: user.tenantId.toString(),
+      });
+      return true;
+    });
+  }
+
+  async function login(
+    email: string,
+    password: string,
+    meta: RequestMeta,
+  ): Promise<IssuedTokens & { user: UserDocument }> {
+    const user = await withoutTenantScope('login: find user by email', () =>
+      User.findOne({ email }).select('+passwordHash'),
+    );
+    if (!user) {
+      await verifyPassword(password, null); // same work as a real check
+      throw invalidCredentials();
+    }
+    if (user.lockUntil && user.lockUntil.getTime() > Date.now()) throw accountLocked();
+
+    const passwordOk = await verifyPassword(password, user.passwordHash);
+    if (!passwordOk) {
+      if (user.status === 'active' && (await registerFailedLogin(user))) throw accountLocked();
+      throw invalidCredentials();
+    }
+    if (user.status !== 'active') throw invalidCredentials();
+
+    const tenant = await Tenant.findById(user.tenantId);
+    if (!tenant || tenant.status === 'deleted') throw invalidCredentials();
+    if (tenant.status === 'suspended') throw tenantSuspended();
+
+    await runWithTenant(contextFor(user), () =>
+      User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockUntil: null } }),
+    );
+    await Tenant.updateOne({ _id: tenant._id }, { $set: { 'usage.lastActiveAt': new Date() } });
+
+    const tokens = await startSession(user, meta);
+    user.passwordHash = undefined; // never hand the hash back, even inside the service
+    return { ...tokens, user };
+  }
+
+  /** Rotates the refresh token. Replaying a rotated token revokes all the user's sessions. */
+  async function refresh(refreshToken: string | undefined, meta: RequestMeta) {
+    if (!refreshToken) throw refreshInvalid();
+    const oldHash = hashToken(refreshToken);
+    const nextToken = generateToken();
+    const now = new Date();
+
+    // Atomic: of two concurrent requests with the same token, exactly one wins.
+    const session = await withoutTenantScope('refresh: rotate session by token hash', () =>
+      Session.findOneAndUpdate(
+        { refreshTokenHash: oldHash, expiresAt: { $gt: now } },
+        {
+          $set: {
+            refreshTokenHash: hashToken(nextToken),
+            lastUsedAt: now,
+            expiresAt: new Date(now.getTime() + config.refreshTokenTtlMs),
+            ip: meta.ip,
+            userAgent: meta.userAgent,
+          },
+          $push: {
+            previousTokenHashes: { $each: [oldHash], $slice: -MAX_PREVIOUS_TOKEN_HASHES },
+          },
+        },
+        { returnDocument: 'after' },
+      ),
+    );
+
+    if (!session) {
+      const reused = await withoutTenantScope('refresh: check for token reuse', () =>
+        Session.findOne({ previousTokenHashes: oldHash }),
+      );
+      if (reused) {
+        await runWithTenant(systemContext(reused.tenantId, reused.userId), () =>
+          Session.deleteMany({ userId: reused.userId }),
+        );
+        logger.warn('Refresh token reuse detected; revoked all sessions for the user', {
+          userId: reused.userId.toString(),
+          tenantId: reused.tenantId.toString(),
+        });
+      }
+      throw refreshInvalid();
+    }
+
+    const ctx = systemContext(session.tenantId, session.userId);
+    const [user, tenant] = await Promise.all([
+      runWithTenant(ctx, () => User.findById(session.userId)),
+      Tenant.findById(session.tenantId),
+    ]);
+    if (user?.status !== 'active' || tenant?.status !== 'active') {
+      await runWithTenant(ctx, () => Session.deleteOne({ _id: session._id }));
+      throw tenant?.status === 'suspended' ? tenantSuspended() : refreshInvalid();
+    }
+
+    return {
+      accessToken: signAccess(user, session.id),
+      expiresIn: accessTtlSeconds,
+      refreshToken: nextToken,
+    } satisfies IssuedTokens;
+  }
+
+  async function logout(refreshToken: string | undefined): Promise<void> {
+    if (!refreshToken) return;
+    await withoutTenantScope('logout: delete session by token hash', () =>
+      Session.deleteOne({ refreshTokenHash: hashToken(refreshToken) }),
+    );
+  }
+
+  /** Runs in the request's tenant context (tenantContext middleware). */
+  async function listSessions(auth: AuthContext): Promise<SessionView[]> {
+    const sessions = await Session.find({
+      userId: auth.userId,
+      expiresAt: { $gt: new Date() },
+    }).sort({
+      lastUsedAt: -1,
+    });
+    return sessions.map((s) => ({
+      id: s.id,
+      userAgent: s.userAgent ?? null,
+      ip: s.ip ?? null,
+      createdAt: s.createdAt,
+      lastUsedAt: s.lastUsedAt,
+      expiresAt: s.expiresAt,
+      current: s.id === auth.sessionId,
+    }));
+  }
+
+  /** Runs in the request's tenant context. Another user's or tenant's session → 404. */
+  async function revokeSession(auth: AuthContext, sessionId: string): Promise<void> {
+    const session = await assertTenantResource(Session, sessionId, { userId: auth.userId });
+    await Session.deleteOne({ _id: session._id });
+  }
+
+  /**
+   * Creates an invite for an existing 'invited' user and emails the link. Must run in the
+   * user's tenant context. Replaces any earlier invite for that user.
+   * Returns whether the email was handed to the mailer.
+   */
+  async function sendInvite(input: {
+    user: UserDocument;
+    tenantName: string;
+    invitedBy: Types.ObjectId | null;
+  }): Promise<{ emailSent: boolean }> {
+    const { user } = input;
+    const token = generateToken();
+    await Invite.deleteMany({ userId: user._id });
+    await Invite.create({
+      userId: user._id,
+      email: user.email,
+      role: user.role,
+      invitedBy: input.invitedBy,
+      tokenHash: hashToken(token),
+      expiresAt: new Date(Date.now() + INVITE_TTL_HOURS * 3_600_000),
+    });
+    try {
+      await mailer.send(
+        inviteEmail({
+          to: user.email,
+          inviteeName: user.name,
+          tenantName: input.tenantName,
+          link: `${config.clientUrl}/accept-invite#token=${token}`,
+          expiresInHours: INVITE_TTL_HOURS,
+        }),
+      );
+      return { emailSent: true };
+    } catch (error) {
+      logger.error('Invite email failed', {
+        userId: user._id.toString(),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+      return { emailSent: false };
+    }
+  }
+
+  async function acceptInvite(token: string, name: string, password: string): Promise<void> {
+    const tokenHash = hashToken(token);
+    const invite = await withoutTenantScope('accept invite: find invite by token hash', () =>
+      Invite.findOne({ tokenHash, expiresAt: { $gt: new Date() } }),
+    );
+    if (!invite) throw linkInvalid();
+
+    const tenant = await Tenant.findById(invite.tenantId);
+    if (tenant?.status === 'suspended') throw tenantSuspended();
+    if (tenant?.status !== 'active') throw linkInvalid();
+
+    const passwordHash = await hashPassword(password);
+    await runWithTenant(systemContext(invite.tenantId, invite.userId), async () => {
+      // Consume first (atomic): a second use of the same link finds nothing.
+      const consumed = await Invite.findOneAndDelete({ _id: invite._id });
+      if (!consumed) throw linkInvalid();
+      const user = await User.findOneAndUpdate(
+        { _id: invite.userId, status: 'invited' },
+        { $set: { name, passwordHash, status: 'active', failedLogins: 0, lockUntil: null } },
+        { returnDocument: 'after', runValidators: true },
+      );
+      if (!user) throw linkInvalid();
+    });
+  }
+
+  /**
+   * Starts a password reset if the email belongs to an active user of an active business.
+   * Does nothing otherwise. Callers must respond identically either way and should not await
+   * this, so timing doesn't reveal whether the account exists.
+   */
+  async function requestPasswordReset(email: string): Promise<void> {
+    const user = await withoutTenantScope('forgot password: find user by email', () =>
+      User.findOne({ email }),
+    );
+    if (user?.status !== 'active') return;
+    const tenant = await Tenant.findById(user.tenantId);
+    if (tenant?.status !== 'active') return;
+
+    const token = generateToken();
+    await runWithTenant(contextFor(user), async () => {
+      await PasswordReset.deleteMany({ userId: user._id });
+      await PasswordReset.create({
+        userId: user._id,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MINUTES * 60_000),
+      });
+    });
+    await mailer.send(
+      passwordResetEmail({
+        to: user.email,
+        name: user.name,
+        link: `${config.clientUrl}/reset-password#token=${token}`,
+        expiresInMinutes: PASSWORD_RESET_TTL_MINUTES,
+      }),
+    );
+  }
+
+  /** Single use. Also unlocks the account and signs the user out everywhere. */
+  async function resetPassword(token: string, password: string): Promise<void> {
+    const reset = await withoutTenantScope('reset password: consume token by hash', () =>
+      PasswordReset.findOneAndDelete({
+        tokenHash: hashToken(token),
+        expiresAt: { $gt: new Date() },
+      }),
+    );
+    if (!reset) throw linkInvalid();
+
+    const passwordHash = await hashPassword(password);
+    await runWithTenant(systemContext(reset.tenantId, reset.userId), async () => {
+      const user = await User.findOneAndUpdate(
+        { _id: reset.userId, status: 'active' },
+        { $set: { passwordHash, failedLogins: 0, lockUntil: null } },
+      );
+      if (!user) throw linkInvalid();
+      await Promise.all([
+        Session.deleteMany({ userId: reset.userId }),
+        PasswordReset.deleteMany({ userId: reset.userId }),
+      ]);
+    });
+  }
+
+  return {
+    login,
+    refresh,
+    logout,
+    listSessions,
+    revokeSession,
+    sendInvite,
+    acceptInvite,
+    requestPasswordReset,
+    resetPassword,
+  };
+}

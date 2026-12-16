@@ -1,0 +1,42 @@
+// Test helper: an app wired with test secrets and a mailer that captures messages.
+import type { AppConfig } from '../app.js';
+import { createApp } from '../app.js';
+import type { AuthConfig } from '../modules/auth/auth.config.js';
+import type { MailMessage } from '../services/mailer.js';
+
+export const TEST_AUTH_CONFIG: AuthConfig = {
+  accessTokenSecret: 'test-access-secret-'.padEnd(64, 'a'),
+  platformTokenSecret: 'test-platform-secret-'.padEnd(64, 'p'),
+  accessTokenTtl: '15m',
+  refreshTokenTtlMs: 7 * 24 * 3_600_000,
+  clientUrl: 'http://localhost:5173',
+  secureCookies: false,
+};
+
+export const ALLOWED_ORIGIN = 'http://localhost:5173';
+
+export function createTestApp(overrides: Partial<AppConfig> = {}) {
+  const mails: MailMessage[] = [];
+  const app = createApp({
+    nodeEnv: 'test',
+    corsOrigins: [ALLOWED_ORIGIN],
+    isDatabaseReady: () => false,
+    auth: TEST_AUTH_CONFIG,
+    mailer: {
+      send(message) {
+        mails.push(message);
+        return Promise.resolve();
+      },
+    },
+    rateLimits: { authPerMinute: 1_000 },
+    ...overrides,
+  });
+  return { app, mails };
+}
+
+/** Pulls the #token=... value out of an invite or reset email. */
+export function tokenFromMail(mail: MailMessage | undefined): string {
+  const token = mail === undefined ? undefined : /#token=([A-Za-z0-9_-]+)/.exec(mail.text)?.[1];
+  if (token === undefined) throw new Error('No token link in email');
+  return token;
+}

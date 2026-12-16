@@ -24,6 +24,8 @@ export const ERROR_CODES = [
   'DUPLICATE_LEAD',
   'NO_ELIGIBLE_AGENT',
   'ACCOUNT_LOCKED',
+  // Auth: wrong email or password (one generic code, so emails can't be enumerated)
+  'INVALID_CREDENTIALS',
   // Skeleton (transport level)
   'PAYLOAD_TOO_LARGE',
   'SERVICE_UNAVAILABLE',

@@ -1,20 +1,29 @@
 // Express app factory: middleware stack in blueprint order (Section 4 / PRD §6).
 // No listen() here, so tests can drive the app with supertest.
+import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestId, requestLogger } from './middleware/requestContext.js';
 import { mongoSanitize } from './middleware/sanitize.js';
-import { apiRateLimiter, corsOptions } from './middleware/security.js';
+import { apiRateLimiter, authRateLimiter, corsOptions } from './middleware/security.js';
+import type { AuthConfig } from './modules/auth/auth.config.js';
+import { createAuthService } from './modules/auth/auth.service.js';
+import { createPlatformService } from './modules/platform/platform.service.js';
 import { createHealthRouter } from './routes/health.js';
-import { v1Router } from './routes/v1.js';
+import { createV1Router } from './routes/v1.js';
+import type { Mailer } from './services/mailer.js';
 
 export interface AppConfig {
   nodeEnv: 'development' | 'production' | 'test';
   corsOrigins: readonly string[];
   /** Readiness probe for GET /ready (db.ts in production, a stub in tests). */
   isDatabaseReady: () => boolean;
+  auth: AuthConfig;
+  mailer: Mailer;
+  /** Per-IP limits per minute. Defaults: api 100, auth 10 (PRD §8). Tests raise them. */
+  rateLimits?: { apiPerMinute?: number; authPerMinute?: number };
 }
 
 export function createApp(config: AppConfig): Express {
@@ -36,16 +45,23 @@ export function createApp(config: AppConfig): Express {
   // 4. Body parsing with size limits
   app.use(express.json({ limit: '10kb' }));
   app.use(express.urlencoded({ extended: false, limit: '10kb' }));
+  // Refresh-token cookie (unsigned: the token itself is 32 random bytes, stored hashed).
+  app.use(cookieParser());
   // 5. NoSQL injection prevention
   app.use(mongoSanitize());
 
   // Health routes: outside /api, so outside every rate limit
   app.use(createHealthRouter({ isDatabaseReady: config.isDatabaseReady }));
 
-  // 6. Global /api rate limit (auth-specific limits arrive with the auth routes)
-  app.use('/api', apiRateLimiter());
-  // 7. Versioned API
-  app.use('/api/v1', v1Router);
+  // 6. Rate limits: global /api, stricter on tenant auth and platform login
+  app.use('/api', apiRateLimiter(config.rateLimits?.apiPerMinute));
+  app.use('/api/v1/auth', authRateLimiter(config.rateLimits?.authPerMinute));
+  app.use('/api/v1/platform/auth', authRateLimiter(config.rateLimits?.authPerMinute));
+
+  // 7. Versioned API. Per route: requireAuth → tenantContext → roleGuard → validate → controller
+  const auth = createAuthService({ config: config.auth, mailer: config.mailer });
+  const platform = createPlatformService({ config: config.auth, mailer: config.mailer, auth });
+  app.use('/api/v1', createV1Router({ config: config.auth, auth, platform }));
 
   // 8. 404 → central error handler (always last)
   app.use(notFoundHandler);

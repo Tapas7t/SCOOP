@@ -1,0 +1,45 @@
+import { z } from 'zod';
+import { emailSchema, nameSchema, objectIdSchema, passwordSchema } from '../auth/auth.schemas.js';
+import { isTimeZone, TENANT_STATUSES } from '../tenants/tenant.model.js';
+
+export const platformLoginBody = z.object({
+  email: emailSchema,
+  password: z.string({ error: 'Password is required' }).min(1, 'Password is required').max(1024),
+});
+export type PlatformLoginBody = z.output<typeof platformLoginBody>;
+
+/** Platform owners hold the keys to every business: 12+ characters. */
+export const platformPasswordSchema = passwordSchema.check(
+  z.minLength(12, 'Must be at least 12 characters'),
+);
+
+export const createTenantBody = z.object({
+  name: z
+    .string({ error: 'Name is required' })
+    .trim()
+    .min(2, 'Must be at least 2 characters')
+    .max(120, 'Must be at most 120 characters'),
+  timezone: z
+    .string()
+    .trim()
+    .refine(isTimeZone, { error: 'Must be an IANA time zone, e.g. Asia/Kolkata' })
+    .default('Asia/Kolkata'),
+  adminEmail: emailSchema,
+  adminName: nameSchema,
+});
+export type CreateTenantBody = z.output<typeof createTenantBody>;
+
+export const updateTenantBody = z.object({
+  status: z.enum(['active', 'suspended'], { error: "Must be 'active' or 'suspended'" }),
+});
+export type UpdateTenantBody = z.output<typeof updateTenantBody>;
+
+export const listTenantsQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  status: z.enum(TENANT_STATUSES).optional(),
+});
+export type ListTenantsQuery = z.output<typeof listTenantsQuery>;
+
+export const tenantIdParams = z.object({ id: objectIdSchema });
+export type TenantIdParams = z.output<typeof tenantIdParams>;

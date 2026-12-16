@@ -9,6 +9,8 @@ import {
   isDatabaseReady,
 } from './config/db.js';
 import { env } from './config/env.js';
+import { createMailer } from './services/mailer.js';
+import { durationToMs } from './utils/duration.js';
 import { configureLogger, logger } from './utils/logger.js';
 
 configureLogger({ nodeEnv: env.NODE_ENV, level: env.LOG_LEVEL });
@@ -25,7 +27,26 @@ const app = createApp({
   nodeEnv: env.NODE_ENV,
   corsOrigins: env.CORS_ORIGINS,
   isDatabaseReady,
+  auth: {
+    accessTokenSecret: env.JWT_ACCESS_SECRET,
+    platformTokenSecret: env.PLATFORM_JWT_SECRET,
+    accessTokenTtl: env.JWT_ACCESS_EXPIRES_IN,
+    refreshTokenTtlMs: durationToMs(env.JWT_REFRESH_EXPIRES_IN),
+    clientUrl: env.CLIENT_URL,
+    secureCookies: env.NODE_ENV === 'production',
+  },
+  mailer: createMailer({
+    nodeEnv: env.NODE_ENV,
+    from: env.EMAIL_FROM,
+    smtp:
+      env.SMTP_HOST === undefined
+        ? undefined
+        : { host: env.SMTP_HOST, port: env.SMTP_PORT, user: env.SMTP_USER, pass: env.SMTP_PASS },
+  }),
 });
+if (env.SMTP_HOST === undefined) {
+  logger.warn('SMTP not configured: invite and password-reset links will be logged, not emailed');
+}
 
 const server = app.listen(env.PORT, (error?: Error) => {
   if (error) {

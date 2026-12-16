@@ -1,0 +1,26 @@
+import type { Mailer } from '../../services/mailer.js';
+
+/** Everything auth needs from the environment, passed in so tests can supply their own. */
+export interface AuthConfig {
+  accessTokenSecret: string;
+  platformTokenSecret: string;
+  /** Access JWT lifetime for tenant and platform tokens, e.g. '15m'. */
+  accessTokenTtl: string;
+  refreshTokenTtlMs: number;
+  /** Frontend origin for invite / reset links. */
+  clientUrl: string;
+  /** Secure flag on the refresh cookie (true in production). */
+  secureCookies: boolean;
+}
+
+export interface AuthDeps {
+  config: AuthConfig;
+  mailer: Mailer;
+}
+
+export const REFRESH_COOKIE_NAME = 'scoop_rt';
+export const REFRESH_COOKIE_PATH = '/api/v1/auth';
+
+/** PRD AUTH-7: 5 failed logins → locked for 15 minutes. */
+export const MAX_FAILED_LOGINS = 5;
+export const LOCKOUT_MS = 15 * 60_000;

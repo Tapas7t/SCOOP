@@ -14,7 +14,7 @@ export const DEFAULT_LOST_REASONS = [
   'Other',
 ];
 
-function isTimeZone(value: string): boolean {
+export function isTimeZone(value: string): boolean {
   try {
     new Intl.DateTimeFormat('en', { timeZone: value });
     return true;
