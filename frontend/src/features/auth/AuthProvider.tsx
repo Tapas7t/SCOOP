@@ -1,0 +1,75 @@
+// Tenant-user session (blueprint §7). Bootstraps with POST /auth/refresh then GET /users/me.
+import { useQueryClient } from '@tanstack/react-query';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toApiError } from '../../lib/api/errors';
+import { tenantSessionExpired } from '../../lib/auth/events';
+import { refreshAccessToken } from '../../lib/auth/session';
+import { tenantTokenStore } from '../../lib/auth/tokenStore';
+import * as authApi from './api';
+import { AuthContext, type AuthContextValue, type AuthState } from './authContext';
+
+const SUSPENDED_NOTICE = 'This business account is suspended. Contact support.';
+const EXPIRED_NOTICE = 'Your session has expired. Please log in again.';
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const [state, setState] = useState<AuthState>({ status: 'loading', user: null });
+  const [notice, setNotice] = useState<string | null>(null);
+  const started = useRef(false);
+
+  useEffect(() => {
+    // StrictMode runs effects twice in development; refreshAccessToken is single-flight too,
+    // so the rotating refresh cookie is never sent twice.
+    if (started.current) return;
+    started.current = true;
+    void (async () => {
+      try {
+        await refreshAccessToken();
+        const user = await authApi.fetchCurrentUser();
+        setState({ status: 'authenticated', user });
+      } catch (error) {
+        tenantTokenStore.clear();
+        if (toApiError(error).code === 'TENANT_SUSPENDED') setNotice(SUSPENDED_NOTICE);
+        setState({ status: 'anonymous', user: null });
+      }
+    })();
+  }, []);
+
+  useEffect(
+    () =>
+      tenantSessionExpired.subscribe(() => {
+        queryClient.clear();
+        setNotice(EXPIRED_NOTICE);
+        setState({ status: 'anonymous', user: null });
+      }),
+    [queryClient],
+  );
+
+  const login = useCallback(async (email: string, password: string) => {
+    const tokens = await authApi.login(email, password);
+    tenantTokenStore.set(tokens.accessToken);
+    const user = await authApi.fetchCurrentUser();
+    setNotice(null);
+    setState({ status: 'authenticated', user });
+    return user;
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      // Logging out locally is what matters; the server session expires on its own.
+    } finally {
+      tenantTokenStore.clear();
+      queryClient.clear();
+      setNotice(null);
+      setState({ status: 'anonymous', user: null });
+    }
+  }, [queryClient]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ state, notice, login, logout }),
+    [state, notice, login, logout],
+  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}

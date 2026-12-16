@@ -1,0 +1,17 @@
+import type { ApiError } from '../../lib/api/errors';
+
+/** User-facing text for login failures (tenant and platform). */
+export function loginErrorMessage(error: ApiError): string {
+  switch (error.code) {
+    case 'INVALID_CREDENTIALS':
+      return 'Incorrect email or password.';
+    case 'ACCOUNT_LOCKED':
+      return 'Too many failed attempts. For your security this account is locked for 15 minutes. Try again later, or reset your password.';
+    case 'TENANT_SUSPENDED':
+      return 'This business account is suspended. Contact support.';
+    case 'RATE_LIMIT_EXCEEDED':
+      return 'Too many attempts from this device. Wait a minute and try again.';
+    default:
+      return error.message;
+  }
+}

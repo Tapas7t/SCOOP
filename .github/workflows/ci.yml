@@ -51,6 +51,9 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          # The frontend build validates this (vite.config.ts); CI has no .env. Unused by backend.
+          VITE_API_BASE_URL: http://localhost:5000
 
       - name: Audit dependencies
         run: npm audit --audit-level=high

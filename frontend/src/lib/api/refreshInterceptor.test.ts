@@ -1,0 +1,119 @@
+import axios, { type InternalAxiosRequestConfig } from 'axios';
+import { describe, expect, it, vi } from 'vitest';
+import { fakeAdapter } from '../../test/axiosMock';
+import { createTokenStore } from '../auth/tokenStore';
+import { installRefreshInterceptor } from './refreshInterceptor';
+
+const EXPIRED = {
+  status: 401,
+  data: { success: false, error: { code: 'TOKEN_EXPIRED', message: 'x' } },
+};
+const OK = { status: 200, data: { success: true, data: 'ok' } };
+
+function authHeader(config: InternalAxiosRequestConfig): unknown {
+  return config.headers.get('Authorization');
+}
+
+/** Server that accepts only `validToken`. */
+function setup(validToken = 'new-token') {
+  const store = createTokenStore();
+  store.set('old-token');
+  const seen: unknown[] = [];
+  const instance = axios.create({
+    adapter: fakeAdapter((config) => {
+      seen.push(authHeader(config));
+      return authHeader(config) === `Bearer ${validToken}` ? OK : EXPIRED;
+    }),
+  });
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Single-flight refresh like lib/auth/session.ts: one shared promise.
+  let inFlight: Promise<string> | null = null;
+  const refreshCalls = vi.fn(async () => {
+    await gate;
+    store.set(validToken);
+    return validToken;
+  });
+  const refresh = () => {
+    inFlight ??= refreshCalls().finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
+  };
+  const onRefreshFailed = vi.fn();
+  installRefreshInterceptor(instance, { tokenStore: store, refresh, onRefreshFailed });
+  return { instance, store, seen, refreshCalls, release, onRefreshFailed };
+}
+
+describe('refresh-on-401 interceptor', () => {
+  it('sends the bearer token from the store', async () => {
+    const { instance, seen, release } = setup('old-token');
+    release();
+    await instance.get('/users/me');
+    expect(seen).toEqual(['Bearer old-token']);
+  });
+
+  it('on TOKEN_EXPIRED refreshes, then retries the request with the new token', async () => {
+    const { instance, seen, refreshCalls, release } = setup();
+    release();
+    const res = await instance.get('/users/me');
+    expect(res.data).toEqual(OK.data);
+    expect(refreshCalls).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual(['Bearer old-token', 'Bearer new-token']);
+  });
+
+  it('refreshes once for many requests that expire together (single flight)', async () => {
+    const { instance, refreshCalls, release } = setup();
+    const requests = [instance.get('/a'), instance.get('/b'), instance.get('/c')];
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    const results = await Promise.all(requests);
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(refreshCalls).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refresh on other 401s (e.g. TOKEN_INVALID)', async () => {
+    const store = createTokenStore();
+    const refresh = vi.fn(() => Promise.resolve('x'));
+    const instance = axios.create({
+      adapter: fakeAdapter(() => ({
+        status: 401,
+        data: { success: false, error: { code: 'TOKEN_INVALID', message: 'x' } },
+      })),
+    });
+    installRefreshInterceptor(instance, { tokenStore: store, refresh, onRefreshFailed: vi.fn() });
+    await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 401 } });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('when the refresh fails: clears the token, reports it and rejects', async () => {
+    const store = createTokenStore();
+    store.set('old-token');
+    const onRefreshFailed = vi.fn();
+    const instance = axios.create({ adapter: fakeAdapter(() => EXPIRED) });
+    installRefreshInterceptor(instance, {
+      tokenStore: store,
+      refresh: () => Promise.reject(new Error('REFRESH_TOKEN_INVALID')),
+      onRefreshFailed,
+    });
+    await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 401 } });
+    expect(store.get()).toBeNull();
+    expect(onRefreshFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries only once: a second TOKEN_EXPIRED is not refreshed again', async () => {
+    const store = createTokenStore();
+    const refresh = vi.fn(() => {
+      store.set('still-bad');
+      return Promise.resolve('still-bad');
+    });
+    const handler = vi.fn(() => EXPIRED);
+    const instance = axios.create({ adapter: fakeAdapter(handler) });
+    installRefreshInterceptor(instance, { tokenStore: store, refresh, onRefreshFailed: vi.fn() });
+    await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 401 } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledTimes(2);
+  });
+});

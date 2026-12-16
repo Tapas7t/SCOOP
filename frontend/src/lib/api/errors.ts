@@ -1,0 +1,45 @@
+// Turns anything thrown by axios into the API's { code, message, fields } shape.
+import { isAxiosError } from 'axios';
+import type { FieldErrors } from './types';
+
+export interface ApiError {
+  /** HTTP status, or null when the server could not be reached. */
+  status: number | null;
+  code: string;
+  message: string;
+  fields?: FieldErrors;
+}
+
+export function apiErrorCode(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return undefined;
+  const error = body.error;
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+  const code = error.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+export function toApiError(error: unknown): ApiError {
+  if (isAxiosError(error)) {
+    const response = error.response;
+    if (response === undefined) {
+      return {
+        status: null,
+        code: 'NETWORK_ERROR',
+        message: "Can't reach the server. Check your connection and try again.",
+      };
+    }
+    const body = response.data as Partial<{ error: Partial<ApiError> }> | undefined;
+    const code = apiErrorCode(response.data);
+    if (code !== undefined) {
+      return {
+        status: response.status,
+        code,
+        message:
+          typeof body?.error?.message === 'string' ? body.error.message : 'Something went wrong',
+        ...(body?.error?.fields ? { fields: body.error.fields } : {}),
+      };
+    }
+    return { status: response.status, code: 'UNKNOWN', message: 'Something went wrong' };
+  }
+  return { status: null, code: 'UNKNOWN', message: 'Something went wrong' };
+}

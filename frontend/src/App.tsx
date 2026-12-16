@@ -1,9 +1,166 @@
-// Placeholder for Step 0.1 (tooling only). Routing, auth and features arrive in later steps.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Route, Routes } from 'react-router';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { FullPageSpinner } from './components/ui/Spinner';
+import { AuthProvider } from './features/auth/AuthProvider';
+import {
+  HomeRedirect,
+  RedirectIfAuthenticated,
+  RequireAuth,
+  RequireRole,
+} from './features/auth/guards';
+import { LoginPage } from './features/auth/pages/LoginPage';
+import { PlatformLoginPage } from './features/platform/pages/PlatformLoginPage';
+import { PlatformAuthProvider } from './features/platform/PlatformAuthProvider';
+import { RequirePlatformAuth } from './features/platform/RequirePlatformAuth';
+import { toApiError } from './lib/api/errors';
+import { NotFoundPage } from './pages/NotFoundPage';
+import { PlaceholderPage } from './pages/PlaceholderPage';
+
+// Each area loads on demand: someone on the login page doesn't download the platform screens.
+const AcceptInvitePage = lazy(() =>
+  import('./features/auth/pages/AcceptInvitePage').then((m) => ({ default: m.AcceptInvitePage })),
+);
+const ResetPasswordPage = lazy(() =>
+  import('./features/auth/pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
+);
+const ForgotPasswordPage = lazy(() =>
+  import('./features/auth/pages/ForgotPasswordPage').then((m) => ({
+    default: m.ForgotPasswordPage,
+  })),
+);
+const TenantsPage = lazy(() =>
+  import('./features/platform/pages/TenantsPage').then((m) => ({ default: m.TenantsPage })),
+);
+const PlatformLayout = lazy(() =>
+  import('./features/platform/PlatformLayout').then((m) => ({ default: m.PlatformLayout })),
+);
+const AdminLayout = lazy(() =>
+  import('./layouts/AdminLayout').then((m) => ({ default: m.AdminLayout })),
+);
+const AgentLayout = lazy(() =>
+  import('./layouts/AgentLayout').then((m) => ({ default: m.AgentLayout })),
+);
+const AgentProfilePage = lazy(() =>
+  import('./pages/AgentProfilePage').then((m) => ({ default: m.AgentProfilePage })),
+);
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+      // Retry network blips and 5xx once; a 4xx won't fix itself.
+      retry: (failureCount, error) => {
+        const status = toApiError(error).status;
+        return failureCount < 1 && (status === null || status >= 500);
+      },
+    },
+  },
+});
+
+export function AppRoutes() {
+  return (
+    <Suspense fallback={<FullPageSpinner />}>
+      <Routes>
+        <Route path="/" element={<HomeRedirect />} />
+
+        {/* Signed-out screens (paths match the links the backend emails) */}
+        <Route path="/login" element={<LoginPage />} />
+        <Route element={<RedirectIfAuthenticated />}>
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        </Route>
+        <Route path="/accept-invite" element={<AcceptInvitePage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+
+        {/* Business admins */}
+        <Route element={<RequireAuth />}>
+          <Route element={<RequireRole roles={['admin']} />}>
+            <Route path="/admin" element={<AdminLayout />}>
+              <Route
+                index
+                element={
+                  <PlaceholderPage title="Dashboard" description="Your business at a glance." />
+                }
+              />
+              <Route
+                path="leads"
+                element={
+                  <PlaceholderPage title="Leads" description="Every lead in your business." />
+                }
+              />
+              <Route
+                path="team"
+                element={
+                  <PlaceholderPage title="Team" description="Invite and manage your agents." />
+                }
+              />
+              <Route
+                path="imports"
+                element={
+                  <PlaceholderPage
+                    title="Imports"
+                    description="Upload CSV or Excel files of leads."
+                  />
+                }
+              />
+              <Route
+                path="settings"
+                element={
+                  <PlaceholderPage
+                    title="Settings"
+                    description="Business details, rules and lists."
+                  />
+                }
+              />
+            </Route>
+          </Route>
+
+          {/* Agents */}
+          <Route element={<RequireRole roles={['agent']} />}>
+            <Route path="/agent" element={<AgentLayout />}>
+              <Route
+                index
+                element={<PlaceholderPage title="My leads" description="Leads assigned to you." />}
+              />
+              <Route
+                path="follow-ups"
+                element={
+                  <PlaceholderPage title="Follow-ups" description="Calls you've scheduled." />
+                }
+              />
+              <Route path="profile" element={<AgentProfilePage />} />
+            </Route>
+          </Route>
+        </Route>
+
+        {/* Platform owner: separate session */}
+        <Route path="/platform/login" element={<PlatformLoginPage />} />
+        <Route element={<RequirePlatformAuth />}>
+          <Route path="/platform" element={<PlatformLayout />}>
+            <Route index element={<TenantsPage />} />
+          </Route>
+        </Route>
+
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Suspense>
+  );
+}
+
 export default function App() {
   return (
-    <main>
-      <h1>Scoop</h1>
-      <p>Lead management — scaffold ready.</p>
-    </main>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <AuthProvider>
+            <PlatformAuthProvider>
+              <AppRoutes />
+            </PlatformAuthProvider>
+          </AuthProvider>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }
