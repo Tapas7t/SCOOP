@@ -28,6 +28,9 @@ yarn-error.log*
 coverage/
 .nyc_output/
 
+# Claude Code personal settings (the shared .claude/settings.json is committed)
+.claude/settings.local.json
+
 # Read-only reference clone (kept on disk, never committed)
 reference-app/
 
