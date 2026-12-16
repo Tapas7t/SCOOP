@@ -2,7 +2,8 @@
 // safe to run any number of times. Refuses to run when NODE_ENV=production.
 //
 // Passwords: every demo user gets the known dev password below (bcrypt-hashed in the database).
-// It is printed only when NODE_ENV=development. Users seeded before auth existed (placeholder
+// It is printed only when NODE_ENV=development. The demo platform owner gets it too; real
+// platform owners are created with `npm run platform:create-admin` (hidden prompt). Users seeded before auth existed (placeholder
 // hash) are upgraded; a demo user whose password was changed since is left alone.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,7 @@ import { connectDatabase, describeDbError, disconnectDatabase } from '../src/con
 import { formatEnvProblems, parseEnv } from '../src/config/envSchema.js';
 import { runWithTenant } from '../src/db/tenantContext.js';
 import { hashPassword } from '../src/modules/auth/password.js';
+import { PlatformAdmin } from '../src/modules/platform/platformAdmin.model.js';
 import { Tenant } from '../src/modules/tenants/tenant.model.js';
 import { User } from '../src/modules/users/user.model.js';
 import type { UserRole } from '../src/modules/users/user.roles.js';
@@ -25,6 +27,9 @@ interface SeedUser {
   email: string;
   role: UserRole;
 }
+
+/** Demo platform owner (logs in at /platform/login). */
+const DEMO_PLATFORM_OWNER = { name: 'Demo Owner', email: 'owner@scoop.example' };
 
 const DEMO_TENANTS: { name: string; slug: string; users: SeedUser[] }[] = [
   {
@@ -71,7 +76,7 @@ configureLogger({ nodeEnv: env.NODE_ENV, level: 'warn' }); // Keep the output to
 try {
   await connectDatabase({ uri: env.MONGODB_URI, dnsServers: env.DNS_SERVERS });
   // Build indexes (unique slug / email) before upserting, so a re-run can't create duplicates.
-  await Promise.all([Tenant.init(), User.init()]);
+  await Promise.all([Tenant.init(), User.init(), PlatformAdmin.init()]);
   const devPasswordHash = await hashPassword(DEV_PASSWORD);
 
   for (const demo of DEMO_TENANTS) {
@@ -118,12 +123,21 @@ try {
         `already present ${String(demo.users.length - createdUsers)}`,
     );
   }
+  const ownerResult = await PlatformAdmin.updateOne(
+    { email: DEMO_PLATFORM_OWNER.email },
+    { $setOnInsert: { ...DEMO_PLATFORM_OWNER, passwordHash: devPasswordHash } },
+    { upsert: true, runValidators: true },
+  );
+  console.log(`Platform owner: ${ownerResult.upsertedCount > 0 ? 'created' : 'already existed'}`);
+
   console.log('Seed complete.');
   if (env.NODE_ENV === 'development') {
     console.log(`\nDev password for every demo user: ${DEV_PASSWORD}`);
+    console.log(`  Platform owner (/platform/login):\n    owner  ${DEMO_PLATFORM_OWNER.email}`);
+    console.log('  Businesses (/login):');
     for (const demo of DEMO_TENANTS) {
-      console.log(`  ${demo.name}:`);
-      for (const user of demo.users) console.log(`    ${user.role.padEnd(5)}  ${user.email}`);
+      console.log(`    ${demo.name}:`);
+      for (const user of demo.users) console.log(`      ${user.role.padEnd(5)}  ${user.email}`);
     }
   }
 } catch (error) {
