@@ -1,0 +1,117 @@
+// `npm run db:seed`: demo data for development. Idempotent (upserts by slug / email), so it is
+// safe to run any number of times. Refuses to run when NODE_ENV=production.
+//
+// Passwords: seeded users get a placeholder that is NOT a valid bcrypt hash, so nobody can log
+// in as them until the auth step adds a way to set a password.
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { connectDatabase, describeDbError, disconnectDatabase } from '../src/config/db.js';
+import { formatEnvProblems, parseEnv } from '../src/config/envSchema.js';
+import { runWithTenant } from '../src/db/tenantContext.js';
+import { Tenant } from '../src/modules/tenants/tenant.model.js';
+import { User } from '../src/modules/users/user.model.js';
+import type { UserRole } from '../src/modules/users/user.roles.js';
+import { configureLogger } from '../src/utils/logger.js';
+
+const PLACEHOLDER_PASSWORD_HASH = '!seed-placeholder:not-a-bcrypt-hash:login-disabled';
+
+interface SeedUser {
+  name: string;
+  email: string;
+  role: UserRole;
+}
+
+const DEMO_TENANTS: { name: string; slug: string; users: SeedUser[] }[] = [
+  {
+    name: 'Acme Realty',
+    slug: 'acme-realty',
+    users: [
+      { name: 'Asha Mehta', email: 'admin@acme-realty.example', role: 'admin' },
+      { name: 'Rahul Verma', email: 'rahul@acme-realty.example', role: 'agent' },
+      { name: 'Priya Nair', email: 'priya@acme-realty.example', role: 'agent' },
+      { name: 'Imran Shaikh', email: 'imran@acme-realty.example', role: 'agent' },
+    ],
+  },
+  {
+    name: 'Bright Coaching',
+    slug: 'bright-coaching',
+    users: [
+      { name: 'Kavya Iyer', email: 'admin@bright-coaching.example', role: 'admin' },
+      { name: 'Arjun Das', email: 'arjun@bright-coaching.example', role: 'agent' },
+      { name: 'Neha Kapoor', email: 'neha@bright-coaching.example', role: 'agent' },
+      { name: 'Vikram Rao', email: 'vikram@bright-coaching.example', role: 'agent' },
+    ],
+  },
+];
+
+const envPath = fileURLToPath(new URL('../.env', import.meta.url));
+if (existsSync(envPath)) process.loadEnvFile(envPath);
+
+const parsed = parseEnv(process.env);
+if (!parsed.success) {
+  console.log(
+    ['Seed aborted: invalid environment', ...formatEnvProblems(parsed.problems)].join('\n'),
+  );
+  process.exit(1);
+}
+const env = parsed.env;
+
+if (env.NODE_ENV === 'production' || process.env.NODE_ENV === 'production') {
+  console.log('Seed refused: NODE_ENV=production. Demo data is for development only.');
+  process.exit(1);
+}
+
+configureLogger({ nodeEnv: env.NODE_ENV, level: 'warn' }); // Keep the output to the summary below.
+
+try {
+  await connectDatabase({ uri: env.MONGODB_URI, dnsServers: env.DNS_SERVERS });
+  // Build indexes (unique slug / email) before upserting, so a re-run can't create duplicates.
+  await Promise.all([Tenant.init(), User.init()]);
+
+  for (const demo of DEMO_TENANTS) {
+    const tenantResult = await Tenant.updateOne(
+      { slug: demo.slug },
+      { $setOnInsert: { name: demo.name, slug: demo.slug } },
+      { upsert: true, runValidators: true },
+    );
+    const tenant = await Tenant.findOne({ slug: demo.slug }).orFail();
+
+    let createdUsers = 0;
+    await runWithTenant(
+      { tenantId: tenant._id.toString(), userId: null, role: 'system' },
+      async () => {
+        for (const user of demo.users) {
+          const result = await User.updateOne(
+            { email: user.email },
+            {
+              $setOnInsert: {
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                status: 'active',
+                availability: 'available',
+                passwordHash: PLACEHOLDER_PASSWORD_HASH,
+              },
+            },
+            { upsert: true, runValidators: true },
+          );
+          createdUsers += result.upsertedCount;
+        }
+        const agents = await User.countDocuments({ role: 'agent' });
+        await Tenant.updateOne({ _id: tenant._id }, { $set: { 'usage.agents': agents } });
+      },
+    );
+
+    const tenantState = tenantResult.upsertedCount > 0 ? 'created' : 'already existed';
+    console.log(
+      `${demo.name}: tenant ${tenantState}; users created ${String(createdUsers)}, ` +
+        `already present ${String(demo.users.length - createdUsers)}`,
+    );
+  }
+  console.log('Seed complete.');
+} catch (error) {
+  console.log('Seed failed:', JSON.stringify(describeDbError(error)));
+  process.exitCode = 1;
+} finally {
+  await disconnectDatabase();
+}

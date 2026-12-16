@@ -4,8 +4,8 @@ import { createApp } from './app.js';
 
 const ALLOWED_ORIGIN = 'http://localhost:5173';
 
-function makeApp() {
-  return createApp({ nodeEnv: 'test', corsOrigins: [ALLOWED_ORIGIN] });
+function makeApp(isDatabaseReady = () => false) {
+  return createApp({ nodeEnv: 'test', corsOrigins: [ALLOWED_ORIGIN], isDatabaseReady });
 }
 
 describe('health routes', () => {
@@ -16,7 +16,13 @@ describe('health routes', () => {
     expect(res.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('GET /ready → 503 SERVICE_UNAVAILABLE until the DB step', async () => {
+  it('GET /ready → 200 when the database is ready', async () => {
+    const res = await request(makeApp(() => true)).get('/ready');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ success: true, data: { status: 'ready' } });
+  });
+
+  it('GET /ready → 503 SERVICE_UNAVAILABLE when the database is not ready', async () => {
     const res = await request(makeApp()).get('/ready');
     expect(res.status).toBe(503);
     expect(res.body).toEqual({

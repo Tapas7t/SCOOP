@@ -23,6 +23,12 @@ export default defineConfig([
     },
   },
   {
+    // Mongoose types schema options as class instances (SchemaTypeOptions), so every plain
+    // schema definition object trips this rule. Off only for schema-defining files.
+    files: ['src/**/*.model.ts', 'src/db/plugins/**/*.ts'],
+    rules: { '@typescript-eslint/no-unsafe-class-instance-assignment': 'off' },
+  },
+  {
     files: ['**/*.js'],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },

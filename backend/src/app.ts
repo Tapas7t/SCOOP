@@ -7,12 +7,14 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestId, requestLogger } from './middleware/requestContext.js';
 import { mongoSanitize } from './middleware/sanitize.js';
 import { apiRateLimiter, corsOptions } from './middleware/security.js';
-import { healthRouter } from './routes/health.js';
+import { createHealthRouter } from './routes/health.js';
 import { v1Router } from './routes/v1.js';
 
 export interface AppConfig {
   nodeEnv: 'development' | 'production' | 'test';
   corsOrigins: readonly string[];
+  /** Readiness probe for GET /ready (db.ts in production, a stub in tests). */
+  isDatabaseReady: () => boolean;
 }
 
 export function createApp(config: AppConfig): Express {
@@ -38,7 +40,7 @@ export function createApp(config: AppConfig): Express {
   app.use(mongoSanitize());
 
   // Health routes: outside /api, so outside every rate limit
-  app.use(healthRouter);
+  app.use(createHealthRouter({ isDatabaseReady: config.isDatabaseReady }));
 
   // 6. Global /api rate limit (auth-specific limits arrive with the auth routes)
   app.use('/api', apiRateLimiter());

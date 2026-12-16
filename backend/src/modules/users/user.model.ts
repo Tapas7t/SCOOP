@@ -1,0 +1,51 @@
+// User: tenant-scoped. One user belongs to exactly one tenant in v1 (PRD §2), so email
+// is unique platform-wide; login looks it up with withoutTenantScope().
+import { type HydratedDocument, type InferSchemaType, model, Schema, type Types } from 'mongoose';
+import { tenantScope } from '../../db/plugins/tenantScope.js';
+import { AVAILABILITY, USER_ROLES, USER_STATUSES } from './user.roles.js';
+
+// Fields that must never leave the API (toJSON strips them).
+const PRIVATE_FIELDS = ['passwordHash', 'failedLogins', 'lockUntil', '__v'] as const;
+
+const userSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 100 },
+    email: {
+      type: String,
+      required: true,
+      lowercase: true,
+      trim: true,
+      maxlength: 254,
+      unique: true,
+      match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+    },
+    // Not required: invited users have no password yet, Google users may never have one.
+    passwordHash: { type: String, select: false },
+    role: { type: String, enum: USER_ROLES, required: true },
+    status: { type: String, enum: USER_STATUSES, default: 'invited', required: true },
+    availability: { type: String, enum: AVAILABILITY, default: 'available', required: true },
+    // Per-agent open-lead cap override; null = use the business default (PRD DIST-2).
+    leadCap: { type: Number, min: 0, default: null },
+    failedLogins: { type: Number, min: 0, default: 0 },
+    lockUntil: { type: Date, default: null },
+  },
+  {
+    timestamps: true,
+    toJSON: {
+      transform(_doc, ret: Record<string, unknown>) {
+        for (const field of PRIVATE_FIELDS) Reflect.deleteProperty(ret, field);
+        return ret;
+      },
+    },
+  },
+);
+
+userSchema.plugin(tenantScope);
+
+// Every compound index starts with tenantId (PRD §5 rule 3).
+userSchema.index({ tenantId: 1, role: 1, status: 1 });
+
+// tenantId is added by the tenantScope plugin, so it isn't in the inferred type.
+export type UserAttrs = InferSchemaType<typeof userSchema> & { tenantId: Types.ObjectId };
+export type UserDocument = HydratedDocument<UserAttrs>;
+export const User = model<UserAttrs>('User', userSchema);

@@ -2,15 +2,22 @@
 import { Router } from 'express';
 import { errorBody } from '../utils/AppError.js';
 
-export const healthRouter = Router();
+export function createHealthRouter(deps: { isDatabaseReady: () => boolean }): Router {
+  const router = Router();
 
-/** Liveness: the process is up. No database call. */
-healthRouter.get('/health', (_req, res) => {
-  res.status(200).json({ success: true, data: { status: 'ok' } });
-});
+  /** Liveness: the process is up. No database call. */
+  router.get('/health', (_req, res) => {
+    res.status(200).json({ success: true, data: { status: 'ok' } });
+  });
 
-/** Readiness: 503 until the database connection step (Step 0.4) wires in the Mongo check. */
-healthRouter.get('/ready', (_req, res) => {
-  // TODO(db step): return 200 when mongoose.connection.readyState === 1.
-  res.status(503).json(errorBody('SERVICE_UNAVAILABLE', 'Database not connected'));
-});
+  /** Readiness: 200 only while the MongoDB connection is ready, 503 otherwise. */
+  router.get('/ready', (_req, res) => {
+    if (deps.isDatabaseReady()) {
+      res.status(200).json({ success: true, data: { status: 'ready' } });
+    } else {
+      res.status(503).json(errorBody('SERVICE_UNAVAILABLE', 'Database not connected'));
+    }
+  });
+
+  return router;
+}
