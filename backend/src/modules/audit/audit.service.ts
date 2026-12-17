@@ -26,3 +26,24 @@ export async function recordPlatformAudit(entry: PlatformAuditEntry): Promise<vo
     }),
   );
 }
+
+export interface UserAuditEntry {
+  /** The tenant user who did it (an admin, for team changes). */
+  actorId: string;
+  action: string;
+  target?: { type: string; id: Types.ObjectId | string };
+  meta?: Record<string, unknown>;
+  ip?: string | null;
+}
+
+/** Writes an admin audit entry (PRD ACT-3). Must run inside the tenant's context. */
+export async function recordUserAudit(entry: UserAuditEntry): Promise<void> {
+  await AuditLog.create({
+    actorType: 'user',
+    actorId: entry.actorId,
+    action: entry.action,
+    target: entry.target ?? { type: null, id: null },
+    meta: entry.meta ?? {},
+    ip: entry.ip ?? null,
+  });
+}

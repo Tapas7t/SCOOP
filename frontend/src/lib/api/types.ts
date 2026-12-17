@@ -14,7 +14,12 @@ export type FieldErrors = Record<string, string[]>;
 
 export interface ApiErrorBody {
   success: false;
-  error: { code: string; message: string; fields?: FieldErrors };
+  error: {
+    code: string;
+    message: string;
+    fields?: FieldErrors;
+    details?: Record<string, unknown>;
+  };
 }
 
 export interface TokenResponse {

@@ -8,6 +8,8 @@ export interface ApiError {
   code: string;
   message: string;
   fields?: FieldErrors;
+  /** Extra data some errors carry, e.g. { existingLeadId } on DUPLICATE_LEAD. */
+  details?: Record<string, unknown>;
 }
 
 export function apiErrorCode(body: unknown): string | undefined {
@@ -37,6 +39,7 @@ export function toApiError(error: unknown): ApiError {
         message:
           typeof body?.error?.message === 'string' ? body.error.message : 'Something went wrong',
         ...(body?.error?.fields ? { fields: body.error.fields } : {}),
+        ...(body?.error?.details ? { details: body.error.details } : {}),
       };
     }
     return { status: response.status, code: 'UNKNOWN', message: 'Something went wrong' };

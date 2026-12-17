@@ -45,6 +45,18 @@ const AgentLayout = lazy(() =>
 const AgentProfilePage = lazy(() =>
   import('./pages/AgentProfilePage').then((m) => ({ default: m.AgentProfilePage })),
 );
+const TeamPage = lazy(() =>
+  import('./features/team/TeamPage').then((m) => ({ default: m.TeamPage })),
+);
+const AdminLeadsPage = lazy(() =>
+  import('./features/leads/pages/AdminLeadsPage').then((m) => ({ default: m.AdminLeadsPage })),
+);
+const MyLeadsPage = lazy(() =>
+  import('./features/leads/pages/MyLeadsPage').then((m) => ({ default: m.MyLeadsPage })),
+);
+const LeadDetailPage = lazy(() =>
+  import('./features/leads/pages/LeadDetailPage').then((m) => ({ default: m.LeadDetailPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -84,18 +96,12 @@ export function AppRoutes() {
                   <PlaceholderPage title="Dashboard" description="Your business at a glance." />
                 }
               />
+              <Route path="leads" element={<AdminLeadsPage />} />
               <Route
-                path="leads"
-                element={
-                  <PlaceholderPage title="Leads" description="Every lead in your business." />
-                }
+                path="leads/:id"
+                element={<LeadDetailPage listPath="/admin/leads" detailBasePath="/admin/leads" />}
               />
-              <Route
-                path="team"
-                element={
-                  <PlaceholderPage title="Team" description="Invite and manage your agents." />
-                }
-              />
+              <Route path="team" element={<TeamPage />} />
               <Route
                 path="imports"
                 element={
@@ -120,15 +126,11 @@ export function AppRoutes() {
           {/* Agents */}
           <Route element={<RequireRole roles={['agent']} />}>
             <Route path="/agent" element={<AgentLayout />}>
+              <Route index element={<MyLeadsPage />} />
+              <Route path="follow-ups" element={<MyLeadsPage defaultTab="due" />} />
               <Route
-                index
-                element={<PlaceholderPage title="My leads" description="Leads assigned to you." />}
-              />
-              <Route
-                path="follow-ups"
-                element={
-                  <PlaceholderPage title="Follow-ups" description="Calls you've scheduled." />
-                }
+                path="leads/:id"
+                element={<LeadDetailPage listPath="/agent" detailBasePath="/agent/leads" />}
               />
               <Route path="profile" element={<AgentProfilePage />} />
             </Route>

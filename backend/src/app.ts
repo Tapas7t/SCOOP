@@ -10,7 +10,9 @@ import { mongoSanitize } from './middleware/sanitize.js';
 import { apiRateLimiter, authRateLimiter, corsOptions } from './middleware/security.js';
 import type { AuthConfig } from './modules/auth/auth.config.js';
 import { createAuthService } from './modules/auth/auth.service.js';
+import { createLeadsService } from './modules/leads/leads.service.js';
 import { createPlatformService } from './modules/platform/platform.service.js';
+import { createTeamService } from './modules/team/team.service.js';
 import { createHealthRouter } from './routes/health.js';
 import { createV1Router } from './routes/v1.js';
 import type { Mailer } from './services/mailer.js';
@@ -61,7 +63,9 @@ export function createApp(config: AppConfig): Express {
   // 7. Versioned API. Per route: requireAuth → tenantContext → roleGuard → validate → controller
   const auth = createAuthService({ config: config.auth, mailer: config.mailer });
   const platform = createPlatformService({ config: config.auth, mailer: config.mailer, auth });
-  app.use('/api/v1', createV1Router({ config: config.auth, auth, platform }));
+  const team = createTeamService({ auth });
+  const leads = createLeadsService();
+  app.use('/api/v1', createV1Router({ config: config.auth, auth, platform, team, leads }));
 
   // 8. 404 → central error handler (always last)
   app.use(notFoundHandler);

@@ -1,0 +1,60 @@
+// Lead (PRD §5). Tenant-scoped. Soft-deleted leads keep isDeleted = true and are excluded from
+// every query in leads.service. Denormalised fields (firstContactAt, lastActivityAt,
+// nextFollowUpAt, flags) are written by the same service call that records the activity.
+import { type HydratedDocument, type InferSchemaType, model, Schema } from 'mongoose';
+import { tenantScope, type WithTenant } from '../../db/plugins/tenantScope.js';
+import { LEAD_STATUSES } from './lead.rules.js';
+
+const leadSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    phoneE164: { type: String, default: null, match: /^\+[1-9]\d{6,14}$/ },
+    email: { type: String, default: null, lowercase: true, trim: true, maxlength: 254 },
+    city: { type: String, default: null, trim: true, maxlength: 100 },
+    source: { type: String, default: null, trim: true, maxlength: 60 },
+    // Extra columns from imports or forms, shown as-is (plain text).
+    extra: { type: Map, of: String, default: () => new Map<string, string>() },
+
+    status: { type: String, enum: LEAD_STATUSES, default: 'new', required: true },
+    lostReason: { type: String, default: null, maxlength: 60 },
+    // Deal value in paise (integer), so money never goes through floating point.
+    wonValue: {
+      type: Number,
+      default: null,
+      min: 0,
+      validate: { validator: (v: number | null) => v === null || Number.isInteger(v) },
+    },
+
+    assignedTo: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    assignedAt: { type: Date, default: null },
+    firstContactAt: { type: Date, default: null },
+    lastActivityAt: { type: Date, default: null },
+    nextFollowUpAt: { type: Date, default: null },
+    flags: {
+      overdue: { type: Boolean, default: false },
+      stale: { type: Boolean, default: false },
+      // Left without an agent (e.g. their agent was deactivated); an admin should assign it.
+      needsAssignment: { type: Boolean, default: false },
+    },
+    doNotCall: { type: Boolean, default: false },
+
+    importId: { type: Schema.Types.ObjectId, default: null },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    isDeleted: { type: Boolean, default: false },
+    deletedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+
+leadSchema.plugin(tenantScope);
+
+// Every compound index starts with tenantId (PRD §5 rule 3).
+leadSchema.index({ tenantId: 1, phoneE164: 1 });
+leadSchema.index({ tenantId: 1, email: 1 });
+leadSchema.index({ tenantId: 1, assignedTo: 1, status: 1 });
+leadSchema.index({ tenantId: 1, nextFollowUpAt: 1 });
+leadSchema.index({ tenantId: 1, isDeleted: 1, createdAt: -1 });
+
+export type LeadAttrs = WithTenant<InferSchemaType<typeof leadSchema>>;
+export type LeadDocument = HydratedDocument<LeadAttrs>;
+export const Lead = model<LeadAttrs>('Lead', leadSchema);

@@ -1,0 +1,278 @@
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  dataOf,
+  errorOf,
+  inTenant,
+  makeMember,
+  makeTenant,
+  paginationOf,
+  type TestUser,
+} from '../../test/fixtures.js';
+import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
+import { createTestApp, tokenFromMail } from '../../test/testApp.js';
+import { AuditLog } from '../audit/auditLog.model.js';
+import { Session } from '../auth/session.model.js';
+import { Activity } from '../leads/activity.model.js';
+import { Lead } from '../leads/lead.model.js';
+import type { TenantDocument } from '../tenants/tenant.model.js';
+import { User } from '../users/user.model.js';
+
+const { app, mails } = createTestApp();
+
+let tenantA: TenantDocument;
+let tenantB: TenantDocument;
+let adminA: TestUser;
+let agentA1: TestUser;
+let agentA2: TestUser;
+let adminB: TestUser;
+let agentB: TestUser;
+let counter = 0;
+
+const unique = (prefix: string) => `${prefix}${String(++counter)}@team.example`;
+
+beforeAll(async () => {
+  await startMemoryMongo();
+  tenantA = await makeTenant('Team A');
+  tenantB = await makeTenant('Team B');
+  adminA = await makeMember(tenantA, 'admin@a.example', 'admin');
+  agentA1 = await makeMember(tenantA, 'agent1@a.example', 'agent');
+  agentA2 = await makeMember(tenantA, 'agent2@a.example', 'agent');
+  adminB = await makeMember(tenantB, 'admin@b.example', 'admin');
+  agentB = await makeMember(tenantB, 'agent@b.example', 'agent');
+}, 180_000);
+
+afterAll(async () => {
+  await stopMemoryMongo();
+});
+
+beforeEach(() => {
+  mails.length = 0;
+});
+
+describe('GET /team', () => {
+  it('lists only the caller’s business, paginated, with open-lead counts', async () => {
+    await inTenant(tenantA, () =>
+      Lead.create({ name: 'Open lead', phoneE164: '+919800000001', assignedTo: agentA1.user._id }),
+    );
+    const res = await request(app).get('/api/v1/team?limit=2').set(adminA.headers);
+    expect(res.status).toBe(200);
+    expect(paginationOf(res)).toMatchObject({ page: 1, limit: 2 });
+    const all = await request(app).get('/api/v1/team?limit=100').set(adminA.headers);
+    const members = dataOf<{ id: string; email: string; openLeads: number }[]>(all);
+    expect(members.map((m) => m.email)).not.toContain('admin@b.example');
+    expect(members.find((m) => m.id === agentA1.id)?.openLeads).toBe(1);
+  });
+
+  it('filters by role and refuses agents', async () => {
+    const res = await request(app).get('/api/v1/team?role=agent').set(adminA.headers);
+    expect(dataOf<{ role: string }[]>(res).every((m) => m.role === 'agent')).toBe(true);
+    const asAgent = await request(app).get('/api/v1/team').set(agentA1.headers);
+    expect(asAgent.status).toBe(403);
+    expect(errorOf(asAgent).code).toBe('FORBIDDEN');
+  });
+});
+
+describe('POST /team/invites', () => {
+  it('creates an invited user and emails a working invite link', async () => {
+    const email = unique('new-agent');
+    const res = await request(app)
+      .post('/api/v1/team/invites')
+      .set(adminA.headers)
+      .send({ email, name: 'New Agent', role: 'agent' });
+    expect(res.status).toBe(201);
+    expect(dataOf<{ member: { status: string } }>(res).member.status).toBe('invited');
+    const accepted = await request(app)
+      .post('/api/v1/auth/accept-invite')
+      .send({ token: tokenFromMail(mails.at(-1)), name: 'New Agent', password: 'agent-pass-1' });
+    expect(accepted.status).toBe(200);
+    const audit = await inTenant(tenantA, () => AuditLog.findOne({ action: 'user.invite' }));
+    expect(audit).not.toBeNull();
+  });
+
+  it('resends to an already-invited user, and refuses an email used anywhere else', async () => {
+    const email = unique('pending');
+    const body = { email, name: 'Pending', role: 'agent' };
+    await request(app).post('/api/v1/team/invites').set(adminA.headers).send(body);
+    const again = await request(app).post('/api/v1/team/invites').set(adminA.headers).send(body);
+    expect(again.status).toBe(200);
+    expect(dataOf<{ resent: boolean }>(again).resent).toBe(true);
+
+    const fromB = await request(app).post('/api/v1/team/invites').set(adminB.headers).send(body);
+    expect(fromB.status).toBe(409);
+    const taken = await request(app)
+      .post('/api/v1/team/invites')
+      .set(adminA.headers)
+      .send({ email: 'agent1@a.example', name: 'X', role: 'agent' });
+    expect(taken.status).toBe(409);
+    expect(errorOf(taken).code).toBe('CONFLICT');
+  });
+});
+
+describe('PATCH /team/:id', () => {
+  it('updates name, phone (normalised to E.164) and lead cap', async () => {
+    const res = await request(app)
+      .patch(`/api/v1/team/${agentA2.id}`)
+      .set(adminA.headers)
+      .send({ name: 'Agent Two', phone: '98765 43210', leadCap: 25 });
+    expect(res.status).toBe(200);
+    expect(dataOf(res)).toMatchObject({ name: 'Agent Two', phone: '+919876543210', leadCap: 25 });
+  });
+
+  it('rejects an invalid phone with a field error', async () => {
+    const res = await request(app)
+      .patch(`/api/v1/team/${agentA2.id}`)
+      .set(adminA.headers)
+      .send({ phone: '123' });
+    expect(res.status).toBe(400);
+    expect(errorOf(res).fields).toHaveProperty('phone');
+  });
+
+  it('returns 404 for a user of another business', async () => {
+    const res = await request(app)
+      .patch(`/api/v1/team/${agentB.id}`)
+      .set(adminA.headers)
+      .send({ name: 'Hijack' });
+    expect(res.status).toBe(404);
+    expect(errorOf(res).code).toBe('NOT_FOUND');
+  });
+
+  it('blocks demoting the last admin (CANNOT_SELF_DEMOTE)', async () => {
+    const res = await request(app)
+      .patch(`/api/v1/team/${adminB.id}`)
+      .set(adminB.headers)
+      .send({ role: 'agent' });
+    expect(res.status).toBe(403);
+    expect(errorOf(res).code).toBe('CANNOT_SELF_DEMOTE');
+  });
+
+  it('allows demoting an admin while another admin remains, effective immediately', async () => {
+    const tenant = await makeTenant('Two admins');
+    const first = await makeMember(tenant, unique('first-admin'), 'admin');
+    const second = await makeMember(tenant, unique('second-admin'), 'admin');
+    const res = await request(app)
+      .patch(`/api/v1/team/${second.id}`)
+      .set(first.headers)
+      .send({ role: 'agent' });
+    expect(res.status).toBe(200);
+    // The demoted admin's still-valid token now acts with the agent role.
+    const asDemoted = await request(app).get('/api/v1/team').set(second.headers);
+    expect(asDemoted.status).toBe(403);
+    // And now the remaining admin is the last one.
+    const self = await request(app)
+      .patch(`/api/v1/team/${first.id}`)
+      .set(first.headers)
+      .send({ role: 'agent' });
+    expect(errorOf(self).code).toBe('CANNOT_SELF_DEMOTE');
+  });
+});
+
+describe('POST /team/:id/deactivate', () => {
+  it('hands open leads to the chosen agent and signs the user out at once', async () => {
+    const leaving = await makeMember(tenantA, unique('leaving'), 'agent');
+    const [open, closed] = await inTenant(tenantA, () =>
+      Promise.all([
+        Lead.create({ name: 'Open', phoneE164: '+919811111111', assignedTo: leaving.user._id }),
+        Lead.create({
+          name: 'Won',
+          phoneE164: '+919811111112',
+          status: 'won',
+          wonValue: 5000,
+          assignedTo: leaving.user._id,
+        }),
+      ]),
+    );
+    await inTenant(tenantA, () =>
+      Session.create({
+        userId: leaving.user._id,
+        refreshTokenHash: `hash-${String(counter)}`,
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- mongoose NativeDate typing
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+    );
+
+    const res = await request(app)
+      .post(`/api/v1/team/${leaving.id}/deactivate`)
+      .set(adminA.headers)
+      .send({ handover: agentA1.id });
+    expect(res.status).toBe(200);
+    expect(dataOf(res)).toMatchObject({ leadsMoved: 1, handover: { type: 'agent' } });
+
+    const [openAfter, closedAfter, activity, sessions] = await inTenant(tenantA, () =>
+      Promise.all([
+        Lead.findById(open._id),
+        Lead.findById(closed._id),
+        Activity.findOne({ leadId: open._id, type: 'reassigned' }),
+        Session.countDocuments({ userId: leaving.user._id }),
+      ]),
+    );
+    expect(openAfter?.assignedTo?.toString()).toBe(agentA1.id);
+    expect(closedAfter?.assignedTo?.toString()).toBe(leaving.id); // history stays
+    expect(activity).not.toBeNull();
+    expect(sessions).toBe(0);
+
+    const blocked = await request(app).get('/api/v1/leads').set(leaving.headers);
+    expect(blocked.status).toBe(401);
+    expect(errorOf(blocked).code).toBe('TOKEN_INVALID');
+  });
+
+  it('"redistribute" leaves open leads unassigned and flags them', async () => {
+    const leaving = await makeMember(tenantA, unique('leaving'), 'agent');
+    const lead = await inTenant(tenantA, () =>
+      Lead.create({ name: 'Orphan', phoneE164: '+919822222222', assignedTo: leaving.user._id }),
+    );
+    const res = await request(app)
+      .post(`/api/v1/team/${leaving.id}/deactivate`)
+      .set(adminA.headers)
+      .send({ handover: 'redistribute' });
+    expect(res.status).toBe(200);
+    const after = await inTenant(tenantA, () => Lead.findById(lead._id));
+    expect(after?.assignedTo).toBeNull();
+    expect(after?.flags?.needsAssignment).toBe(true);
+  });
+
+  it('refuses a handover agent from another business or the same user', async () => {
+    const leaving = await makeMember(tenantA, unique('leaving'), 'agent');
+    for (const handover of [agentB.id, leaving.id]) {
+      const res = await request(app)
+        .post(`/api/v1/team/${leaving.id}/deactivate`)
+        .set(adminA.headers)
+        .send({ handover });
+      expect(res.status).toBe(400);
+      expect(errorOf(res).fields).toHaveProperty('handover');
+    }
+  });
+
+  it('returns 404 across businesses and blocks deactivating the last admin', async () => {
+    const cross = await request(app)
+      .post(`/api/v1/team/${agentB.id}/deactivate`)
+      .set(adminA.headers)
+      .send({ handover: 'redistribute' });
+    expect(cross.status).toBe(404);
+
+    const self = await request(app)
+      .post(`/api/v1/team/${adminB.id}/deactivate`)
+      .set(adminB.headers)
+      .send({ handover: 'redistribute' });
+    expect(self.status).toBe(403);
+    expect(errorOf(self).code).toBe('CANNOT_SELF_DEMOTE');
+    const stillActive = await inTenant(tenantB, () => User.findById(adminB.user._id));
+    expect(stillActive?.status).toBe('active');
+  });
+});
+
+describe('PATCH /users/me/availability', () => {
+  it('lets a user switch between available and away', async () => {
+    const away = await request(app)
+      .patch('/api/v1/users/me/availability')
+      .set(agentA2.headers)
+      .send({ availability: 'away' });
+    expect(away.status).toBe(200);
+    expect(dataOf(away)).toEqual({ availability: 'away' });
+    const bad = await request(app)
+      .patch('/api/v1/users/me/availability')
+      .set(agentA2.headers)
+      .send({ availability: 'busy' });
+    expect(bad.status).toBe(400);
+  });
+});

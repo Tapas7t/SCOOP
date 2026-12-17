@@ -14,6 +14,9 @@ import { hashPassword } from '../src/modules/auth/password.js';
 import { PlatformAdmin } from '../src/modules/platform/platformAdmin.model.js';
 import { Tenant } from '../src/modules/tenants/tenant.model.js';
 import { User } from '../src/modules/users/user.model.js';
+import { Lead } from '../src/modules/leads/lead.model.js';
+import { Activity } from '../src/modules/leads/activity.model.js';
+import { seedDemoLeads } from './demoLeads.js';
 import type { UserRole } from '../src/modules/users/user.roles.js';
 import { configureLogger } from '../src/utils/logger.js';
 
@@ -31,10 +34,11 @@ interface SeedUser {
 /** Demo platform owner (logs in at /platform/login). */
 const DEMO_PLATFORM_OWNER = { name: 'Demo Owner', email: 'owner@scoop.example' };
 
-const DEMO_TENANTS: { name: string; slug: string; users: SeedUser[] }[] = [
+const DEMO_TENANTS: { name: string; slug: string; phonePrefix: string; users: SeedUser[] }[] = [
   {
     name: 'Acme Realty',
     slug: 'acme-realty',
+    phonePrefix: '810',
     users: [
       { name: 'Asha Mehta', email: 'admin@acme-realty.example', role: 'admin' },
       { name: 'Rahul Verma', email: 'rahul@acme-realty.example', role: 'agent' },
@@ -45,6 +49,7 @@ const DEMO_TENANTS: { name: string; slug: string; users: SeedUser[] }[] = [
   {
     name: 'Bright Coaching',
     slug: 'bright-coaching',
+    phonePrefix: '820',
     users: [
       { name: 'Kavya Iyer', email: 'admin@bright-coaching.example', role: 'admin' },
       { name: 'Arjun Das', email: 'arjun@bright-coaching.example', role: 'agent' },
@@ -76,7 +81,13 @@ configureLogger({ nodeEnv: env.NODE_ENV, level: 'warn' }); // Keep the output to
 try {
   await connectDatabase({ uri: env.MONGODB_URI, dnsServers: env.DNS_SERVERS });
   // Build indexes (unique slug / email) before upserting, so a re-run can't create duplicates.
-  await Promise.all([Tenant.init(), User.init(), PlatformAdmin.init()]);
+  await Promise.all([
+    Tenant.init(),
+    User.init(),
+    PlatformAdmin.init(),
+    Lead.init(),
+    Activity.init(),
+  ]);
   const devPasswordHash = await hashPassword(DEV_PASSWORD);
 
   for (const demo of DEMO_TENANTS) {
@@ -88,6 +99,7 @@ try {
     const tenant = await Tenant.findOne({ slug: demo.slug }).orFail();
 
     let createdUsers = 0;
+    let createdLeads = 0;
     await runWithTenant(
       { tenantId: tenant._id.toString(), userId: null, role: 'system' },
       async () => {
@@ -112,15 +124,39 @@ try {
           { email: { $in: demo.users.map((u) => u.email) }, passwordHash: LEGACY_PLACEHOLDER_HASH },
           { $set: { passwordHash: devPasswordHash } },
         );
-        const agents = await User.countDocuments({ role: 'agent' });
-        await Tenant.updateOne({ _id: tenant._id }, { $set: { 'usage.agents': agents } });
+        const agents = await User.find({
+          role: 'agent',
+          status: 'active',
+          email: { $in: demo.users.map((u) => u.email) },
+        }).sort({ email: 1 });
+        const admin = await User.findOne({
+          role: 'admin',
+          email: { $in: demo.users.map((u) => u.email) },
+        });
+        createdLeads = await seedDemoLeads({
+          agentIds: agents.map((a) => a._id),
+          adminId: admin?._id ?? null,
+          phonePrefix: demo.phonePrefix,
+          emailDomain: `${demo.slug}-leads.example`,
+        });
+        const [agentCount, leadCount] = await Promise.all([
+          User.countDocuments({ role: 'agent' }),
+          Lead.countDocuments({ isDeleted: false }),
+        ]);
+        await Tenant.updateOne(
+          { _id: tenant._id },
+          { $set: { 'usage.agents': agentCount, 'usage.leads': leadCount } },
+        );
       },
     );
 
     const tenantState = tenantResult.upsertedCount > 0 ? 'created' : 'already existed';
     console.log(
       `${demo.name}: tenant ${tenantState}; users created ${String(createdUsers)}, ` +
-        `already present ${String(demo.users.length - createdUsers)}`,
+        `already present ${String(demo.users.length - createdUsers)}; ` +
+        (createdLeads > 0
+          ? `demo leads created ${String(createdLeads)}`
+          : 'demo leads already present'),
     );
   }
   const ownerResult = await PlatformAdmin.updateOne(

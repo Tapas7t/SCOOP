@@ -40,21 +40,43 @@ export class AppError extends Error {
   readonly statusCode: number;
   readonly code: ErrorCode;
   readonly fields: FieldErrors | undefined;
+  /** Extra machine-readable data, e.g. { existingLeadId } on DUPLICATE_LEAD. Never personal data. */
+  readonly details: Record<string, unknown> | undefined;
 
-  constructor(statusCode: number, code: ErrorCode, message: string, fields?: FieldErrors) {
+  constructor(
+    statusCode: number,
+    code: ErrorCode,
+    message: string,
+    fields?: FieldErrors,
+    details?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = 'AppError';
     this.statusCode = statusCode;
     this.code = code;
     this.fields = fields;
+    this.details = details;
   }
 }
 
 export interface ErrorBody {
   success: false;
-  error: { code: ErrorCode; message: string; fields?: FieldErrors };
+  error: {
+    code: ErrorCode;
+    message: string;
+    fields?: FieldErrors;
+    details?: Record<string, unknown>;
+  };
 }
 
-export function errorBody(code: ErrorCode, message: string, fields?: FieldErrors): ErrorBody {
-  return { success: false, error: fields ? { code, message, fields } : { code, message } };
+export function errorBody(
+  code: ErrorCode,
+  message: string,
+  fields?: FieldErrors,
+  details?: Record<string, unknown>,
+): ErrorBody {
+  return {
+    success: false,
+    error: { code, message, ...(fields ? { fields } : {}), ...(details ? { details } : {}) },
+  };
 }

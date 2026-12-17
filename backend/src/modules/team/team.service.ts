@@ -1,0 +1,348 @@
+// Team management (PRD TEAM-1..TEAM-4). Runs inside the caller's tenant context; every change
+// is audit-logged (ACT-3).
+import { Types } from 'mongoose';
+import { getTenantContext, withoutTenantScope } from '../../db/tenantContext.js';
+import { AppError } from '../../utils/AppError.js';
+import { assertTenantResource } from '../../utils/assertTenantResource.js';
+import { normalisePhoneField } from '../../utils/phone.js';
+import { recordUserAudit } from '../audit/audit.service.js';
+import type { AuthContext, AuthService } from '../auth/auth.service.js';
+import { Invite } from '../auth/invite.model.js';
+import { Session } from '../auth/session.model.js';
+import { Activity } from '../leads/activity.model.js';
+import { Lead } from '../leads/lead.model.js';
+import { OPEN_STATUSES } from '../leads/lead.rules.js';
+import { Tenant } from '../tenants/tenant.model.js';
+import { User, type UserDocument } from '../users/user.model.js';
+import type {
+  DeactivateBody,
+  InviteBody,
+  ListTeamQuery,
+  UpdateMemberBody,
+} from './team.schemas.js';
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  role: string;
+  status: string;
+  availability: string;
+  leadCap: number | null;
+  openLeads: number;
+  createdAt: Date;
+}
+
+const lastAdmin = () =>
+  new AppError(
+    403,
+    'CANNOT_SELF_DEMOTE',
+    'This is the last admin of the business. Make someone else an admin first.',
+  );
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isDuplicateKey(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 11000
+  );
+}
+
+async function currentTenant() {
+  const ctx = getTenantContext();
+  if (ctx === undefined) throw new Error('team service must run inside runWithTenant()');
+  return Tenant.findById(ctx.tenantId).orFail();
+}
+
+/** Open leads per user, for the team table. */
+async function openLeadCounts(userIds: Types.ObjectId[]): Promise<Map<string, number>> {
+  if (userIds.length === 0) return new Map();
+  const rows = await Lead.aggregate<{ _id: Types.ObjectId; count: number }>([
+    {
+      $match: {
+        assignedTo: { $in: userIds },
+        status: { $in: [...OPEN_STATUSES] },
+        isDeleted: false,
+      },
+    },
+    { $group: { _id: '$assignedTo', count: { $sum: 1 } } },
+  ]);
+  return new Map(rows.map((row) => [row._id.toString(), row.count]));
+}
+
+function memberView(user: UserDocument, openLeads: number): TeamMember {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    phone: user.phone ?? null,
+    role: user.role,
+    status: user.status,
+    availability: user.availability,
+    leadCap: user.leadCap ?? null,
+    openLeads,
+    createdAt: user.createdAt,
+  };
+}
+
+/** Would `user` stop being an active admin leave the business with none? */
+async function isLastActiveAdmin(user: UserDocument): Promise<boolean> {
+  if (user.role !== 'admin' || user.status !== 'active') return false;
+  const others = await User.countDocuments({
+    _id: { $ne: user._id },
+    role: 'admin',
+    status: 'active',
+  });
+  return others === 0;
+}
+
+export type TeamService = ReturnType<typeof createTeamService>;
+
+export function createTeamService(deps: { auth: AuthService }) {
+  async function list(query: ListTeamQuery) {
+    const filter: Record<string, unknown> = {};
+    if (query.role) filter.role = query.role;
+    if (query.status) filter.status = query.status;
+    if (query.search) {
+      const pattern = new RegExp(escapeRegex(query.search), 'i');
+      filter.$or = [{ name: pattern }, { email: pattern }];
+    }
+    const [total, users] = await Promise.all([
+      User.countDocuments(filter),
+      User.find(filter)
+        .sort({ status: 1, role: 1, name: 1 })
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit),
+    ]);
+    const counts = await openLeadCounts(users.map((u) => u._id));
+    return {
+      data: users.map((u) => memberView(u, counts.get(u.id) ?? 0)),
+      pagination: {
+        total,
+        page: query.page,
+        limit: query.limit,
+        totalPages: Math.ceil(total / query.limit),
+      },
+    };
+  }
+
+  /**
+   * Invites a new admin or agent. Inviting someone who is already invited to this business
+   * resends their invite. Emails are unique across Scoop (one user, one business).
+   */
+  async function invite(input: InviteBody, actor: AuthContext, ip: string | null) {
+    const tenant = await currentTenant();
+    const existing = await withoutTenantScope('team invite: check email is free', () =>
+      User.findOne({ email: input.email }),
+    );
+    if (existing && !(existing.tenantId.equals(tenant._id) && existing.status === 'invited')) {
+      throw new AppError(409, 'CONFLICT', 'A user with this email already exists');
+    }
+
+    let user: UserDocument;
+    let resent = false;
+    if (existing) {
+      user = await User.findById(existing._id).orFail();
+      user.name = input.name;
+      user.role = input.role;
+      await user.save();
+      resent = true;
+    } else {
+      try {
+        user = await User.create({
+          name: input.name,
+          email: input.email,
+          role: input.role,
+          status: 'invited',
+        });
+      } catch (error) {
+        if (isDuplicateKey(error)) {
+          throw new AppError(409, 'CONFLICT', 'A user with this email already exists');
+        }
+        throw error;
+      }
+    }
+
+    const { emailSent } = await deps.auth.sendInvite({
+      user,
+      tenantName: tenant.name,
+      invitedBy: new Types.ObjectId(actor.userId),
+    });
+    await recordUserAudit({
+      actorId: actor.userId,
+      action: resent ? 'user.invite_resend' : 'user.invite',
+      target: { type: 'user', id: user._id },
+      meta: { role: user.role, inviteEmailSent: emailSent },
+      ip,
+    });
+    return { member: memberView(user, 0), inviteEmailSent: emailSent, resent };
+  }
+
+  async function update(
+    id: string,
+    input: UpdateMemberBody,
+    actor: AuthContext,
+    ip: string | null,
+  ) {
+    const user = await assertTenantResource(User, id);
+    const changed: string[] = [];
+
+    if (input.role !== undefined && input.role !== user.role) {
+      if (input.role !== 'admin' && (await isLastActiveAdmin(user))) throw lastAdmin();
+      user.role = input.role;
+      changed.push('role');
+    }
+    if (input.name !== undefined && input.name !== user.name) {
+      user.name = input.name;
+      changed.push('name');
+    }
+    if (input.phone !== undefined) {
+      const tenant = await currentTenant();
+      const phone = normalisePhoneField(input.phone, tenant.country, 'phone');
+      if (phone !== (user.phone ?? null)) {
+        user.phone = phone;
+        changed.push('phone');
+      }
+    }
+    if (input.leadCap !== undefined && input.leadCap !== (user.leadCap ?? null)) {
+      user.leadCap = input.leadCap;
+      changed.push('leadCap');
+    }
+    if (input.availability !== undefined && input.availability !== user.availability) {
+      user.availability = input.availability;
+      changed.push('availability');
+    }
+
+    if (changed.length > 0) {
+      await user.save();
+      // A new role must not ride on an old refresh token.
+      if (changed.includes('role')) await Session.deleteMany({ userId: user._id });
+      await recordUserAudit({
+        actorId: actor.userId,
+        action: 'user.update',
+        target: { type: 'user', id: user._id },
+        meta: { fields: changed, ...(changed.includes('role') ? { role: user.role } : {}) },
+        ip,
+      });
+    }
+    const counts = await openLeadCounts([user._id]);
+    return memberView(user, counts.get(user.id) ?? 0);
+  }
+
+  /**
+   * Deactivates a user and hands their open leads over: to one named agent, or (for now,
+   * until distribution rules exist) back to the pool, unassigned and flagged needsAssignment.
+   */
+  async function deactivate(
+    id: string,
+    input: DeactivateBody,
+    actor: AuthContext,
+    ip: string | null,
+  ) {
+    const user = await assertTenantResource(User, id);
+    if (user.status === 'deactivated') {
+      throw new AppError(400, 'INVALID_REQUEST', 'This user is already deactivated');
+    }
+    if (await isLastActiveAdmin(user)) throw lastAdmin();
+
+    let toAgent: UserDocument | null = null;
+    if (input.handover !== 'redistribute') {
+      toAgent = await User.findOne({ _id: input.handover, role: 'agent', status: 'active' });
+      if (!toAgent || toAgent._id.equals(user._id)) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Validation failed', {
+          handover: ['Choose an active agent other than the one being deactivated'],
+        });
+      }
+    }
+
+    const openLeads = await Lead.find({
+      assignedTo: user._id,
+      status: { $in: [...OPEN_STATUSES] },
+      isDeleted: false,
+    }).select('_id');
+    const leadIds = openLeads.map((lead) => lead._id);
+    const now = new Date();
+
+    if (leadIds.length > 0) {
+      if (toAgent) {
+        await Lead.updateMany(
+          { _id: { $in: leadIds }, assignedTo: user._id },
+          {
+            $set: {
+              assignedTo: toAgent._id,
+              assignedAt: now,
+              'flags.needsAssignment': false,
+              lastActivityAt: now,
+            },
+          },
+        );
+      } else {
+        await Lead.updateMany(
+          { _id: { $in: leadIds }, assignedTo: user._id },
+          {
+            $set: {
+              assignedTo: null,
+              assignedAt: null,
+              'flags.needsAssignment': true,
+              lastActivityAt: now,
+            },
+          },
+        );
+      }
+      await Activity.insertMany(
+        leadIds.map((leadId) => ({
+          leadId,
+          actorId: actor.userId,
+          type: toAgent ? 'reassigned' : 'unassigned',
+          payload: {
+            from: user._id,
+            ...(toAgent ? { to: toAgent._id } : {}),
+            reason: 'user_deactivated',
+          },
+        })),
+      );
+    }
+
+    user.status = 'deactivated';
+    user.availability = 'away';
+    await user.save();
+    await Promise.all([
+      Session.deleteMany({ userId: user._id }),
+      Invite.deleteMany({ userId: user._id }),
+    ]);
+
+    await recordUserAudit({
+      actorId: actor.userId,
+      action: 'user.deactivate',
+      target: { type: 'user', id: user._id },
+      meta: {
+        handover: toAgent ? 'agent' : 'redistribute',
+        ...(toAgent ? { toAgentId: toAgent._id } : {}),
+        leadsMoved: leadIds.length,
+      },
+      ip,
+    });
+
+    return {
+      member: memberView(user, 0),
+      leadsMoved: leadIds.length,
+      handover: toAgent
+        ? { type: 'agent' as const, agentId: toAgent.id }
+        : { type: 'redistribute' as const },
+    };
+  }
+
+  async function setOwnAvailability(actor: AuthContext, availability: 'available' | 'away') {
+    const user = await User.findById(actor.userId).orFail();
+    if (user.availability !== availability) {
+      user.availability = availability;
+      await user.save();
+    }
+    return { availability: user.availability };
+  }
+
+  return { list, invite, update, deactivate, setOwnAvailability };
+}

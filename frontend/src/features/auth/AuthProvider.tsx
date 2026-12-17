@@ -67,9 +67,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [queryClient]);
 
+  const reloadUser = useCallback(async () => {
+    const user = await authApi.fetchCurrentUser();
+    setState({ status: 'authenticated', user });
+  }, []);
+
   const value = useMemo<AuthContextValue>(
-    () => ({ state, notice, login, logout }),
-    [state, notice, login, logout],
+    () => ({ state, notice, login, logout, reloadUser }),
+    [state, notice, login, logout, reloadUser],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -10,6 +10,7 @@ export function makeUser(role: UserRole): CurrentUser {
     tenantId: 't1',
     name: role === 'admin' ? 'Asha Admin' : 'Rahul Agent',
     email: `${role}@acme-realty.example`,
+    phone: null,
     role,
     status: 'active',
     availability: 'available',
@@ -23,6 +24,8 @@ export function makeUser(role: UserRole): CurrentUser {
       timezone: 'Asia/Kolkata',
       country: 'IN',
       currency: 'INR',
+      lostReasons: ['Price', 'No response', 'Other'],
+      leadSources: [],
     },
   };
 }
@@ -36,6 +39,7 @@ export function authValue(
     notice: null,
     login: vi.fn<AuthContextValue['login']>(),
     logout: vi.fn<AuthContextValue['logout']>(),
+    reloadUser: vi.fn<AuthContextValue['reloadUser']>(),
     ...overrides,
   };
 }

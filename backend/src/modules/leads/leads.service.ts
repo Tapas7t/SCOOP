@@ -1,0 +1,484 @@
+// Leads (PRD §4.5, §4.8, §5, §7). Runs inside the caller's tenant context.
+// Agents only ever touch leads assigned to them: every lookup goes through findVisible(), which
+// answers 404 for another agent's lead exactly as for another tenant's (PRD §5 rule 4).
+// Each change writes its activity in the same call that updates the lead's denormalised fields.
+import { Types } from 'mongoose';
+import { getTenantContext } from '../../db/tenantContext.js';
+import { AppError } from '../../utils/AppError.js';
+import { assertTenantResource } from '../../utils/assertTenantResource.js';
+import { normalisePhoneField } from '../../utils/phone.js';
+import type { AuthContext } from '../auth/auth.service.js';
+import { Tenant } from '../tenants/tenant.model.js';
+import { User } from '../users/user.model.js';
+import { Activity, type ActivityDocument } from './activity.model.js';
+import { Lead, type LeadDocument } from './lead.model.js';
+import { isReopen, OPEN_STATUSES, transitionError } from './lead.rules.js';
+import type {
+  AssignLeadsBody,
+  ChangeStatusBody,
+  CreateLeadBody,
+  ListActivitiesQuery,
+  ListLeadsQuery,
+  LogActivityBody,
+  UpdateLeadBody,
+} from './leads.schemas.js';
+
+type Actor = Pick<AuthContext, 'userId' | 'role'>;
+interface PersonRef {
+  id: string;
+  name: string;
+}
+
+const SORTS = {
+  newest: { createdAt: -1, _id: -1 },
+  oldest: { createdAt: 1, _id: 1 },
+  followUp: { nextFollowUpAt: 1, createdAt: -1 },
+  recentActivity: { lastActivityAt: -1, createdAt: -1 },
+} as const;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function fieldError(field: string, message: string): AppError {
+  return new AppError(400, 'VALIDATION_ERROR', 'Validation failed', { [field]: [message] });
+}
+
+async function currentTenant() {
+  const ctx = getTenantContext();
+  if (ctx === undefined) throw new Error('leads service must run inside runWithTenant()');
+  return Tenant.findById(ctx.tenantId).orFail();
+}
+
+/** Agents see only their own leads; admins see every lead of the business. */
+function ownership(actor: Actor): Record<string, unknown> {
+  return actor.role === 'agent' ? { assignedTo: new Types.ObjectId(actor.userId) } : {};
+}
+
+function findVisible(id: string, actor: Actor): Promise<LeadDocument> {
+  return assertTenantResource(Lead, id, { isDeleted: false, ...ownership(actor) });
+}
+
+/** id → name for the given users (in this tenant). */
+async function namesOf(ids: (Types.ObjectId | null | undefined)[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids.filter((id): id is Types.ObjectId => id != null).map(String))];
+  if (unique.length === 0) return new Map();
+  const users = await User.find({ _id: { $in: unique } }).select('name');
+  return new Map(users.map((u) => [u.id, u.name]));
+}
+
+function ref(id: Types.ObjectId | null | undefined, names: Map<string, string>): PersonRef | null {
+  if (id == null) return null;
+  const key = id.toString();
+  return { id: key, name: names.get(key) ?? 'Former user' };
+}
+
+export function leadView(lead: LeadDocument, names: Map<string, string>) {
+  return {
+    id: lead.id,
+    name: lead.name,
+    phoneE164: lead.phoneE164 ?? null,
+    email: lead.email ?? null,
+    city: lead.city ?? null,
+    source: lead.source ?? null,
+    extra: Object.fromEntries(lead.extra),
+    status: lead.status,
+    lostReason: lead.lostReason ?? null,
+    wonValue: lead.wonValue ?? null,
+    assignedTo: lead.assignedTo?.toString() ?? null,
+    assignee: ref(lead.assignedTo, names),
+    assignedAt: lead.assignedAt ?? null,
+    firstContactAt: lead.firstContactAt ?? null,
+    lastActivityAt: lead.lastActivityAt ?? null,
+    nextFollowUpAt: lead.nextFollowUpAt ?? null,
+    flags: {
+      overdue: lead.flags?.overdue ?? false,
+      stale: lead.flags?.stale ?? false,
+      needsAssignment: lead.flags?.needsAssignment ?? false,
+    },
+    doNotCall: lead.doNotCall,
+    createdAt: lead.createdAt,
+    updatedAt: lead.updatedAt,
+  };
+}
+export type LeadView = ReturnType<typeof leadView>;
+
+function asObjectId(value: unknown): Types.ObjectId | null {
+  if (value instanceof Types.ObjectId) return value;
+  if (typeof value === 'string' && /^[0-9a-fA-F]{24}$/.test(value)) {
+    return new Types.ObjectId(value);
+  }
+  return null;
+}
+
+function activityView(activity: ActivityDocument, names: Map<string, string>) {
+  const payload = (activity.payload ?? {}) as Record<string, unknown>;
+  return {
+    id: activity.id,
+    type: activity.type,
+    payload,
+    actor: ref(activity.actorId, names),
+    // Agents named in the payload (assignments), resolved for display.
+    fromUser: ref(asObjectId(payload.from), names),
+    toUser: ref(asObjectId(payload.to ?? payload.assignedTo), names),
+    createdAt: activity.createdAt,
+  };
+}
+
+async function viewOne(lead: LeadDocument): Promise<LeadView> {
+  return leadView(lead, await namesOf([lead.assignedTo]));
+}
+
+/** An active agent of this business, or a 400 on `field`. */
+async function activeAgent(id: string, field: string) {
+  const agent = await User.findOne({ _id: id, role: 'agent', status: 'active' });
+  if (!agent) throw fieldError(field, 'Choose an active agent');
+  return agent;
+}
+
+/** 409 DUPLICATE_LEAD if another live lead has this phone or email. */
+async function assertNotDuplicate(
+  phone: string | null,
+  email: string | null,
+  actor: Actor,
+  excludeId?: Types.ObjectId,
+): Promise<void> {
+  const or: Record<string, string>[] = [];
+  if (phone) or.push({ phoneE164: phone });
+  if (email) or.push({ email });
+  if (or.length === 0) return;
+  const existing = await Lead.findOne({
+    isDeleted: false,
+    $or: or,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  }).select('_id assignedTo');
+  if (!existing) return;
+  // The id is shared only with someone allowed to open that lead (PRD §7).
+  const visible = actor.role === 'admin' || existing.assignedTo?.equals(actor.userId) === true;
+  throw new AppError(
+    409,
+    'DUPLICATE_LEAD',
+    'A lead with this phone number or email already exists',
+    undefined,
+    visible ? { existingLeadId: existing.id } : undefined,
+  );
+}
+
+export type LeadsService = ReturnType<typeof createLeadsService>;
+
+export function createLeadsService() {
+  async function list(query: ListLeadsQuery, actor: Actor) {
+    const filter: Record<string, unknown> = { isDeleted: false };
+    if (actor.role === 'agent') {
+      filter.assignedTo = new Types.ObjectId(actor.userId);
+    } else if (query.assignedTo !== undefined) {
+      filter.assignedTo =
+        query.assignedTo === 'unassigned' ? null : new Types.ObjectId(query.assignedTo);
+    }
+    if (query.status?.length) filter.status = { $in: query.status };
+    if (query.source) filter.source = query.source;
+    for (const flag of query.flags ?? []) filter[`flags.${flag}`] = true;
+    if (query.followUpDueBefore) {
+      filter.nextFollowUpAt = { $ne: null, $lte: new Date(query.followUpDueBefore) };
+      filter.status ??= { $in: [...OPEN_STATUSES] };
+    }
+    if (query.search) {
+      const digits = query.search.replace(/[\s()+.-]/g, '');
+      if (/^\d{3,}$/.test(digits)) {
+        filter.phoneE164 = new RegExp(escapeRegex(digits));
+      } else {
+        const pattern = new RegExp(escapeRegex(query.search), 'i');
+        filter.$or = [{ name: pattern }, { email: pattern }, { city: pattern }];
+      }
+    }
+
+    const [total, leads] = await Promise.all([
+      Lead.countDocuments(filter),
+      Lead.find(filter)
+        .sort(SORTS[query.sort])
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit),
+    ]);
+    const names = await namesOf(leads.map((l) => l.assignedTo));
+    return {
+      data: leads.map((lead) => leadView(lead, names)),
+      pagination: {
+        total,
+        page: query.page,
+        limit: query.limit,
+        totalPages: Math.ceil(total / query.limit),
+      },
+    };
+  }
+
+  async function create(input: CreateLeadBody, actor: Actor): Promise<LeadView> {
+    const tenant = await currentTenant();
+    const phone = normalisePhoneField(input.phone, tenant.country, 'phone');
+    const email = input.email ?? null;
+    if (!phone && !email) throw fieldError('phone', 'Enter a phone number or an email');
+
+    let assignedTo: Types.ObjectId | null = null;
+    if (actor.role === 'agent') {
+      assignedTo = new Types.ObjectId(actor.userId);
+    } else if (input.assignedTo) {
+      assignedTo = (await activeAgent(input.assignedTo, 'assignedTo'))._id;
+    }
+
+    await assertNotDuplicate(phone, email, actor);
+    const now = new Date();
+    const lead = await Lead.create({
+      name: input.name,
+      phoneE164: phone,
+      email,
+      city: input.city ?? null,
+      source: input.source ?? null,
+      extra: input.extra ?? {},
+      doNotCall: input.doNotCall ?? false,
+      assignedTo,
+      assignedAt: assignedTo ? now : null,
+      createdBy: actor.userId,
+    });
+    await Activity.create({
+      leadId: lead._id,
+      actorId: actor.userId,
+      type: 'created',
+      payload: { source: lead.source ?? null, assignedTo },
+    });
+    await Tenant.updateOne({ _id: tenant._id }, { $inc: { 'usage.leads': 1 } });
+    return viewOne(lead);
+  }
+
+  async function get(id: string, actor: Actor): Promise<LeadView> {
+    return viewOne(await findVisible(id, actor));
+  }
+
+  /** Edits contact details (PRD: agents may edit their own leads). */
+  async function update(id: string, input: UpdateLeadBody, actor: Actor): Promise<LeadView> {
+    const lead = await findVisible(id, actor);
+    const changed: string[] = [];
+
+    if (input.phone !== undefined) {
+      const tenant = await currentTenant();
+      const phone = normalisePhoneField(input.phone, tenant.country, 'phone');
+      if (phone !== (lead.phoneE164 ?? null)) {
+        lead.phoneE164 = phone;
+        changed.push('phone');
+      }
+    }
+    if (input.email !== undefined && input.email !== (lead.email ?? null)) {
+      lead.email = input.email;
+      changed.push('email');
+    }
+    if (!lead.phoneE164 && !lead.email)
+      throw fieldError('phone', 'Keep a phone number or an email');
+    if (changed.length > 0) {
+      await assertNotDuplicate(
+        changed.includes('phone') ? (lead.phoneE164 ?? null) : null,
+        changed.includes('email') ? (lead.email ?? null) : null,
+        actor,
+        lead._id,
+      );
+    }
+
+    for (const key of ['name', 'city', 'source', 'doNotCall'] as const) {
+      const value = input[key];
+      if (value !== undefined && value !== (lead[key] ?? null)) {
+        lead.set(key, value);
+        changed.push(key);
+      }
+    }
+    if (input.extra !== undefined) {
+      lead.extra = new Map(Object.entries(input.extra));
+      changed.push('extra');
+    }
+
+    if (changed.length > 0) {
+      await lead.save();
+      await Activity.create({
+        leadId: lead._id,
+        actorId: actor.userId,
+        type: changed.includes('doNotCall') && changed.length === 1 ? 'flagged' : 'edited',
+        // Field names only: the values are on the lead itself.
+        payload: {
+          fields: changed,
+          ...(changed.includes('doNotCall') ? { doNotCall: lead.doNotCall } : {}),
+        },
+      });
+    }
+    return viewOne(lead);
+  }
+
+  /** Soft delete (admin). */
+  async function remove(id: string, actor: Actor): Promise<{ id: string; deleted: true }> {
+    const lead = await findVisible(id, actor);
+    lead.isDeleted = true;
+    lead.deletedAt = new Date();
+    await lead.save();
+    await Activity.create({ leadId: lead._id, actorId: actor.userId, type: 'deleted' });
+    await Tenant.updateOne(
+      { _id: lead.tenantId, 'usage.leads': { $gt: 0 } },
+      { $inc: { 'usage.leads': -1 } },
+    );
+    return { id: lead.id, deleted: true };
+  }
+
+  async function changeStatus(id: string, input: ChangeStatusBody, actor: Actor) {
+    const lead = await findVisible(id, actor);
+    const from = lead.status;
+    const to = input.status;
+    const problem = transitionError(from, to, actor.role);
+    if (problem) throw new AppError(400, 'INVALID_STATUS_TRANSITION', problem);
+
+    let lostReason: string | null = null;
+    if (to === 'lost') {
+      if (!input.lostReason) {
+        throw new AppError(400, 'LOST_REASON_REQUIRED', 'Choose why the lead was lost');
+      }
+      const tenant = await currentTenant();
+      const reasons = tenant.settings?.lostReasons ?? [];
+      lostReason = reasons.find((r) => r.toLowerCase() === input.lostReason?.toLowerCase()) ?? null;
+      if (lostReason === null) {
+        throw fieldError('lostReason', "Must be one of the business's lost reasons");
+      }
+    }
+    if (to === 'won' && input.wonValue === undefined) {
+      throw new AppError(400, 'WON_VALUE_REQUIRED', 'Enter the deal value');
+    }
+
+    const now = new Date();
+    const updated = await Lead.findOneAndUpdate(
+      { _id: lead._id, status: from, isDeleted: false },
+      {
+        $set: {
+          status: to,
+          lostReason,
+          wonValue: to === 'won' ? (input.wonValue ?? null) : null,
+          lastActivityAt: now,
+          ...(lead.firstContactAt ? {} : to === 'contacted' ? { firstContactAt: now } : {}),
+        },
+      },
+      { returnDocument: 'after' },
+    );
+    if (!updated) {
+      throw new AppError(409, 'CONFLICT', 'The lead changed while you were editing. Reload it.');
+    }
+    await Activity.create({
+      leadId: lead._id,
+      actorId: actor.userId,
+      type: 'status_changed',
+      payload: {
+        from,
+        to,
+        ...(lostReason ? { lostReason } : {}),
+        ...(to === 'won' ? { wonValue: input.wonValue } : {}),
+        ...(input.note ? { note: input.note } : {}),
+        ...(isReopen(from, to) ? { reopened: true } : {}),
+      },
+    });
+    return viewOne(updated);
+  }
+
+  /**
+   * Logs a call / WhatsApp outcome or a note. The first logged contact sets firstContactAt and
+   * moves a New lead to Contacted (WORK-5), with its own status_changed activity.
+   */
+  async function logActivity(id: string, input: LogActivityBody, actor: Actor) {
+    const lead = await findVisible(id, actor);
+    const now = new Date();
+    const isContact = input.type !== 'note';
+
+    await Lead.updateOne(
+      { _id: lead._id },
+      {
+        $set: {
+          lastActivityAt: now,
+          ...(isContact && !lead.firstContactAt ? { firstContactAt: now } : {}),
+        },
+      },
+    );
+    const activity = await Activity.create({
+      leadId: lead._id,
+      actorId: actor.userId,
+      type: input.type,
+      payload:
+        input.type === 'note'
+          ? { note: input.note }
+          : { outcome: input.outcome, ...(input.note ? { note: input.note } : {}) },
+    });
+
+    if (isContact) {
+      const moved = await Lead.updateOne(
+        { _id: lead._id, status: 'new' },
+        { $set: { status: 'contacted' } },
+      );
+      if (moved.modifiedCount === 1) {
+        await Activity.create({
+          leadId: lead._id,
+          actorId: actor.userId,
+          type: 'status_changed',
+          payload: { from: 'new', to: 'contacted', automatic: true },
+        });
+      }
+    }
+
+    const fresh = await Lead.findById(lead._id).orFail();
+    const names = await namesOf([new Types.ObjectId(actor.userId), fresh.assignedTo]);
+    return { activity: activityView(activity, names), lead: leadView(fresh, names) };
+  }
+
+  /** Newest first, cursor-paginated by activity id. */
+  async function listActivities(id: string, query: ListActivitiesQuery, actor: Actor) {
+    const lead = await findVisible(id, actor);
+    const activities = await Activity.find({
+      leadId: lead._id,
+      ...(query.cursor ? { _id: { $lt: new Types.ObjectId(query.cursor) } } : {}),
+    })
+      .sort({ _id: -1 })
+      .limit(query.limit + 1);
+    const page = activities.slice(0, query.limit);
+    const people = page.flatMap((a) => {
+      const payload = (a.payload ?? {}) as Record<string, unknown>;
+      return [a.actorId, asObjectId(payload.from), asObjectId(payload.to ?? payload.assignedTo)];
+    });
+    const names = await namesOf(people);
+    return {
+      data: page.map((a) => activityView(a, names)),
+      pagination: {
+        limit: query.limit,
+        nextCursor: activities.length > query.limit ? (page.at(-1)?.id ?? null) : null,
+      },
+    };
+  }
+
+  /** Bulk assign / reassign to one agent (admin). Already-assigned-to-them leads are skipped. */
+  async function assign(input: AssignLeadsBody, actor: Actor) {
+    const agent = await activeAgent(input.agentId, 'agentId');
+    const ids = [...new Set(input.leadIds)];
+    const leads = await Lead.find({ _id: { $in: ids }, isDeleted: false }).select('_id assignedTo');
+    const toMove = leads.filter((lead) => lead.assignedTo?.equals(agent._id) !== true);
+    const now = new Date();
+
+    if (toMove.length > 0) {
+      await Lead.updateMany(
+        { _id: { $in: toMove.map((l) => l._id) } },
+        { $set: { assignedTo: agent._id, assignedAt: now, 'flags.needsAssignment': false } },
+      );
+      await Activity.insertMany(
+        toMove.map((lead) => ({
+          leadId: lead._id,
+          actorId: actor.userId,
+          type: lead.assignedTo ? 'reassigned' : 'assigned',
+          payload: { from: lead.assignedTo ?? null, to: agent._id },
+        })),
+      );
+    }
+    return {
+      agent: { id: agent.id, name: agent.name },
+      assigned: toMove.length,
+      unchanged: leads.length - toMove.length,
+      notFound: ids.length - leads.length,
+    };
+  }
+
+  return { list, create, get, update, remove, changeStatus, logActivity, listActivities, assign };
+}

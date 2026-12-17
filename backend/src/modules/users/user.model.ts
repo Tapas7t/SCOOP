@@ -10,6 +10,8 @@ const PRIVATE_FIELDS = ['passwordHash', 'failedLogins', 'lockUntil', '__v'] as c
 const userSchema = new Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 100 },
+    // E.164 (normalised with the tenant's default country), or null.
+    phone: { type: String, default: null, match: /^\+[1-9]\d{6,14}$/ },
     email: {
       type: String,
       required: true,

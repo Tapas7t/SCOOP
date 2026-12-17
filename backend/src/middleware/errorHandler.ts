@@ -21,7 +21,7 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, next) 
   }
 
   if (err instanceof AppError) {
-    res.status(err.statusCode).json(errorBody(err.code, err.message, err.fields));
+    res.status(err.statusCode).json(errorBody(err.code, err.message, err.fields, err.details));
     return;
   }
 

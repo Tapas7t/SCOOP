@@ -1,0 +1,439 @@
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  dataOf,
+  errorOf,
+  inTenant,
+  makeMember,
+  makeTenant,
+  paginationOf,
+  type TestUser,
+} from '../../test/fixtures.js';
+import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
+import { createTestApp } from '../../test/testApp.js';
+import type { TenantDocument } from '../tenants/tenant.model.js';
+import { Activity } from './activity.model.js';
+import { Lead } from './lead.model.js';
+
+const { app } = createTestApp();
+
+let tenantA: TenantDocument;
+let tenantB: TenantDocument;
+let adminA: TestUser;
+let agentA1: TestUser;
+let agentA2: TestUser;
+let adminB: TestUser;
+let agentB: TestUser;
+let phoneCounter = 0;
+
+interface LeadBody {
+  id: string;
+  status: string;
+  phoneE164: string | null;
+  assignedTo: string | null;
+  firstContactAt: string | null;
+  lostReason: string | null;
+  wonValue: number | null;
+}
+
+/** A fresh valid Indian mobile number each call. */
+function nextPhone(): string {
+  phoneCounter += 1;
+  return `98${String(phoneCounter).padStart(8, '0')}`;
+}
+
+async function createLead(as: TestUser, body: Record<string, unknown> = {}): Promise<LeadBody> {
+  const res = await request(app)
+    .post('/api/v1/leads')
+    .set(as.headers)
+    .send({ name: 'Test Lead', phone: nextPhone(), ...body });
+  expect(res.status).toBe(201);
+  return dataOf<LeadBody>(res);
+}
+
+const setStatus = (as: TestUser, id: string, body: Record<string, unknown>) =>
+  request(app).post(`/api/v1/leads/${id}/status`).set(as.headers).send(body);
+
+beforeAll(async () => {
+  await startMemoryMongo();
+  tenantA = await makeTenant('Leads A');
+  tenantB = await makeTenant('Leads B');
+  adminA = await makeMember(tenantA, 'admin@leads-a.example', 'admin');
+  agentA1 = await makeMember(tenantA, 'agent1@leads-a.example', 'agent');
+  agentA2 = await makeMember(tenantA, 'agent2@leads-a.example', 'agent');
+  adminB = await makeMember(tenantB, 'admin@leads-b.example', 'admin');
+  agentB = await makeMember(tenantB, 'agent@leads-b.example', 'agent');
+}, 180_000);
+
+afterAll(async () => {
+  await stopMemoryMongo();
+});
+
+describe('POST /leads', () => {
+  it('normalises the phone with the business country and records a created activity', async () => {
+    const lead = await createLead(adminA, { phone: '098765-11111', assignedTo: agentA1.id });
+    expect(lead.phoneE164).toBe('+919876511111');
+    expect(lead.assignedTo).toBe(agentA1.id);
+    const created = await inTenant(tenantA, () =>
+      Activity.findOne({ leadId: lead.id, type: 'created' }),
+    );
+    expect(created).not.toBeNull();
+  });
+
+  it('assigns an agent’s own lead to themselves, ignoring assignedTo', async () => {
+    const lead = await createLead(agentA1, { assignedTo: agentA2.id });
+    expect(lead.assignedTo).toBe(agentA1.id);
+  });
+
+  it('needs a phone or an email, and a valid phone', async () => {
+    const none = await request(app).post('/api/v1/leads').set(adminA.headers).send({ name: 'X' });
+    expect(none.status).toBe(400);
+    expect(errorOf(none).fields).toHaveProperty('phone');
+    const bad = await request(app)
+      .post('/api/v1/leads')
+      .set(adminA.headers)
+      .send({ name: 'X', phone: '12345' });
+    expect(errorOf(bad).fields).toEqual({ phone: ['Must be a valid phone number'] });
+  });
+
+  it('refuses an assignee who is not an active agent of this business', async () => {
+    const res = await request(app)
+      .post('/api/v1/leads')
+      .set(adminA.headers)
+      .send({ name: 'X', phone: nextPhone(), assignedTo: agentB.id });
+    expect(res.status).toBe(400);
+    expect(errorOf(res).fields).toHaveProperty('assignedTo');
+  });
+});
+
+describe('duplicate detection', () => {
+  it('rejects the same phone in another format, or the same email (409 DUPLICATE_LEAD)', async () => {
+    const original = await createLead(adminA, {
+      phone: '+91 98111 22233',
+      email: 'dup@example.com',
+      assignedTo: agentA1.id,
+    });
+
+    const samePhone = await request(app)
+      .post('/api/v1/leads')
+      .set(adminA.headers)
+      .send({ name: 'Again', phone: '9811122233' });
+    expect(samePhone.status).toBe(409);
+    expect(errorOf(samePhone)).toMatchObject({
+      code: 'DUPLICATE_LEAD',
+      details: { existingLeadId: original.id },
+    });
+
+    const sameEmail = await request(app)
+      .post('/api/v1/leads')
+      .set(adminA.headers)
+      .send({ name: 'Again', email: 'DUP@example.com' });
+    expect(errorOf(sameEmail).code).toBe('DUPLICATE_LEAD');
+  });
+
+  it('hides the existing id from an agent who may not open that lead', async () => {
+    await createLead(adminA, { phone: '9811100001', assignedTo: agentA1.id });
+    const res = await request(app)
+      .post('/api/v1/leads')
+      .set(agentA2.headers)
+      .send({ name: 'Mine?', phone: '9811100001' });
+    expect(res.status).toBe(409);
+    expect(errorOf(res).details).toBeUndefined();
+  });
+
+  it('allows the same phone in another business', async () => {
+    await createLead(adminA, { phone: '9811100002' });
+    const res = await request(app)
+      .post('/api/v1/leads')
+      .set(adminB.headers)
+      .send({ name: 'Other business', phone: '9811100002' });
+    expect(res.status).toBe(201);
+  });
+});
+
+describe('GET /leads', () => {
+  it('agents see only their own leads, admins see all; paginated', async () => {
+    const mine = await createLead(adminA, { assignedTo: agentA2.id, name: 'Agent two lead' });
+    const theirs = await createLead(adminA, { assignedTo: agentA1.id });
+
+    const asAgent = await request(app).get('/api/v1/leads?limit=100').set(agentA2.headers);
+    const agentIds = dataOf<LeadBody[]>(asAgent).map((l) => l.id);
+    expect(agentIds).toContain(mine.id);
+    expect(agentIds).not.toContain(theirs.id);
+    // assignedTo is ignored for agents
+    const sneaky = await request(app)
+      .get(`/api/v1/leads?assignedTo=${agentA1.id}`)
+      .set(agentA2.headers);
+    expect(dataOf<LeadBody[]>(sneaky).every((l) => l.assignedTo === agentA2.id)).toBe(true);
+
+    const asAdmin = await request(app).get('/api/v1/leads?limit=2').set(adminA.headers);
+    expect(dataOf<LeadBody[]>(asAdmin)).toHaveLength(2);
+    expect(paginationOf(asAdmin)).toMatchObject({ page: 1, limit: 2 });
+    expect(paginationOf(asAdmin).total as number).toBeGreaterThan(2);
+  });
+
+  it('never shows another business’s leads', async () => {
+    const res = await request(app).get('/api/v1/leads?limit=100').set(adminB.headers);
+    expect(dataOf<LeadBody[]>(res).every((l) => l.phoneE164 !== '+919876511111')).toBe(true);
+  });
+
+  it('filters by status, unassigned and search (name or phone digits)', async () => {
+    const unassigned = await createLead(adminA, { name: 'Zebra Unassigned', phone: '9822233344' });
+    const byName = await request(app).get('/api/v1/leads?search=zebra').set(adminA.headers);
+    expect(dataOf<LeadBody[]>(byName).map((l) => l.id)).toEqual([unassigned.id]);
+    const byPhone = await request(app).get('/api/v1/leads?search=22233344').set(adminA.headers);
+    expect(dataOf<LeadBody[]>(byPhone).map((l) => l.id)).toEqual([unassigned.id]);
+    const pool = await request(app)
+      .get('/api/v1/leads?assignedTo=unassigned&limit=100')
+      .set(adminA.headers);
+    expect(dataOf<LeadBody[]>(pool).every((l) => l.assignedTo === null)).toBe(true);
+    const contacted = await request(app).get('/api/v1/leads?status=won,lost').set(adminA.headers);
+    expect(dataOf<LeadBody[]>(contacted).every((l) => ['won', 'lost'].includes(l.status))).toBe(
+      true,
+    );
+    const bad = await request(app).get('/api/v1/leads?status=open').set(adminA.headers);
+    expect(bad.status).toBe(400);
+  });
+});
+
+describe('access: other businesses and other agents get 404', () => {
+  it('every lead endpoint returns 404 across businesses', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const id = lead.id;
+    const calls = [
+      request(app).get(`/api/v1/leads/${id}`).set(adminB.headers),
+      request(app).patch(`/api/v1/leads/${id}`).set(adminB.headers).send({ name: 'X' }),
+      request(app).delete(`/api/v1/leads/${id}`).set(adminB.headers),
+      request(app)
+        .post(`/api/v1/leads/${id}/status`)
+        .set(adminB.headers)
+        .send({ status: 'contacted' }),
+      request(app)
+        .post(`/api/v1/leads/${id}/activities`)
+        .set(adminB.headers)
+        .send({ type: 'note', note: 'hi' }),
+      request(app).get(`/api/v1/leads/${id}/activities`).set(adminB.headers),
+      request(app).get(`/api/v1/leads/${id}`).set(agentB.headers),
+    ];
+    for (const res of await Promise.all(calls)) {
+      expect(res.status).toBe(404);
+      expect(errorOf(res).code).toBe('NOT_FOUND');
+    }
+    // Bulk assign by the other business touches nothing.
+    const assign = await request(app)
+      .post('/api/v1/leads/assign')
+      .set(adminB.headers)
+      .send({ leadIds: [id], agentId: agentB.id });
+    expect(dataOf(assign)).toMatchObject({ assigned: 0, notFound: 1 });
+    const after = await inTenant(tenantA, () => Lead.findById(id));
+    expect(after?.assignedTo?.toString()).toBe(agentA1.id);
+  });
+
+  it('an agent cannot see or change another agent’s lead', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const calls = [
+      request(app).get(`/api/v1/leads/${lead.id}`).set(agentA2.headers),
+      request(app).patch(`/api/v1/leads/${lead.id}`).set(agentA2.headers).send({ name: 'X' }),
+      request(app)
+        .post(`/api/v1/leads/${lead.id}/status`)
+        .set(agentA2.headers)
+        .send({ status: 'contacted' }),
+      request(app)
+        .post(`/api/v1/leads/${lead.id}/activities`)
+        .set(agentA2.headers)
+        .send({ type: 'call', outcome: 'busy' }),
+      request(app).get(`/api/v1/leads/${lead.id}/activities`).set(agentA2.headers),
+    ];
+    for (const res of await Promise.all(calls)) expect(res.status).toBe(404);
+  });
+
+  it('admin-only endpoints refuse agents', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const del = await request(app).delete(`/api/v1/leads/${lead.id}`).set(agentA1.headers);
+    expect(del.status).toBe(403);
+    const assign = await request(app)
+      .post('/api/v1/leads/assign')
+      .set(agentA1.headers)
+      .send({ leadIds: [lead.id], agentId: agentA1.id });
+    expect(assign.status).toBe(403);
+  });
+});
+
+describe('status changes', () => {
+  it('enforces the lifecycle (INVALID_STATUS_TRANSITION)', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const skip = await setStatus(agentA1, lead.id, { status: 'qualified' });
+    expect(skip.status).toBe(400);
+    expect(errorOf(skip).code).toBe('INVALID_STATUS_TRANSITION');
+    const ok = await setStatus(agentA1, lead.id, { status: 'contacted' });
+    expect(ok.status).toBe(200);
+    expect(dataOf<LeadBody>(ok).firstContactAt).not.toBeNull();
+  });
+
+  it('Lost needs a reason from the business list (LOST_REASON_REQUIRED)', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    await setStatus(agentA1, lead.id, { status: 'contacted' });
+    const missing = await setStatus(agentA1, lead.id, { status: 'lost' });
+    expect(errorOf(missing).code).toBe('LOST_REASON_REQUIRED');
+    const unknown = await setStatus(agentA1, lead.id, { status: 'lost', lostReason: 'Aliens' });
+    expect(errorOf(unknown).fields).toHaveProperty('lostReason');
+    const ok = await setStatus(agentA1, lead.id, { status: 'lost', lostReason: 'price' });
+    expect(dataOf<LeadBody>(ok)).toMatchObject({ status: 'lost', lostReason: 'Price' });
+  });
+
+  it('Won needs a deal value in paise (WON_VALUE_REQUIRED)', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    await setStatus(agentA1, lead.id, { status: 'contacted' });
+    const missing = await setStatus(agentA1, lead.id, { status: 'won' });
+    expect(errorOf(missing).code).toBe('WON_VALUE_REQUIRED');
+    const fractional = await setStatus(agentA1, lead.id, { status: 'won', wonValue: 10.5 });
+    expect(errorOf(fractional).code).toBe('VALIDATION_ERROR');
+    const ok = await setStatus(agentA1, lead.id, { status: 'won', wonValue: 2_500_000 });
+    expect(dataOf<LeadBody>(ok)).toMatchObject({ status: 'won', wonValue: 2_500_000 });
+  });
+
+  it('only an admin can reopen a closed lead, and the reopen is logged', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    await setStatus(agentA1, lead.id, { status: 'contacted' });
+    await setStatus(agentA1, lead.id, { status: 'lost', lostReason: 'Other' });
+    const byAgent = await setStatus(agentA1, lead.id, { status: 'contacted' });
+    expect(errorOf(byAgent).code).toBe('INVALID_STATUS_TRANSITION');
+    const byAdmin = await setStatus(adminA, lead.id, { status: 'contacted' });
+    expect(dataOf<LeadBody>(byAdmin)).toMatchObject({ status: 'contacted', lostReason: null });
+    const reopen = await inTenant(tenantA, () =>
+      Activity.findOne({ leadId: lead.id, 'payload.reopened': true }),
+    );
+    expect(reopen).not.toBeNull();
+  });
+});
+
+describe('activities', () => {
+  it('the first logged call moves New → Contacted and sets firstContactAt', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const res = await request(app)
+      .post(`/api/v1/leads/${lead.id}/activities`)
+      .set(agentA1.headers)
+      .send({ type: 'call', outcome: 'interested', note: 'Wants a visit' });
+    expect(res.status).toBe(201);
+    const data = dataOf<{ activity: { type: string }; lead: LeadBody }>(res);
+    expect(data.activity.type).toBe('call');
+    expect(data.lead.status).toBe('contacted');
+    expect(data.lead.firstContactAt).not.toBeNull();
+
+    const timeline = await request(app)
+      .get(`/api/v1/leads/${lead.id}/activities`)
+      .set(agentA1.headers);
+    const types = dataOf<{ type: string; actor: { name: string } | null }[]>(timeline).map(
+      (a) => a.type,
+    );
+    expect(types).toEqual(['status_changed', 'call', 'created']); // newest first
+  });
+
+  it('a note does not change the status', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const res = await request(app)
+      .post(`/api/v1/leads/${lead.id}/activities`)
+      .set(agentA1.headers)
+      .send({ type: 'note', note: 'Prefers evenings' });
+    expect(dataOf<{ lead: LeadBody }>(res).lead.status).toBe('new');
+    const tooLong = await request(app)
+      .post(`/api/v1/leads/${lead.id}/activities`)
+      .set(agentA1.headers)
+      .send({ type: 'note', note: 'x'.repeat(2001) });
+    expect(tooLong.status).toBe(400);
+    const noOutcome = await request(app)
+      .post(`/api/v1/leads/${lead.id}/activities`)
+      .set(agentA1.headers)
+      .send({ type: 'call' });
+    expect(noOutcome.status).toBe(400);
+  });
+
+  it('pages the timeline with a cursor', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    for (const note of ['one', 'two', 'three']) {
+      await request(app)
+        .post(`/api/v1/leads/${lead.id}/activities`)
+        .set(agentA1.headers)
+        .send({ type: 'note', note });
+    }
+    const first = await request(app)
+      .get(`/api/v1/leads/${lead.id}/activities?limit=2`)
+      .set(agentA1.headers);
+    const { nextCursor } = paginationOf(first) as { nextCursor: string | null };
+    expect(nextCursor).not.toBeNull();
+    const second = await request(app)
+      .get(`/api/v1/leads/${lead.id}/activities?limit=2&cursor=${String(nextCursor)}`)
+      .set(agentA1.headers);
+    const notes = [
+      ...dataOf<{ payload: { note?: string } }[]>(first),
+      ...dataOf<{ payload: { note?: string } }[]>(second),
+    ].map((a) => a.payload.note ?? 'created');
+    expect(notes).toEqual(['three', 'two', 'one', 'created']);
+    expect(paginationOf(second).nextCursor).toBeNull();
+  });
+
+  it('activities are append-only', async () => {
+    const lead = await createLead(adminA);
+    await expect(
+      inTenant(tenantA, () => Activity.updateOne({ leadId: lead.id }, { type: 'note' })),
+    ).rejects.toThrow(/append-only/);
+  });
+});
+
+describe('edit, delete and bulk assign', () => {
+  it('agents edit contact details of their own leads; duplicates are refused', async () => {
+    const lead = await createLead(agentA1, { city: 'Pune' });
+    const other = await createLead(agentA1);
+    const ok = await request(app)
+      .patch(`/api/v1/leads/${lead.id}`)
+      .set(agentA1.headers)
+      .send({ city: 'Mumbai', doNotCall: true });
+    expect(dataOf(ok)).toMatchObject({ city: 'Mumbai', doNotCall: true });
+    const dup = await request(app)
+      .patch(`/api/v1/leads/${lead.id}`)
+      .set(agentA1.headers)
+      .send({ phone: other.phoneE164 });
+    expect(errorOf(dup).code).toBe('DUPLICATE_LEAD');
+  });
+
+  it('admin soft-deletes: the lead disappears but is kept', async () => {
+    const lead = await createLead(adminA);
+    const res = await request(app).delete(`/api/v1/leads/${lead.id}`).set(adminA.headers);
+    expect(res.status).toBe(200);
+    const gone = await request(app).get(`/api/v1/leads/${lead.id}`).set(adminA.headers);
+    expect(gone.status).toBe(404);
+    const kept = await inTenant(tenantA, () => Lead.findById(lead.id));
+    expect(kept?.isDeleted).toBe(true);
+    // a deleted lead no longer blocks the same phone
+    const again = await request(app)
+      .post('/api/v1/leads')
+      .set(adminA.headers)
+      .send({ name: 'Back', phone: lead.phoneE164 });
+    expect(again.status).toBe(201);
+  });
+
+  it('bulk assigns to an active agent and logs assigned / reassigned', async () => {
+    const fresh = await createLead(adminA);
+    const moving = await createLead(adminA, { assignedTo: agentA1.id });
+    const already = await createLead(adminA, { assignedTo: agentA2.id });
+    const res = await request(app)
+      .post('/api/v1/leads/assign')
+      .set(adminA.headers)
+      .send({ leadIds: [fresh.id, moving.id, already.id], agentId: agentA2.id });
+    expect(res.status).toBe(200);
+    expect(dataOf(res)).toMatchObject({ assigned: 2, unchanged: 1, notFound: 0 });
+    const types = await inTenant(tenantA, () =>
+      Activity.find({
+        leadId: { $in: [fresh.id, moving.id] },
+        type: { $in: ['assigned', 'reassigned'] },
+      }),
+    );
+    expect(types.map((a) => a.type).sort()).toEqual(['assigned', 'reassigned']);
+
+    const toOtherBusiness = await request(app)
+      .post('/api/v1/leads/assign')
+      .set(adminA.headers)
+      .send({ leadIds: [fresh.id], agentId: agentB.id });
+    expect(toOtherBusiness.status).toBe(400);
+  });
+});

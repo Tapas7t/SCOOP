@@ -1,0 +1,79 @@
+// Team endpoints (backend/src/modules/team) as TanStack Query hooks.
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { client } from '../../lib/api/client';
+import type { ApiSuccess, Paginated } from '../../lib/api/types';
+import type { UserRole } from '../auth/types';
+import type { TeamMember, TeamQuery, UpdateMemberInput } from './types';
+
+const teamKey = ['team'] as const;
+
+export function useTeam(query: TeamQuery) {
+  return useQuery({
+    queryKey: [...teamKey, query],
+    queryFn: async () => (await client.get<Paginated<TeamMember>>('/team', { params: query })).data,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Active agents, for assignment and handover pickers (first 100). */
+export function useActiveAgents(enabled = true) {
+  return useQuery({
+    queryKey: [...teamKey, 'active-agents'],
+    queryFn: async () =>
+      (
+        await client.get<Paginated<TeamMember>>('/team', {
+          params: { role: 'agent', status: 'active', limit: 100 },
+        })
+      ).data.data,
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+function useTeamMutation<TInput, TResult>(fn: (input: TInput) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: teamKey }),
+        queryClient.invalidateQueries({ queryKey: ['leads'] }),
+      ]);
+    },
+  });
+}
+
+export function useInviteMember() {
+  return useTeamMutation(
+    async (input: { email: string; name: string; role: UserRole }) =>
+      (
+        await client.post<
+          ApiSuccess<{ member: TeamMember; inviteEmailSent: boolean; resent: boolean }>
+        >('/team/invites', input)
+      ).data.data,
+  );
+}
+
+export function useUpdateMember() {
+  return useTeamMutation(
+    async ({ id, ...input }: UpdateMemberInput & { id: string }) =>
+      (await client.patch<ApiSuccess<TeamMember>>(`/team/${encodeURIComponent(id)}`, input)).data
+        .data,
+  );
+}
+
+export function useDeactivateMember() {
+  return useTeamMutation(
+    async ({ id, handover }: { id: string; handover: string }) =>
+      (
+        await client.post<ApiSuccess<{ member: TeamMember; leadsMoved: number }>>(
+          `/team/${encodeURIComponent(id)}/deactivate`,
+          { handover },
+        )
+      ).data.data,
+  );
+}
+
+export async function setMyAvailability(availability: 'available' | 'away'): Promise<void> {
+  await client.patch('/users/me/availability', { availability });
+}

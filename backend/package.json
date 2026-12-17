@@ -2,7 +2,7 @@
   "name": "scoop-backend",
   "version": "0.1.0",
   "private": true,
-  "description": "Scoop API \u2014 Express 5 + TypeScript",
+  "description": "Scoop API — Express 5 + TypeScript",
   "type": "module",
   "engines": {
     "node": ">=24.0.0"
@@ -30,6 +30,7 @@
     "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
+    "libphonenumber-js": "^1.13.18",
     "mongoose": "^9.13.4",
     "nodemailer": "^10.6.7",
     "winston": "^3.19.0",

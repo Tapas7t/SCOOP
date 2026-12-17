@@ -12,6 +12,8 @@ export interface AuthContextValue {
   notice: string | null;
   login: (email: string, password: string) => Promise<CurrentUser>;
   logout: () => Promise<void>;
+  /** Re-reads GET /users/me, e.g. after changing availability. */
+  reloadUser: () => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

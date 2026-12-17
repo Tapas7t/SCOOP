@@ -1,0 +1,79 @@
+// Mirrors backend/src/modules/leads (leadView / activityView).
+export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'won' | 'lost';
+export type ContactOutcome =
+  'no_answer' | 'busy' | 'call_back_later' | 'interested' | 'not_interested' | 'wrong_number';
+
+export interface PersonRef {
+  id: string;
+  name: string;
+}
+
+export interface Lead {
+  id: string;
+  name: string;
+  phoneE164: string | null;
+  email: string | null;
+  city: string | null;
+  source: string | null;
+  extra: Record<string, string>;
+  status: LeadStatus;
+  lostReason: string | null;
+  /** Paise. */
+  wonValue: number | null;
+  assignedTo: string | null;
+  assignee: PersonRef | null;
+  assignedAt: string | null;
+  firstContactAt: string | null;
+  lastActivityAt: string | null;
+  nextFollowUpAt: string | null;
+  flags: { overdue: boolean; stale: boolean; needsAssignment: boolean };
+  doNotCall: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Activity {
+  id: string;
+  type:
+    | 'created'
+    | 'imported'
+    | 'assigned'
+    | 'reassigned'
+    | 'unassigned'
+    | 'status_changed'
+    | 'call'
+    | 'whatsapp'
+    | 'note'
+    | 'follow_up_set'
+    | 'follow_up_done'
+    | 'flagged'
+    | 'edited'
+    | 'deleted';
+  payload: Record<string, unknown>;
+  actor: PersonRef | null;
+  fromUser: PersonRef | null;
+  toUser: PersonRef | null;
+  createdAt: string;
+}
+
+export interface LeadQuery {
+  page: number;
+  limit: number;
+  status?: string;
+  source?: string;
+  assignedTo?: string;
+  flags?: string;
+  search?: string;
+  followUpDueBefore?: string;
+  sort?: 'newest' | 'oldest' | 'followUp' | 'recentActivity';
+}
+
+export interface LeadInput {
+  name?: string;
+  phone?: string | null;
+  email?: string | null;
+  city?: string | null;
+  source?: string | null;
+  doNotCall?: boolean;
+  assignedTo?: string | null;
+}

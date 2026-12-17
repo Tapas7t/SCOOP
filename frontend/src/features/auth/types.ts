@@ -8,6 +8,9 @@ export interface TenantSummary {
   timezone: string;
   country: string;
   currency: string;
+  /** Business lists (PRD SET-2): lost reasons for closing leads, known lead sources. */
+  lostReasons: string[];
+  leadSources: string[];
 }
 
 export interface CurrentUser {
@@ -15,6 +18,7 @@ export interface CurrentUser {
   tenantId: string;
   name: string;
   email: string;
+  phone: string | null;
   role: UserRole;
   status: 'invited' | 'active' | 'deactivated';
   availability: 'available' | 'away';

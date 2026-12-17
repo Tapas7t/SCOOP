@@ -1,0 +1,152 @@
+// Lead endpoints (backend/src/modules/leads) as TanStack Query hooks.
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { client } from '../../lib/api/client';
+import type { ApiSuccess, Paginated } from '../../lib/api/types';
+import type { Activity, ContactOutcome, Lead, LeadInput, LeadQuery, LeadStatus } from './types';
+
+export const leadsKey = ['leads'] as const;
+const leadKey = (id: string) => ['lead', id] as const;
+const activitiesKey = (id: string) => ['lead', id, 'activities'] as const;
+
+const path = (id: string) => `/leads/${encodeURIComponent(id)}`;
+
+export async function fetchLeads(query: LeadQuery): Promise<Paginated<Lead>> {
+  return (await client.get<Paginated<Lead>>('/leads', { params: query })).data;
+}
+
+export function useLeads(query: LeadQuery) {
+  return useQuery({
+    queryKey: [...leadsKey, query],
+    queryFn: () => fetchLeads(query),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** "Load more" lists for the agent's phone screen. */
+export function useInfiniteLeads(query: Omit<LeadQuery, 'page'>) {
+  return useInfiniteQuery({
+    queryKey: [...leadsKey, 'infinite', query],
+    queryFn: ({ pageParam }) => fetchLeads({ ...query, page: pageParam }),
+    initialPageParam: 1,
+    getNextPageParam: (last) =>
+      last.pagination.page < last.pagination.totalPages ? last.pagination.page + 1 : undefined,
+  });
+}
+
+export function useLead(id: string) {
+  return useQuery({
+    queryKey: leadKey(id),
+    queryFn: async () => (await client.get<ApiSuccess<Lead>>(path(id))).data.data,
+  });
+}
+
+interface ActivityPage {
+  data: Activity[];
+  pagination: { limit: number; nextCursor: string | null };
+}
+
+export function useActivities(id: string) {
+  return useInfiniteQuery({
+    queryKey: activitiesKey(id),
+    queryFn: async ({ pageParam }) =>
+      (
+        await client.get<ActivityPage>(`${path(id)}/activities`, {
+          params: { limit: 20, ...(pageParam ? { cursor: pageParam } : {}) },
+        })
+      ).data,
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.pagination.nextCursor,
+  });
+}
+
+/** After any lead change: refresh lists, the lead and its timeline. */
+function useLeadMutation<TInput, TResult>(
+  fn: (input: TInput) => Promise<TResult>,
+  leadId?: (input: TInput, result: TResult) => string | undefined,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: async (result, input) => {
+      const id = leadId?.(input, result);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: leadsKey }),
+        queryClient.invalidateQueries({ queryKey: ['team'] }),
+        ...(id ? [queryClient.invalidateQueries({ queryKey: leadKey(id) })] : []),
+      ]);
+    },
+  });
+}
+
+export function useCreateLead() {
+  return useLeadMutation(
+    async (input: LeadInput & { name: string }) =>
+      (await client.post<ApiSuccess<Lead>>('/leads', input)).data.data,
+  );
+}
+
+export function useUpdateLead() {
+  return useLeadMutation(
+    async ({ id, ...input }: LeadInput & { id: string }) =>
+      (await client.patch<ApiSuccess<Lead>>(path(id), input)).data.data,
+    (input) => input.id,
+  );
+}
+
+export function useChangeStatus() {
+  return useLeadMutation(
+    async ({
+      id,
+      ...input
+    }: {
+      id: string;
+      status: LeadStatus;
+      lostReason?: string;
+      wonValue?: number;
+      note?: string;
+    }) => (await client.post<ApiSuccess<Lead>>(`${path(id)}/status`, input)).data.data,
+    (input) => input.id,
+  );
+}
+
+export type LogInput =
+  | { type: 'call' | 'whatsapp'; outcome: ContactOutcome; note?: string }
+  | { type: 'note'; note: string };
+
+export function useLogActivity() {
+  return useLeadMutation(
+    async ({ id, ...input }: LogInput & { id: string }) =>
+      (
+        await client.post<ApiSuccess<{ activity: Activity; lead: Lead }>>(
+          `${path(id)}/activities`,
+          input,
+        )
+      ).data.data,
+    (input) => input.id,
+  );
+}
+
+export function useAssignLeads() {
+  return useLeadMutation(
+    async (input: { leadIds: string[]; agentId: string }) =>
+      (
+        await client.post<ApiSuccess<{ assigned: number; unchanged: number; notFound: number }>>(
+          '/leads/assign',
+          input,
+        )
+      ).data.data,
+    (input) => (input.leadIds.length === 1 ? input.leadIds[0] : undefined),
+  );
+}
+
+export function useDeleteLead() {
+  return useLeadMutation(async (id: string) => {
+    await client.delete(path(id));
+  });
+}
