@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Alert } from '../../components/ui/Alert';
 import { Badge } from '../../components/ui/Badge';
@@ -34,6 +34,16 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
   const [distribution, setDistribution] = useState('auto');
   const [error, setError] = useState<string | null>(null);
   const confirm = useConfirmImport();
+  const top = useRef<HTMLDivElement>(null);
+  const firstRender = useRef(true);
+  // On a phone the Next button is far down the page: bring the new step's top into view.
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [step]);
   const hasContact = mapping.phone !== null || mapping.email !== null;
 
   const next = () => {
@@ -69,7 +79,7 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
   };
 
   return (
-    <div className="space-y-5">
+    <div ref={top} className="scroll-mt-20 space-y-5">
       <Stepper current={step} />
       {error && <Alert tone="error">{error}</Alert>}
       {step === 1 && (

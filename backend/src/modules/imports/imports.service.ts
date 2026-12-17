@@ -375,7 +375,7 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
   await notifyUsers([uploader], {
     type: 'import_finished',
     title: `Import finished: ${done.fileName}`,
-    body: `${String(c?.created ?? 0)} created, ${String(c?.updated ?? 0)} updated, ${String(c?.duplicates ?? 0)} duplicates skipped, ${String(c?.failed ?? 0)} failed.`,
+    body: `${String(c?.created ?? 0)} created, ${String(c?.updated ?? 0)} updated, ${String(c?.duplicates ?? 0)} ${c?.duplicates === 1 ? 'duplicate' : 'duplicates'} skipped, ${String(c?.failed ?? 0)} failed.`,
     importId: done._id,
   });
   if (mode === 'auto' && unassignedTotal > 0) {

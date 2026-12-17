@@ -14,6 +14,7 @@ import { createFollowUpsService } from './modules/followUps/followUps.service.js
 import { createImportsService, type ImportsConfig } from './modules/imports/imports.service.js';
 import { createLeadsService } from './modules/leads/leads.service.js';
 import { createNotificationsService } from './modules/notifications/notifications.service.js';
+import { createReportsService } from './modules/reports/reports.service.js';
 import { createPlatformService } from './modules/platform/platform.service.js';
 import { createTeamService } from './modules/team/team.service.js';
 import { createHealthRouter } from './routes/health.js';
@@ -75,6 +76,7 @@ export function createApp(config: AppConfig): Express {
   const leads = createLeadsService();
   const followUps = createFollowUpsService();
   const notifications = createNotificationsService();
+  const reports = createReportsService();
   const imports = createImportsService(config.imports);
   app.use(
     '/api/v1',
@@ -86,6 +88,7 @@ export function createApp(config: AppConfig): Express {
       leads,
       followUps,
       notifications,
+      reports,
       imports,
       importsConfig: config.imports,
       ...(config.rateLimits?.importsPerHour === undefined

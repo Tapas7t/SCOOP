@@ -45,6 +45,9 @@ const AgentLayout = lazy(() =>
 const AgentProfilePage = lazy(() =>
   import('./pages/AgentProfilePage').then((m) => ({ default: m.AgentProfilePage })),
 );
+const DashboardPage = lazy(() =>
+  import('./features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
 const ImportsPage = lazy(() =>
   import('./features/imports/ImportsPage').then((m) => ({ default: m.ImportsPage })),
 );
@@ -93,12 +96,7 @@ export function AppRoutes() {
         <Route element={<RequireAuth />}>
           <Route element={<RequireRole roles={['admin']} />}>
             <Route path="/admin" element={<AdminLayout />}>
-              <Route
-                index
-                element={
-                  <PlaceholderPage title="Dashboard" description="Your business at a glance." />
-                }
-              />
+              <Route index element={<DashboardPage />} />
               <Route path="leads" element={<AdminLeadsPage />} />
               <Route
                 path="leads/:id"

@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Scoop API",
-    "description": "Scoop backend: health, tenant-user auth, team, leads, follow-ups, notifications, imports, settings and platform owner routes. Log in first (Auth → Login as admin@acme-realty.example); Team and Leads use {{accessToken}}. Select the 'Scoop local' environment. Responses follow the blueprint shape { success, data } / { success: false, error: { code, message, fields? } }. Requests to /api/v1/auth and /api/v1/platform/auth are limited to 10 per minute per IP.",
+    "description": "Scoop backend: health, tenant-user auth, team, leads, follow-ups, notifications, imports, settings, reports and platform owner routes. Log in first (Auth → Login as admin@acme-realty.example); Team and Leads use {{accessToken}}. Select the 'Scoop local' environment. Responses follow the blueprint shape { success, data } / { success: false, error: { code, message, fields? } }. Requests to /api/v1/auth and /api/v1/platform/auth are limited to 10 per minute per IP.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -1940,6 +1940,55 @@
                 }
               }
             }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reports",
+      "item": [
+        {
+          "name": "Dashboard summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/summary?from=2026-12-01&to=2026-12-31",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "summary"],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "Admins only (PRD REP-1, part of REP-2). `from` / `to`: calendar days YYYY-MM-DD in the business time zone, inclusive, at most a year apart; both optional (default: the last 30 days). Every number is about leads CREATED in the range: totals (leads, open, won, lost, wonValue in paise, conversion %), byStatus (current status), funnel New → Contacted → Qualified → Won (a lead counts for every stage it reached, so a Lost lead that was Qualified counts there), and agents (assigned, contacted, won, lost, conversion = won ÷ assigned; every active agent, plus Unassigned). Errors: 400 VALIDATION_ERROR, 403 for agents."
           },
           "event": [
             {

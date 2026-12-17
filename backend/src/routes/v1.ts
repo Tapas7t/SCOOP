@@ -17,6 +17,8 @@ import type { ImportsConfig, ImportsService } from '../modules/imports/imports.s
 import { createNotificationsRouter } from '../modules/notifications/notifications.routes.js';
 import type { NotificationsService } from '../modules/notifications/notifications.service.js';
 import { createSettingsRouter } from '../modules/settings/settings.routes.js';
+import { createReportsRouter } from '../modules/reports/reports.routes.js';
+import type { ReportsService } from '../modules/reports/reports.service.js';
 
 export interface V1Deps {
   config: AuthConfig;
@@ -26,6 +28,7 @@ export interface V1Deps {
   leads: LeadsService;
   followUps: FollowUpsService;
   notifications: NotificationsService;
+  reports: ReportsService;
   imports: ImportsService;
   importsConfig: ImportsConfig;
   importsPerHour?: number;
@@ -59,6 +62,7 @@ export function createV1Router(deps: V1Deps): Router {
     }),
   );
   router.use('/settings', createSettingsRouter({ accessTokenSecret }));
+  router.use('/reports', createReportsRouter({ reports: deps.reports, accessTokenSecret }));
   router.use(
     '/platform',
     createPlatformRouter({

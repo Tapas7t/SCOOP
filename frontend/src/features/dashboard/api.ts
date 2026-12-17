@@ -1,0 +1,43 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { client } from '../../lib/api/client';
+import type { ApiSuccess } from '../../lib/api/types';
+import type { LeadStatus } from '../leads/types';
+
+export interface AgentRow {
+  agentId: string | null;
+  name: string;
+  status: 'active' | 'invited' | 'deactivated' | null;
+  assigned: number;
+  contacted: number;
+  won: number;
+  lost: number;
+  conversion: number | null;
+}
+
+export interface ReportSummary {
+  range: { from: string; to: string; timezone: string };
+  totals: {
+    leads: number;
+    open: number;
+    won: number;
+    lost: number;
+    wonValue: number;
+    conversion: number | null;
+  };
+  byStatus: Record<LeadStatus, number>;
+  funnel: { stage: 'new' | 'contacted' | 'qualified' | 'won'; count: number }[];
+  agents: AgentRow[];
+}
+
+export function useReportSummary(range: { from: string; to: string } | null) {
+  return useQuery({
+    queryKey: ['reports', 'summary', range],
+    queryFn: async () =>
+      (
+        await client.get<ApiSuccess<ReportSummary>>('/reports/summary', {
+          params: range ?? {},
+        })
+      ).data.data,
+    placeholderData: keepPreviousData,
+  });
+}

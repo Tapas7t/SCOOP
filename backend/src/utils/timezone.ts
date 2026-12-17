@@ -39,3 +39,26 @@ export function endOfDayIn(timeZone: string, at: Date = new Date()): Date {
   );
   return new Date(endLocal - offsetMs);
 }
+
+/** "YYYY-MM-DD" for `at` in the zone. */
+export function dateKeyIn(timeZone: string, at: Date = new Date()): string {
+  const local = new Date(at.getTime() + zoneOffsetMinutes(timeZone, at) * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+/** The first millisecond of the calendar day `dateKey` ("YYYY-MM-DD") in the zone. */
+export function startOfDayIn(timeZone: string, dateKey: string): Date {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const midnightUtc = Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1);
+  // The offset can differ across a DST change, so correct once with the offset at the guess.
+  let start = midnightUtc - zoneOffsetMinutes(timeZone, new Date(midnightUtc)) * 60_000;
+  start = midnightUtc - zoneOffsetMinutes(timeZone, new Date(start)) * 60_000;
+  return new Date(start);
+}
+
+/** `dateKey` moved by `days` calendar days. */
+export function addDays(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
