@@ -86,11 +86,20 @@ export function AdminLeadsPage() {
     setMessage(null);
     try {
       const result = await assign.mutateAsync({ leadIds: [...selected], agentId: assignTo });
-      const name = agents.data?.find((a) => a.id === assignTo)?.name ?? 'the agent';
-      setMessage({
-        tone: 'success',
-        text: `${String(result.assigned)} lead${result.assigned === 1 ? '' : 's'} assigned to ${name}${result.unchanged ? ` (${String(result.unchanged)} already theirs)` : ''}.`,
-      });
+      const plural = (n: number) => `${String(n)} lead${n === 1 ? '' : 's'}`;
+      if (assignTo === 'auto') {
+        const split = result.perAgent.map((p) => `${p.name} ${String(p.count)}`).join(', ');
+        setMessage({
+          tone: 'success',
+          text: `${plural(result.assigned)} shared round-robin (${split}).${result.leftover ? ` ${plural(result.leftover)} left as they were: every agent is away or at their cap.` : ''}`,
+        });
+      } else {
+        const name = agents.data?.find((a) => a.id === assignTo)?.name ?? 'the agent';
+        setMessage({
+          tone: 'success',
+          text: `${plural(result.assigned)} assigned to ${name}${result.unchanged ? ` (${String(result.unchanged)} already theirs)` : ''}.`,
+        });
+      }
       setSelected(new Set());
       setAssignTo('');
     } catch (err) {
@@ -192,6 +201,7 @@ export function AdminLeadsPage() {
             }}
           >
             <option value="">Assign to…</option>
+            <option value="auto">Auto: round-robin</option>
             {(agents.data ?? []).map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name} ({a.openLeads} open)

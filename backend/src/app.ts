@@ -10,7 +10,10 @@ import { mongoSanitize } from './middleware/sanitize.js';
 import { apiRateLimiter, authRateLimiter, corsOptions } from './middleware/security.js';
 import type { AuthConfig } from './modules/auth/auth.config.js';
 import { createAuthService } from './modules/auth/auth.service.js';
+import { createFollowUpsService } from './modules/followUps/followUps.service.js';
+import { createImportsService, type ImportsConfig } from './modules/imports/imports.service.js';
 import { createLeadsService } from './modules/leads/leads.service.js';
+import { createNotificationsService } from './modules/notifications/notifications.service.js';
 import { createPlatformService } from './modules/platform/platform.service.js';
 import { createTeamService } from './modules/team/team.service.js';
 import { createHealthRouter } from './routes/health.js';
@@ -24,8 +27,13 @@ export interface AppConfig {
   isDatabaseReady: () => boolean;
   auth: AuthConfig;
   mailer: Mailer;
-  /** Per-IP limits per minute. Defaults: api 100, auth 10 (PRD §8). Tests raise them. */
-  rateLimits?: { apiPerMinute?: number; authPerMinute?: number };
+  /** Upload size / row caps and where uploads wait until processed (PRD IMP-1, IMP-9). */
+  imports: ImportsConfig;
+  /**
+   * Per-IP limits per minute (api 100, auth 10) and imports per business per hour (10),
+   * PRD §8. Tests raise them.
+   */
+  rateLimits?: { apiPerMinute?: number; authPerMinute?: number; importsPerHour?: number };
 }
 
 export function createApp(config: AppConfig): Express {
@@ -65,7 +73,26 @@ export function createApp(config: AppConfig): Express {
   const platform = createPlatformService({ config: config.auth, mailer: config.mailer, auth });
   const team = createTeamService({ auth });
   const leads = createLeadsService();
-  app.use('/api/v1', createV1Router({ config: config.auth, auth, platform, team, leads }));
+  const followUps = createFollowUpsService();
+  const notifications = createNotificationsService();
+  const imports = createImportsService(config.imports);
+  app.use(
+    '/api/v1',
+    createV1Router({
+      config: config.auth,
+      auth,
+      platform,
+      team,
+      leads,
+      followUps,
+      notifications,
+      imports,
+      importsConfig: config.imports,
+      ...(config.rateLimits?.importsPerHour === undefined
+        ? {}
+        : { importsPerHour: config.rateLimits.importsPerHour }),
+    }),
+  );
 
   // 8. 404 → central error handler (always last)
   app.use(notFoundHandler);

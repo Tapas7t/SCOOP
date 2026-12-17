@@ -13,6 +13,7 @@ import {
 import { Logo } from '../components/Logo';
 import { Button } from '../components/ui/Button';
 import { useAuth } from '../features/auth/authContext';
+import { NotificationBell } from '../features/notifications/NotificationBell';
 
 interface NavItem {
   to: string;
@@ -81,7 +82,10 @@ export function AdminLayout() {
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col gap-6 border-r border-slate-200 bg-white p-4 md:flex">
         <div>
-          <Logo />
+          <div className="flex items-center justify-between">
+            <Logo />
+            <NotificationBell align="left" />
+          </div>
           <p className="mt-1 truncate text-sm text-slate-500">{user?.tenant.name}</p>
         </div>
         <SidebarNav />
@@ -93,17 +97,20 @@ export function AdminLayout() {
         <div className="min-w-0">
           <Logo />
         </div>
-        <button
-          type="button"
-          className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
-          aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-          aria-expanded={menuOpen}
-          onClick={() => {
-            setMenuOpenOn(menuOpen ? null : pathname);
-          }}
-        >
-          {menuOpen ? <CloseIcon /> : <MenuIcon />}
-        </button>
+        <div className="flex items-center gap-1">
+          <NotificationBell />
+          <button
+            type="button"
+            className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={menuOpen}
+            onClick={() => {
+              setMenuOpenOn(menuOpen ? null : pathname);
+            }}
+          >
+            {menuOpen ? <CloseIcon /> : <MenuIcon />}
+          </button>
+        </div>
       </header>
       {menuOpen && (
         <div className="flex flex-col gap-4 border-b border-slate-200 bg-white p-4 md:hidden">

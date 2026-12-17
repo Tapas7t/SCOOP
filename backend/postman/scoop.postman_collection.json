@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Scoop API",
-    "description": "Scoop backend: health, tenant-user auth, team, leads and platform owner routes. Log in first (Auth → Login as admin@acme-realty.example); Team and Leads use {{accessToken}}. Select the 'Scoop local' environment. Responses follow the blueprint shape { success, data } / { success: false, error: { code, message, fields? } }. Requests to /api/v1/auth and /api/v1/platform/auth are limited to 10 per minute per IP.",
+    "description": "Scoop backend: health, tenant-user auth, team, leads, follow-ups, notifications, imports, settings and platform owner routes. Log in first (Auth → Login as admin@acme-realty.example); Team and Leads use {{accessToken}}. Select the 'Scoop local' environment. Responses follow the blueprint shape { success, data } / { success: false, error: { code, message, fields? } }. Requests to /api/v1/auth and /api/v1/platform/auth are limited to 10 per minute per IP.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -1284,7 +1284,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "leads", "assign"]
             },
-            "description": "Admins only. Assigns up to 200 leads to one active agent; logs assigned / reassigned. Returns counts { assigned, unchanged, notFound } (leads of other businesses count as notFound).",
+            "description": "Admins only. Assigns up to 200 leads to one active agent (or \"auto\", see next request); logs assigned / reassigned. Returns counts { assigned, unchanged, notFound } (leads of other businesses count as notFound).",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1318,6 +1318,54 @@
           ]
         },
         {
+          "name": "Auto-assign (round-robin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/leads/assign",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "leads", "assign"]
+            },
+            "description": "`agentId: \"auto\"`: round-robin across eligible agents (active, Available, under their cap); the pointer is saved on the business so the rotation continues across requests and imports. Returns perAgent counts and `leftover` (leads nobody had room for, left where they were). Error: 409 NO_ELIGIBLE_AGENT when no agent can take leads.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"leadIds\": [\n    \"{{leadId}}\"\n  ],\n  \"agentId\": \"auto\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200 or 409\", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Delete lead",
           "request": {
             "method": "DELETE",
@@ -1337,6 +1385,560 @@
                   "type": "string"
                 }
               ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Follow-ups",
+      "item": [
+        {
+          "name": "Schedule follow-up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/leads/{{leadId}}/follow-up",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "leads", "{{leadId}}", "follow-up"]
+            },
+            "description": "Admin or the assigned agent (PRD FUP-1). `dueAt` is an ISO time in the future (within a year), `note` optional (≤ 2000). One pending follow-up per lead: scheduling again reschedules it. Sets lead.nextFollowUpAt and logs `follow_up_set`. Errors: 400 VALIDATION_ERROR (time), 400 INVALID_REQUEST (closed lead), 404 (not yours / other business). The pre-request script sets dueAt to tomorrow 10:00 local time.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dueAt\": \"{{followUpDueAt}}\",\n  \"note\": \"Call about the site visit\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "if (pm.response.code === 201) pm.collectionVariables.set(\"followUpId\", pm.response.json().data.id);"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0);",
+                  "pm.collectionVariables.set(\"followUpDueAt\", d.toISOString());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Follow-ups due",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/follow-ups?when=today&page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "follow-ups"],
+              "query": [
+                {
+                  "key": "when",
+                  "value": "today"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Pending follow-ups, soonest first (overdue ones have `overdue: true`). `when`: today (due by end of today in the business time zone, overdue included; default), overdue, upcoming, all. Filters: `leadId`, `agentId` (admins). Agents only ever get their own. Paginated.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Complete follow-up",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/follow-ups/{{followUpId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "follow-ups", "{{followUpId}}"]
+            },
+            "description": "`action`: done or cancel, optional `note`. Clears lead.nextFollowUpAt and logs `follow_up_done`. Errors: 400 INVALID_REQUEST if already closed, 404 for another agent's or business's follow-up.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"done\",\n  \"note\": \"Visit booked for Saturday\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "List notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "notifications"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "The signed-in user's in-app notifications, newest first, with `unreadCount`. Types: follow_up_due (from the every-minute job), no_eligible_agent (admins: leads left unassigned), import_finished. `unread=true` for unread only. Kept 90 days.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark all read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/read",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "notifications", "read"]
+            },
+            "description": "`{ \"all\": true }` or `{ \"ids\": [...] }` (max 100). Other users' ids are ignored. Returns the new unreadCount.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"all\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Imports",
+      "item": [
+        {
+          "name": "Upload CSV",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/imports",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "imports"]
+            },
+            "description": "Admins only, 10 per hour per business (PRD IMP-1, §8). Multipart field `file`: a .csv up to IMPORT_MAX_MB (default 10 MB) and IMPORT_MAX_ROWS (50,000). Type is checked on the server (extension and content): .xlsx / .xls are refused with 400 IMPORT_INVALID_FILE and the hint \"Excel files: open in Excel and use File → Save As → CSV (UTF-8)\". Returns headers, a 20-row preview, totalRows and `suggestedMapping`. Pick docs/samples/leads-sample.csv in the body tab.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "docs/samples/leads-sample.csv"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "if (pm.response.code === 201) { const d = pm.response.json().data; pm.collectionVariables.set(\"importId\", d.id); pm.collectionVariables.set(\"importMapping\", JSON.stringify(d.suggestedMapping)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Confirm import",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/imports/{{importId}}/confirm",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "imports", "{{importId}}", "confirm"]
+            },
+            "description": "Starts background processing (202). `mapping`: field → header (name, phone, email, city, source, notes; phone or email required). `keepExtra`: unmapped columns become extra fields. `duplicatePolicy`: skip | update (matched by phone, then email; phone/email never overwritten). `distribution`: auto (round-robin) | none | an agent id. Errors: 400 VALIDATION_ERROR, 409 CONFLICT if already started or expired (unconfirmed uploads expire after 24 h).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mapping\": {{importMapping}},\n  \"keepExtra\": true,\n  \"duplicatePolicy\": \"skip\",\n  \"distribution\": \"auto\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 202\", () => pm.expect(pm.response.code).to.be.oneOf([202]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Import progress",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/imports/{{importId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "imports", "{{importId}}"]
+            },
+            "description": "Status (uploaded, queued, processing, completed, failed, expired) and counts { processed, created, updated, duplicates, failed, assigned, unassigned } against totalRows. Poll every second or two while processing.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Import history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/imports?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "imports"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Paginated, newest first.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Failed rows (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/imports/{{importId}}/errors.csv",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "imports", "{{importId}}", "errors.csv"]
+            },
+            "description": "CSV of failed rows and skipped duplicates: Row, Result, Reason, then the original columns. Cells starting with = + - @ are prefixed with ' so spreadsheets show them as text. Kept 30 days.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Settings",
+      "item": [
+        {
+          "name": "Get settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "settings"]
+            },
+            "description": "Admins only. Business details, lists and the default open-lead cap.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set default lead cap",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "settings"]
+            },
+            "description": "`openLeadCap`: default open-lead cap per agent (0–10000) or null for no cap; an agent's own leadCap (Team → Edit) overrides it. Round-robin skips agents at their cap (PRD DIST-2). Audited.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"openLeadCap\": 25\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           },
           "event": [
@@ -1393,6 +1995,22 @@
     },
     {
       "key": "activityCursor",
+      "value": ""
+    },
+    {
+      "key": "followUpId",
+      "value": ""
+    },
+    {
+      "key": "followUpDueAt",
+      "value": ""
+    },
+    {
+      "key": "importId",
+      "value": ""
+    },
+    {
+      "key": "importMapping",
       "value": ""
     }
   ]

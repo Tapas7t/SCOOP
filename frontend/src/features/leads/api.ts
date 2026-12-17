@@ -29,8 +29,9 @@ export function useLeads(query: LeadQuery) {
 }
 
 /** "Load more" lists for the agent's phone screen. */
-export function useInfiniteLeads(query: Omit<LeadQuery, 'page'>) {
+export function useInfiniteLeads(query: Omit<LeadQuery, 'page'>, enabled = true) {
   return useInfiniteQuery({
+    enabled,
     queryKey: [...leadsKey, 'infinite', query],
     queryFn: ({ pageParam }) => fetchLeads({ ...query, page: pageParam }),
     initialPageParam: 1,
@@ -136,10 +137,15 @@ export function useAssignLeads() {
   return useLeadMutation(
     async (input: { leadIds: string[]; agentId: string }) =>
       (
-        await client.post<ApiSuccess<{ assigned: number; unchanged: number; notFound: number }>>(
-          '/leads/assign',
-          input,
-        )
+        await client.post<
+          ApiSuccess<{
+            assigned: number;
+            unchanged: number;
+            notFound: number;
+            leftover: number;
+            perAgent: { agentId: string; name: string; count: number }[];
+          }>
+        >('/leads/assign', input)
       ).data.data,
     (input) => (input.leadIds.length === 1 ? input.leadIds[0] : undefined),
   );

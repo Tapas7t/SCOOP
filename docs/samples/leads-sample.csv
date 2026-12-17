@@ -1,0 +1,31 @@
+Full Name,Mobile,Email,City,Lead Source,Remarks,Budget,Property Type
+Rohan Kapoor,97451 01000,rohan.kapoor0@example.com,Mumbai,Facebook Ads,Wants a site visit this weekend,45L,1BHK
+Sneha Iyer,+91 9745101037,,Pune,Google Ads,Call after 6 pm,60L,2BHK
+Arjun Chopra,9745101074,arjun.chopra2@example.com,Bengaluru,Website,Looking for ready-to-move,75L,3BHK
+Pooja Kulkarni,97451 01111,,Hyderabad,Referral,Comparing two projects,1.2Cr,Villa
+Vikram Desai,+91 9745101148,vikram.desai4@example.com,Chennai,99acres,,90L,Plot
+Ananya Rao,9745101185,,Delhi,Walk-in,Needs home-loan help,2Cr,1BHK
+Karan Mehta,97451 01222,karan.mehta6@example.com,Ahmedabad,Facebook Ads,,45L,2BHK
+Nisha Nair,+91 9745101259,,Kolkata,Google Ads,Wants a site visit this weekend,60L,3BHK
+Rahul Malhotra,9745101296,rahul.malhotra8@example.com,Mumbai,Website,Call after 6 pm,75L,Villa
+Meera Bhat,97451 01333,,Pune,Referral,Looking for ready-to-move,1.2Cr,Plot
+Aditya Kapoor,+91 9745101370,aditya.kapoor10@example.com,Bengaluru,99acres,Comparing two projects,90L,1BHK
+Kavya Iyer,9745101407,,Hyderabad,Walk-in,,2Cr,2BHK
+Siddharth Chopra,97451 01444,siddharth.chopra12@example.com,Chennai,Facebook Ads,Needs home-loan help,45L,3BHK
+Tanvi Kulkarni,+91 9745101481,,Delhi,Google Ads,,60L,Villa
+Nikhil Desai,9745101518,nikhil.desai14@example.com,Ahmedabad,Website,Wants a site visit this weekend,75L,Plot
+Riya Rao,97451 01555,,Kolkata,Referral,Call after 6 pm,1.2Cr,1BHK
+Varun Mehta,+91 9745101592,varun.mehta16@example.com,Mumbai,99acres,Looking for ready-to-move,90L,2BHK
+Ishita Nair,9745101629,,Pune,Walk-in,Comparing two projects,2Cr,3BHK
+Manish Malhotra,97451 01666,manish.malhotra18@example.com,Bengaluru,Facebook Ads,,45L,Villa
+Shreya Bhat,+91 9745101703,,Hyderabad,Google Ads,Needs home-loan help,60L,Plot
+Rohan Kapoor,9745101740,rohan.kapoor20@example.com,Chennai,Website,,75L,1BHK
+Sneha Iyer,97451 01777,,Delhi,Referral,Wants a site visit this weekend,1.2Cr,2BHK
+Arjun Chopra,+91 9745101814,arjun.chopra22@example.com,Ahmedabad,99acres,Call after 6 pm,90L,3BHK
+Pooja Kulkarni,9745101851,,Kolkata,Walk-in,Looking for ready-to-move,2Cr,Villa
+Vikram Desai,97451 01888,vikram.desai24@example.com,Mumbai,Facebook Ads,Comparing two projects,45L,Plot
+No Contact Given,,,Pune,Website,Row without phone or email,50L,2BHK
+Short Number,12345,,Delhi,Referral,Invalid phone,40L,1BHK
+Broken Email,,not-an-email,Mumbai,Website,Invalid email,80L,3BHK
+Rohan Kapoor (again),97451 01000,,Pune,Facebook Ads,Same phone as the first row,45L,1BHK
+"=HYPERLINK(""http://example.com"",""click"")",97451 09999,,Chennai,Website,Formula-looking name: stored as plain text,30L,1BHK

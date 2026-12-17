@@ -2,6 +2,7 @@ import { NavLink, Outlet } from 'react-router';
 import { CalendarIcon, InboxIcon, UserIcon } from '../components/icons';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../features/auth/authContext';
+import { NotificationBell } from '../features/notifications/NotificationBell';
 
 const NAV = [
   { to: '/agent', label: 'My leads', icon: InboxIcon, end: true },
@@ -19,7 +20,10 @@ export function AgentLayout() {
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-2xl items-center justify-between px-4">
           <Logo />
-          <span className="truncate text-sm text-slate-500">{tenantName}</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm text-slate-500">{tenantName}</span>
+            <NotificationBell />
+          </div>
         </div>
       </header>
 

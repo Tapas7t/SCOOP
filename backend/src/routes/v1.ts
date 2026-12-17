@@ -10,6 +10,13 @@ import type { LeadsService } from '../modules/leads/leads.service.js';
 import { createTeamRouter } from '../modules/team/team.routes.js';
 import type { TeamService } from '../modules/team/team.service.js';
 import { createUsersRouter } from '../modules/users/users.routes.js';
+import { createFollowUpsRouter } from '../modules/followUps/followUps.routes.js';
+import type { FollowUpsService } from '../modules/followUps/followUps.service.js';
+import { createImportsRouter } from '../modules/imports/imports.routes.js';
+import type { ImportsConfig, ImportsService } from '../modules/imports/imports.service.js';
+import { createNotificationsRouter } from '../modules/notifications/notifications.routes.js';
+import type { NotificationsService } from '../modules/notifications/notifications.service.js';
+import { createSettingsRouter } from '../modules/settings/settings.routes.js';
 
 export interface V1Deps {
   config: AuthConfig;
@@ -17,6 +24,11 @@ export interface V1Deps {
   platform: PlatformService;
   team: TeamService;
   leads: LeadsService;
+  followUps: FollowUpsService;
+  notifications: NotificationsService;
+  imports: ImportsService;
+  importsConfig: ImportsConfig;
+  importsPerHour?: number;
 }
 
 export function createV1Router(deps: V1Deps): Router {
@@ -25,7 +37,28 @@ export function createV1Router(deps: V1Deps): Router {
   const accessTokenSecret = deps.config.accessTokenSecret;
   router.use('/users', createUsersRouter({ accessTokenSecret, team: deps.team }));
   router.use('/team', createTeamRouter({ team: deps.team, accessTokenSecret }));
-  router.use('/leads', createLeadsRouter({ leads: deps.leads, accessTokenSecret }));
+  router.use(
+    '/leads',
+    createLeadsRouter({ leads: deps.leads, followUps: deps.followUps, accessTokenSecret }),
+  );
+  router.use(
+    '/follow-ups',
+    createFollowUpsRouter({ followUps: deps.followUps, accessTokenSecret }),
+  );
+  router.use(
+    '/notifications',
+    createNotificationsRouter({ notifications: deps.notifications, accessTokenSecret }),
+  );
+  router.use(
+    '/imports',
+    createImportsRouter({
+      imports: deps.imports,
+      config: deps.importsConfig,
+      accessTokenSecret,
+      ...(deps.importsPerHour === undefined ? {} : { importsPerHour: deps.importsPerHour }),
+    }),
+  );
+  router.use('/settings', createSettingsRouter({ accessTokenSecret }));
   router.use(
     '/platform',
     createPlatformRouter({

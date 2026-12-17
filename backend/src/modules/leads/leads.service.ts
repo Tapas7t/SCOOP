@@ -8,6 +8,8 @@ import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { normalisePhoneField } from '../../utils/phone.js';
 import type { AuthContext } from '../auth/auth.service.js';
+import { distributeLeads, noEligibleAgent } from '../distribution/distribution.service.js';
+import { cancelPendingFollowUps, moveFollowUps } from '../followUps/followUps.service.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { Activity, type ActivityDocument } from './activity.model.js';
@@ -315,6 +317,7 @@ export function createLeadsService() {
     lead.deletedAt = new Date();
     await lead.save();
     await Activity.create({ leadId: lead._id, actorId: actor.userId, type: 'deleted' });
+    await cancelPendingFollowUps([lead._id]);
     await Tenant.updateOne(
       { _id: lead.tenantId, 'usage.leads': { $gt: 0 } },
       { $inc: { 'usage.leads': -1 } },
@@ -361,6 +364,10 @@ export function createLeadsService() {
     );
     if (!updated) {
       throw new AppError(409, 'CONFLICT', 'The lead changed while you were editing. Reload it.');
+    }
+    if (to === 'won' || to === 'lost') {
+      await cancelPendingFollowUps([lead._id]);
+      updated.nextFollowUpAt = null;
     }
     await Activity.create({
       leadId: lead._id,
@@ -450,11 +457,30 @@ export function createLeadsService() {
     };
   }
 
-  /** Bulk assign / reassign to one agent (admin). Already-assigned-to-them leads are skipped. */
+  /**
+   * Bulk assign / reassign (admin): to one agent (leads they already have are skipped), or
+   * "auto" round-robin across eligible agents (409 NO_ELIGIBLE_AGENT when there is none).
+   */
   async function assign(input: AssignLeadsBody, actor: Actor) {
-    const agent = await activeAgent(input.agentId, 'agentId');
     const ids = [...new Set(input.leadIds)];
-    const leads = await Lead.find({ _id: { $in: ids }, isDeleted: false }).select('_id assignedTo');
+    // Oldest first, so round-robin hands leads out in a predictable order.
+    const leads = await Lead.find({ _id: { $in: ids }, isDeleted: false })
+      .select('_id assignedTo')
+      .sort({ _id: 1 });
+    if (input.agentId === 'auto') {
+      const result = await distributeLeads(leads, { actorId: actor.userId, reason: 'manual' });
+      if (result.assigned + result.unchanged === 0 && leads.length > 0) throw noEligibleAgent();
+      return {
+        agent: null,
+        perAgent: result.perAgent,
+        assigned: result.assigned,
+        unchanged: result.unchanged,
+        // Leads no agent had room for: left where they were.
+        leftover: result.leftover.length,
+        notFound: ids.length - leads.length,
+      };
+    }
+    const agent = await activeAgent(input.agentId, 'agentId');
     const toMove = leads.filter((lead) => lead.assignedTo?.equals(agent._id) !== true);
     const now = new Date();
 
@@ -463,19 +489,25 @@ export function createLeadsService() {
         { _id: { $in: toMove.map((l) => l._id) } },
         { $set: { assignedTo: agent._id, assignedAt: now, 'flags.needsAssignment': false } },
       );
+      await moveFollowUps(
+        toMove.map((l) => l._id),
+        agent._id,
+      );
       await Activity.insertMany(
         toMove.map((lead) => ({
           leadId: lead._id,
           actorId: actor.userId,
           type: lead.assignedTo ? 'reassigned' : 'assigned',
-          payload: { from: lead.assignedTo ?? null, to: agent._id },
+          payload: { from: lead.assignedTo ?? null, to: agent._id, reason: 'manual' },
         })),
       );
     }
     return {
       agent: { id: agent.id, name: agent.name },
+      perAgent: [{ agentId: agent.id, name: agent.name, count: leads.length }],
       assigned: toMove.length,
       unchanged: leads.length - toMove.length,
+      leftover: 0,
       notFound: ids.length - leads.length,
     };
   }

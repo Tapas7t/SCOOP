@@ -1,4 +1,5 @@
 import { screen, waitFor } from '@testing-library/react';
+import { followUpLead, makeFollowUp } from '../../followUps/testData';
 import { describe, expect, it } from 'vitest';
 import { renderPage } from '../../../test/renderPage';
 import { makeLead, paginated } from '../testData';
@@ -12,11 +13,20 @@ describe('MyLeadsPage', () => {
       url: '/agent',
       role: 'agent',
       handler: (call) =>
-        paginated(
-          call.params.status === 'won,lost'
-            ? [makeLead({ id: 'l2', name: 'Diya Patel', status: 'won' })]
-            : [makeLead()],
-        ),
+        call.url === '/follow-ups'
+          ? paginated([
+              makeFollowUp({
+                id: 'f1',
+                overdue: true,
+                lead: { ...followUpLead, name: 'Late Lead' },
+              }),
+              makeFollowUp({ id: 'f2', dueAt: '2099-01-01T10:00:00.000Z' }),
+            ])
+          : paginated(
+              call.params.status === 'won,lost'
+                ? [makeLead({ id: 'l2', name: 'Diya Patel', status: 'won' })]
+                : [makeLead()],
+            ),
     });
 
     expect(await screen.findByText('Aarav Sharma')).toBeInTheDocument();
@@ -30,9 +40,14 @@ describe('MyLeadsPage', () => {
     expect(await screen.findByText('Diya Patel')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Follow-ups due' }));
-    await waitFor(() => {
-      expect(calls.at(-1)?.params).toHaveProperty('followUpDueBefore');
-    });
+    expect(await screen.findByText('Late Lead')).toBeInTheDocument();
+    expect(calls.at(-1)).toMatchObject({ url: '/follow-ups', params: { when: 'today' } });
+    expect(screen.getByText('2 due today · 1 overdue')).toBeInTheDocument();
+    expect(screen.getByText('Overdue')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Late Lead/ })).toHaveAttribute(
+      'href',
+      '/agent/leads/lead1',
+    );
   });
 
   it('searches', async () => {

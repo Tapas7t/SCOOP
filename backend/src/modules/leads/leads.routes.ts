@@ -22,9 +22,12 @@ import {
   updateLeadBody,
 } from './leads.schemas.js';
 import type { LeadsService } from './leads.service.js';
+import { type ScheduleFollowUpBody, scheduleFollowUpBody } from '../followUps/followUps.schemas.js';
+import type { FollowUpsService } from '../followUps/followUps.service.js';
 
 export function createLeadsRouter(deps: {
   leads: LeadsService;
+  followUps: FollowUpsService;
   accessTokenSecret: string;
 }): Router {
   const { leads } = deps;
@@ -103,6 +106,22 @@ export function createLeadsRouter(deps: {
         getAuth(req),
       );
       res.status(200).json({ success: true, ...result });
+    },
+  );
+
+  // One pending follow-up per lead: scheduling again reschedules it (PRD FUP-1).
+  router.post(
+    '/:id/follow-up',
+    anyRole,
+    validate({ params: idParams, body: scheduleFollowUpBody }),
+    async (req, res) => {
+      const { id } = req.params as IdParams;
+      const result = await deps.followUps.schedule(
+        id,
+        req.body as ScheduleFollowUpBody,
+        getAuth(req),
+      );
+      res.status(201).json({ success: true, data: result });
     },
   );
 

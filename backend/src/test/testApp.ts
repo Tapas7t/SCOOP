@@ -2,6 +2,8 @@
 import type { AppConfig } from '../app.js';
 import { createApp } from '../app.js';
 import type { AuthConfig } from '../modules/auth/auth.config.js';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { MailMessage } from '../services/mailer.js';
 
 export const TEST_AUTH_CONFIG: AuthConfig = {
@@ -28,7 +30,12 @@ export function createTestApp(overrides: Partial<AppConfig> = {}) {
         return Promise.resolve();
       },
     },
-    rateLimits: { authPerMinute: 1_000 },
+    rateLimits: { authPerMinute: 1_000, importsPerHour: 1_000 },
+    imports: {
+      maxBytes: 10 * 1024 * 1024,
+      maxRows: 50_000,
+      uploadDir: join(tmpdir(), 'scoop-imports-test'),
+    },
     ...overrides,
   });
   return { app, mails };

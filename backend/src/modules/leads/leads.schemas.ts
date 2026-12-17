@@ -120,6 +120,7 @@ export type ListActivitiesQuery = z.output<typeof listActivitiesQuery>;
 export const assignLeadsBody = z.object({
   // 200 ids ≈ 5.4 KB: stays under the 10 KB body limit.
   leadIds: z.array(objectIdSchema).min(1, 'Select at least one lead').max(200),
-  agentId: objectIdSchema,
+  /** An agent id, or "auto" for round-robin across eligible agents (PRD DIST-1, DIST-4). */
+  agentId: z.union([z.literal('auto'), objectIdSchema]),
 });
 export type AssignLeadsBody = z.output<typeof assignLeadsBody>;

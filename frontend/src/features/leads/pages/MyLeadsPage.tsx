@@ -12,6 +12,7 @@ import { LeadFormDialog } from '../components/LeadFormDialog';
 import { StatusBadge } from '../components/StatusBadge';
 import type { LeadQuery } from '../types';
 import { useDebounced } from '../useDebounced';
+import { DueFollowUpsList } from '../../followUps/DueFollowUpsList';
 
 type Tab = 'new' | 'due' | 'open' | 'closed';
 const TABS: { id: Tab; label: string }[] = [
@@ -45,7 +46,12 @@ export function MyLeadsPage({ defaultTab = 'new' }: { defaultTab?: Tab }) {
   const [searchInput, setSearchInput] = useState('');
   const search = useDebounced(searchInput.trim());
   const [creating, setCreating] = useState(false);
-  const leads = useInfiniteLeads({ ...queryFor(tab), ...(search ? { search } : {}) });
+  // "Follow-ups due" lists the follow-ups themselves; a search there searches due leads.
+  const showFollowUps = tab === 'due' && !search;
+  const leads = useInfiniteLeads(
+    { ...queryFor(tab), ...(search ? { search } : {}) },
+    !showFollowUps,
+  );
   const rows = leads.data?.pages.flatMap((p) => p.data) ?? [];
   const total = leads.data?.pages[0]?.pagination.total ?? 0;
 
@@ -103,7 +109,9 @@ export function MyLeadsPage({ defaultTab = 'new' }: { defaultTab?: Tab }) {
       </div>
 
       <div role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label} className="space-y-3">
-        {leads.isPending ? (
+        {showFollowUps ? (
+          <DueFollowUpsList />
+        ) : leads.isPending ? (
           <div role="status" className="flex justify-center py-12 text-brand-600">
             <Spinner className="size-6" />
             <span className="sr-only">Loading leads</span>

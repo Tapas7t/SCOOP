@@ -48,12 +48,16 @@ const tenantSchema = new Schema(
     settings: {
       leadSources: { type: [String], default: [] },
       lostReasons: { type: [String], default: () => [...DEFAULT_LOST_REASONS] },
-      // null = no cap (PRD DIST-2)
+      // Default open-lead cap per agent; null = no cap. User.leadCap overrides it (PRD DIST-2).
       openLeadCap: { type: Number, min: 0, default: null },
       firstContactHours: { type: Number, min: 1, default: 4 },
       staleDays: { type: Number, min: 1, default: 7 },
       autoReassign: { type: Boolean, default: false },
     },
+
+    // Round-robin pointer (PRD DIST-1): the agent who got the last auto-assigned lead.
+    // The next rotation starts after them, so it continues across imports and requests.
+    rrPointer: { type: Schema.Types.ObjectId, ref: 'User', default: null },
 
     // Usage counters: counted from day one, never charged in v1 (PRD §1).
     usage: {

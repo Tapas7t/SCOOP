@@ -11,6 +11,7 @@ import { useTeam } from './api';
 import { DeactivateDialog } from './DeactivateDialog';
 import { EditMemberDialog } from './EditMemberDialog';
 import { InviteDialog } from './InviteDialog';
+import { LeadCapCard } from './LeadCapCard';
 import type { TeamMember } from './types';
 
 const STATUS_TONE = { active: 'green', invited: 'amber', deactivated: 'slate' } as const;
@@ -39,6 +40,8 @@ export function TeamPage() {
           Invite member
         </Button>
       </div>
+
+      <LeadCapCard />
 
       {team.isPending ? (
         <div role="status" className="flex justify-center py-12 text-brand-600">

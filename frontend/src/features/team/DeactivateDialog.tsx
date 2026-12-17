@@ -73,9 +73,10 @@ export function DeactivateDialog({ member, onClose }: { member: TeamMember; onCl
                 }}
               />
               <span>
-                <span className="block text-sm font-medium">Return them to the pool</span>
+                <span className="block text-sm font-medium">Share them round-robin</span>
                 <span className="block text-sm text-slate-600">
-                  They stay unassigned and are flagged “Needs assignment” on the Leads page.
+                  Spread across available agents under their cap. Any nobody can take stay
+                  unassigned, flagged “Needs assignment”, and admins are notified.
                 </span>
               </span>
             </label>

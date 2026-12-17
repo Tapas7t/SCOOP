@@ -9,10 +9,13 @@ import { recordUserAudit } from '../audit/audit.service.js';
 import type { AuthContext, AuthService } from '../auth/auth.service.js';
 import { Invite } from '../auth/invite.model.js';
 import { Session } from '../auth/session.model.js';
+import { distributeLeads } from '../distribution/distribution.service.js';
+import { moveFollowUps } from '../followUps/followUps.service.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { OPEN_STATUSES } from '../leads/lead.rules.js';
 import { Tenant } from '../tenants/tenant.model.js';
+import { notifyAdmins } from '../notifications/notifications.service.js';
 import { User, type UserDocument } from '../users/user.model.js';
 import type {
   DeactivateBody,
@@ -262,53 +265,64 @@ export function createTeamService(deps: { auth: AuthService }) {
       assignedTo: user._id,
       status: { $in: [...OPEN_STATUSES] },
       isDeleted: false,
-    }).select('_id');
+    })
+      .select('_id assignedTo')
+      .sort({ _id: 1 });
     const leadIds = openLeads.map((lead) => lead._id);
     const now = new Date();
 
-    if (leadIds.length > 0) {
-      if (toAgent) {
-        await Lead.updateMany(
-          { _id: { $in: leadIds }, assignedTo: user._id },
-          {
-            $set: {
-              assignedTo: toAgent._id,
-              assignedAt: now,
-              'flags.needsAssignment': false,
-              lastActivityAt: now,
-            },
-          },
+    // Deactivate first, so round-robin can't pick the user being removed.
+    user.status = 'deactivated';
+    user.availability = 'away';
+    await user.save();
+
+    let leftover = 0;
+    if (leadIds.length > 0 && !toAgent) {
+      // PRD DIST-1: round-robin across eligible agents; the rest stay unassigned and flagged,
+      // and the admins are told (DIST-5).
+      const result = await distributeLeads(openLeads, {
+        actorId: actor.userId,
+        reason: 'user_deactivated',
+        flagLeftovers: true,
+      });
+      leftover = result.leftover.length;
+      if (leftover > 0) {
+        await Activity.insertMany(
+          result.leftover.map((leadId) => ({
+            leadId,
+            actorId: actor.userId,
+            type: 'unassigned',
+            payload: { from: user._id, reason: 'user_deactivated' },
+          })),
         );
-      } else {
-        await Lead.updateMany(
-          { _id: { $in: leadIds }, assignedTo: user._id },
-          {
-            $set: {
-              assignedTo: null,
-              assignedAt: null,
-              'flags.needsAssignment': true,
-              lastActivityAt: now,
-            },
-          },
-        );
+        await notifyAdmins({
+          type: 'no_eligible_agent',
+          title: `${String(leftover)} lead${leftover === 1 ? '' : 's'} need an agent`,
+          body: `${user.name} was deactivated and no agent could take ${leftover === 1 ? 'this lead' : 'these leads'}. Assign them on the Leads page.`,
+        });
       }
+    } else if (leadIds.length > 0 && toAgent) {
+      await Lead.updateMany(
+        { _id: { $in: leadIds }, assignedTo: user._id },
+        {
+          $set: {
+            assignedTo: toAgent._id,
+            assignedAt: now,
+            'flags.needsAssignment': false,
+            lastActivityAt: now,
+          },
+        },
+      );
+      await moveFollowUps(leadIds, toAgent._id);
       await Activity.insertMany(
         leadIds.map((leadId) => ({
           leadId,
           actorId: actor.userId,
-          type: toAgent ? 'reassigned' : 'unassigned',
-          payload: {
-            from: user._id,
-            ...(toAgent ? { to: toAgent._id } : {}),
-            reason: 'user_deactivated',
-          },
+          type: 'reassigned',
+          payload: { from: user._id, to: toAgent._id, reason: 'user_deactivated' },
         })),
       );
     }
-
-    user.status = 'deactivated';
-    user.availability = 'away';
-    await user.save();
     await Promise.all([
       Session.deleteMany({ userId: user._id }),
       Invite.deleteMany({ userId: user._id }),
@@ -322,6 +336,7 @@ export function createTeamService(deps: { auth: AuthService }) {
         handover: toAgent ? 'agent' : 'redistribute',
         ...(toAgent ? { toAgentId: toAgent._id } : {}),
         leadsMoved: leadIds.length,
+        leftUnassigned: leftover,
       },
       ip,
     });
@@ -329,6 +344,7 @@ export function createTeamService(deps: { auth: AuthService }) {
     return {
       member: memberView(user, 0),
       leadsMoved: leadIds.length,
+      leftUnassigned: leftover,
       handover: toAgent
         ? { type: 'agent' as const, agentId: toAgent.id }
         : { type: 'redistribute' as const },

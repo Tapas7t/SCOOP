@@ -63,3 +63,9 @@ export const SearchIcon = (p: P) => (
 );
 export const PlusIcon = (p: P) => <Icon d="M12 5v14M5 12h14" {...p} />;
 export const ArrowLeftIcon = (p: P) => <Icon d="M19 12H5m0 0 7 7m-7-7 7-7" {...p} />;
+export const BellIcon = (p: P) => (
+  <Icon d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" {...p} />
+);
+export const ClockIcon = (p: P) => (
+  <Icon d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" {...p} />
+);

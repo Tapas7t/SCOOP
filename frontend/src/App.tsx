@@ -45,6 +45,9 @@ const AgentLayout = lazy(() =>
 const AgentProfilePage = lazy(() =>
   import('./pages/AgentProfilePage').then((m) => ({ default: m.AgentProfilePage })),
 );
+const ImportsPage = lazy(() =>
+  import('./features/imports/ImportsPage').then((m) => ({ default: m.ImportsPage })),
+);
 const TeamPage = lazy(() =>
   import('./features/team/TeamPage').then((m) => ({ default: m.TeamPage })),
 );
@@ -102,15 +105,7 @@ export function AppRoutes() {
                 element={<LeadDetailPage listPath="/admin/leads" detailBasePath="/admin/leads" />}
               />
               <Route path="team" element={<TeamPage />} />
-              <Route
-                path="imports"
-                element={
-                  <PlaceholderPage
-                    title="Imports"
-                    description="Upload CSV or Excel files of leads."
-                  />
-                }
-              />
+              <Route path="imports" element={<ImportsPage />} />
               <Route
                 path="settings"
                 element={

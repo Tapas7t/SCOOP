@@ -9,6 +9,13 @@ import {
   isDatabaseReady,
 } from './config/db.js';
 import { env } from './config/env.js';
+import { tmpdir } from 'node:os';
+import { startJobs } from './jobs/scheduler.js';
+import { defaultUploadDir } from './modules/imports/imports.routes.js';
+import {
+  expireUnconfirmedImports,
+  failInterruptedImports,
+} from './modules/imports/imports.service.js';
 import { createMailer } from './services/mailer.js';
 import { durationToMs } from './utils/duration.js';
 import { configureLogger, logger } from './utils/logger.js';
@@ -23,6 +30,10 @@ try {
   process.exit(1);
 }
 
+// Imports cut off by the last shutdown can't resume (their in-memory queue is gone).
+const interrupted = await failInterruptedImports();
+if (interrupted > 0) logger.warn('Marked interrupted imports as failed', { count: interrupted });
+
 const app = createApp({
   nodeEnv: env.NODE_ENV,
   corsOrigins: env.CORS_ORIGINS,
@@ -34,6 +45,11 @@ const app = createApp({
     refreshTokenTtlMs: durationToMs(env.JWT_REFRESH_EXPIRES_IN),
     clientUrl: env.CLIENT_URL,
     secureCookies: env.NODE_ENV === 'production',
+  },
+  imports: {
+    maxBytes: Math.round(env.IMPORT_MAX_MB * 1024 * 1024),
+    maxRows: env.IMPORT_MAX_ROWS,
+    uploadDir: env.IMPORT_UPLOAD_DIR ?? defaultUploadDir(tmpdir()),
   },
   mailer: createMailer({
     nodeEnv: env.NODE_ENV,
@@ -56,10 +72,13 @@ const server = app.listen(env.PORT, (error?: Error) => {
   logger.info('Scoop API listening', { port: env.PORT, nodeEnv: env.NODE_ENV });
 });
 
+const stopJobs = startJobs({ cleanupImports: () => expireUnconfirmedImports() });
+
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 let shuttingDown = false;
 
 async function closeResources(): Promise<void> {
+  await stopJobs();
   try {
     await disconnectDatabase();
     logger.info('MongoDB connection closed');

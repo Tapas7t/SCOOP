@@ -1,4 +1,4 @@
-import { formatMoney } from '../../lib/format';
+import { formatDateTime, formatMoney } from '../../lib/format';
 import { outcomeLabel, STATUS_LABEL } from './rules';
 import type { Activity, LeadStatus } from './types';
 
@@ -7,6 +7,15 @@ const str = (value: unknown) => (typeof value === 'string' ? value : '');
 function statusLabel(value: unknown): string {
   const key = str(value);
   return key in STATUS_LABEL ? STATUS_LABEL[key as LeadStatus] : key;
+}
+
+/** Why an assignment happened (PRD DIST-7), as a short suffix. */
+function why(p: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (p.reason === 'import') parts.push('import');
+  if (p.reason === 'user_deactivated') parts.push('agent deactivated');
+  if (p.method === 'round_robin') parts.push('round-robin');
+  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
 }
 
 /** One line describing the activity. Plain text only (notes are rendered as text, WORK-7). */
@@ -19,9 +28,9 @@ export function describeActivity(a: Activity, currency = 'INR'): string {
     case 'imported':
       return `${who} imported the lead`;
     case 'assigned':
-      return `${who} assigned it to ${a.toUser?.name ?? 'an agent'}`;
+      return `${who} assigned it to ${a.toUser?.name ?? 'an agent'}${why(p)}`;
     case 'reassigned':
-      return `${who} moved it from ${a.fromUser?.name ?? 'an agent'} to ${a.toUser?.name ?? 'an agent'}${p.reason === 'user_deactivated' ? ' (agent deactivated)' : ''}`;
+      return `${who} moved it from ${a.fromUser?.name ?? 'an agent'} to ${a.toUser?.name ?? 'an agent'}${why(p)}`;
     case 'unassigned':
       return `${who} returned it to the pool${p.reason === 'user_deactivated' ? ` (${a.fromUser?.name ?? 'agent'} deactivated)` : ''}`;
     case 'status_changed': {
@@ -42,10 +51,14 @@ export function describeActivity(a: Activity, currency = 'INR'): string {
       return `${who} sent a WhatsApp: ${outcomeLabel(p.outcome)}`;
     case 'note':
       return `${who} added a note`;
-    case 'follow_up_set':
-      return `${who} scheduled a follow-up`;
+    case 'follow_up_set': {
+      const when = str(p.dueAt) ? ` for ${formatDateTime(str(p.dueAt))}` : '';
+      return `${who} ${p.rescheduled ? 'rescheduled the follow-up' : 'scheduled a follow-up'}${when}`;
+    }
     case 'follow_up_done':
-      return `${who} completed a follow-up`;
+      return p.outcome === 'cancelled'
+        ? `${who} cancelled the follow-up`
+        : `${who} completed the follow-up`;
     case 'flagged':
       return p.doNotCall ? `${who} marked the lead Do not call` : `${who} cleared Do not call`;
     case 'edited': {

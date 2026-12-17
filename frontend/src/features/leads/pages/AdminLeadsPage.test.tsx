@@ -25,7 +25,8 @@ describe('AdminLeadsPage', () => {
       url: '/admin/leads',
       handler: (call) => {
         if (call.url === '/team') return paginated([agent]);
-        if (call.url === '/leads/assign') return ok({ assigned: 2, unchanged: 0, notFound: 0 });
+        if (call.url === '/leads/assign')
+          return ok({ assigned: 2, unchanged: 0, notFound: 0, leftover: 0, perAgent: [] });
         return paginated([
           makeLead({
             assignedTo: null,
@@ -60,6 +61,67 @@ describe('AdminLeadsPage', () => {
       });
     });
     expect(await screen.findByText('2 leads assigned to Priya Agent.')).toBeInTheDocument();
+  });
+
+  it('auto-assigns round-robin and reports NO_ELIGIBLE_AGENT', async () => {
+    let attempt = 0;
+    const { calls, user } = renderPage({
+      ui: <AdminLeadsPage />,
+      path: '/admin/leads',
+      url: '/admin/leads',
+      handler: (call) => {
+        if (call.url === '/team') return paginated([agent]);
+        if (call.url === '/leads/assign') {
+          attempt += 1;
+          if (attempt === 2) {
+            return {
+              status: 409,
+              data: {
+                success: false,
+                error: {
+                  code: 'NO_ELIGIBLE_AGENT',
+                  message:
+                    'No agent can take leads right now: everyone is away or at their lead cap.',
+                },
+              },
+            };
+          }
+          return ok({
+            assigned: 2,
+            unchanged: 0,
+            notFound: 0,
+            leftover: 1,
+            perAgent: [
+              { agentId: 'a1', name: 'Priya Agent', count: 1 },
+              { agentId: 'a2', name: 'Rahul Agent', count: 1 },
+            ],
+          });
+        }
+        return paginated([
+          makeLead(),
+          makeLead({ id: 'lead2', name: 'Kabir Reddy' }),
+          makeLead({ id: 'lead3', name: 'Meera Iyer' }),
+        ]);
+      },
+    });
+
+    await screen.findByText('Kabir Reddy');
+    await user.click(screen.getByLabelText('Select all on this page'));
+    await user.selectOptions(screen.getByLabelText('Assign selected to'), 'auto');
+    await user.click(screen.getByRole('button', { name: 'Assign' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.url === '/leads/assign')?.body).toMatchObject({ agentId: 'auto' });
+    });
+    expect(
+      await screen.findByText(
+        '2 leads shared round-robin (Priya Agent 1, Rahul Agent 1). 1 lead left as they were: every agent is away or at their cap.',
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText('Select all on this page'));
+    await user.selectOptions(screen.getByLabelText('Assign selected to'), 'auto');
+    await user.click(screen.getByRole('button', { name: 'Assign' }));
+    expect(await screen.findByText(/No agent can take leads right now/)).toBeInTheDocument();
   });
 
   it('shows a link to the existing lead on DUPLICATE_LEAD', async () => {

@@ -15,6 +15,7 @@ import { AuditLog } from '../audit/auditLog.model.js';
 import { Session } from '../auth/session.model.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
+import { Notification } from '../notifications/notification.model.js';
 import type { TenantDocument } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 
@@ -216,19 +217,65 @@ describe('POST /team/:id/deactivate', () => {
     expect(errorOf(blocked).code).toBe('TOKEN_INVALID');
   });
 
-  it('"redistribute" leaves open leads unassigned and flags them', async () => {
-    const leaving = await makeMember(tenantA, unique('leaving'), 'agent');
-    const lead = await inTenant(tenantA, () =>
+  it('"redistribute" shares open leads round-robin, skipping away agents', async () => {
+    const tenant = await makeTenant('Redistribute Co');
+    const admin = await makeMember(tenant, unique('rd-admin'), 'admin');
+    const leaving = await makeMember(tenant, unique('rd-leaving'), 'agent');
+    const one = await makeMember(tenant, unique('rd-one'), 'agent');
+    const two = await makeMember(tenant, unique('rd-two'), 'agent');
+    const away = await makeMember(tenant, unique('rd-away'), 'agent');
+    await inTenant(tenant, () => User.updateOne({ _id: away.user._id }, { availability: 'away' }));
+    const leads = await inTenant(tenant, () =>
+      Lead.insertMany(
+        [1, 2, 3, 4].map((n) => ({
+          name: `Lead ${String(n)}`,
+          phoneE164: `+91982222000${String(n)}`,
+          assignedTo: leaving.user._id,
+        })),
+      ),
+    );
+
+    const res = await request(app)
+      .post(`/api/v1/team/${leaving.id}/deactivate`)
+      .set(admin.headers)
+      .send({ handover: 'redistribute' });
+    expect(res.status).toBe(200);
+    expect(dataOf<{ leftUnassigned: number }>(res).leftUnassigned).toBe(0);
+
+    const after = await inTenant(tenant, () =>
+      Lead.find({ _id: { $in: leads.map((l) => l._id) } }),
+    );
+    const owners = after.map((l) => l.assignedTo?.toString());
+    expect(owners.filter((o) => o === one.id)).toHaveLength(2);
+    expect(owners.filter((o) => o === two.id)).toHaveLength(2);
+    const activities = await inTenant(tenant, () =>
+      Activity.find({ leadId: { $in: leads.map((l) => l._id) }, type: 'reassigned' }),
+    );
+    expect(activities).toHaveLength(4);
+    expect(activities[0]?.payload).toMatchObject({
+      reason: 'user_deactivated',
+      method: 'round_robin',
+    });
+  });
+
+  it('"redistribute" with no eligible agent leaves leads unassigned, flagged, admins notified', async () => {
+    const tenant = await makeTenant('Nobody Free Co');
+    const admin = await makeMember(tenant, unique('nf-admin'), 'admin');
+    const leaving = await makeMember(tenant, unique('nf-leaving'), 'agent');
+    const lead = await inTenant(tenant, () =>
       Lead.create({ name: 'Orphan', phoneE164: '+919822222222', assignedTo: leaving.user._id }),
     );
     const res = await request(app)
       .post(`/api/v1/team/${leaving.id}/deactivate`)
-      .set(adminA.headers)
+      .set(admin.headers)
       .send({ handover: 'redistribute' });
     expect(res.status).toBe(200);
-    const after = await inTenant(tenantA, () => Lead.findById(lead._id));
+    expect(dataOf<{ leftUnassigned: number }>(res).leftUnassigned).toBe(1);
+    const after = await inTenant(tenant, () => Lead.findById(lead._id));
     expect(after?.assignedTo).toBeNull();
     expect(after?.flags?.needsAssignment).toBe(true);
+    const notes = await inTenant(tenant, () => Notification.find({ userId: admin.user._id }));
+    expect(notes.map((n) => n.type)).toEqual(['no_eligible_agent']);
   });
 
   it('refuses a handover agent from another business or the same user', async () => {

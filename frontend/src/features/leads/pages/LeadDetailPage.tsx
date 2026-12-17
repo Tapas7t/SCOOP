@@ -17,6 +17,7 @@ import {
   whatsappUrl,
 } from '../../../lib/format';
 import { useAuth } from '../../auth/authContext';
+import { FollowUpSection } from '../../followUps/FollowUpSection';
 import { useActiveAgents } from '../../team/api';
 import { useAssignLeads, useChangeStatus, useDeleteLead, useLead, useLogActivity } from '../api';
 import { CloseLeadDialog } from '../components/CloseLeadDialog';
@@ -364,6 +365,8 @@ export function LeadDetailPage({
           <p className="text-sm text-slate-600">Closed. An admin can reopen it.</p>
         )}
       </section>
+
+      <FollowUpSection leadId={l.id} isOpenLead={l.status !== 'won' && l.status !== 'lost'} />
 
       {isAdmin && <AdminTools lead={l} listPath={listPath} />}
 
