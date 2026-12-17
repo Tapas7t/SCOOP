@@ -7,6 +7,7 @@ import { StatusBadge } from '../../../components/ui/StatusBadge';
 import { SortableTh, TableShell, TD, TH } from '../../../components/ui/Table';
 import { formatDate, formatPhone, formatRelative } from '../../../lib/format';
 import type { Lead, LeadSort } from '../types';
+import { LeadFlags } from './LeadFlags';
 import { withLead } from '../urlFilters';
 
 /** Column → [ascending sort, descending sort]. */
@@ -196,6 +197,7 @@ export function LeadsTable({
                   <div className="flex flex-wrap gap-1">
                     <StatusBadge status={lead.status} />
                     {lead.flags.needsAssignment && <Badge tone="amber">Needs assignment</Badge>}
+                    <LeadFlags flags={lead.flags} />
                   </div>
                 </td>
                 {showAgent && (

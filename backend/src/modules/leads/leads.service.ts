@@ -9,7 +9,13 @@ import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { rangeBounds } from '../../utils/dateRange.js';
 import { normalisePhoneField } from '../../utils/phone.js';
 import type { AuthContext } from '../auth/auth.service.js';
-import { distributeLeads, noEligibleAgent } from '../distribution/distribution.service.js';
+import { announceAssignments } from '../../realtime/announce.js';
+import { leadsChanged } from '../../realtime/hub.js';
+import {
+  CLEARED_ON_ASSIGN,
+  distributeLeads,
+  noEligibleAgent,
+} from '../distribution/distribution.service.js';
 import { cancelPendingFollowUps, moveFollowUps } from '../followUps/followUps.service.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
@@ -44,6 +50,10 @@ const SORTS = {
   nameDesc: { name: -1, _id: -1 },
 } as const;
 const NEEDS_NULL_FLAGS = new Set(['followUp', 'followUpLatest', 'leastRecentActivity']);
+
+/** Any activity resets the stale clock (PRD SLA-2); first contact ends "overdue" (SLA-1). */
+const CLEAR_STALE = { 'flags.stale': false, 'flags.staleAt': null } as const;
+const CLEAR_OVERDUE = { 'flags.overdue': false, 'flags.overdueAt': null } as const;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -299,6 +309,11 @@ export function createLeadsService() {
       payload: { source: lead.source ?? null, assignedTo },
     });
     await Tenant.updateOne({ _id: tenant._id }, { $inc: { 'usage.leads': 1 } });
+    if (assignedTo && actor.role === 'admin') {
+      await announceAssignments([{ agentId: assignedTo, leadIds: [lead._id] }]);
+    } else {
+      leadsChanged([lead._id]);
+    }
     return viewOne(lead);
   }
 
@@ -358,6 +373,7 @@ export function createLeadsService() {
           ...(changed.includes('doNotCall') ? { doNotCall: lead.doNotCall } : {}),
         },
       });
+      leadsChanged([lead._id]);
     }
     return viewOne(lead);
   }
@@ -374,6 +390,7 @@ export function createLeadsService() {
       { _id: lead.tenantId, 'usage.leads': { $gt: 0 } },
       { $inc: { 'usage.leads': -1 } },
     );
+    leadsChanged([lead._id]);
     return { id: lead.id, deleted: true };
   }
 
@@ -410,6 +427,8 @@ export function createLeadsService() {
           wonValue: to === 'won' ? (input.wonValue ?? null) : null,
           closedAt: to === 'won' || to === 'lost' ? now : null,
           lastActivityAt: now,
+          ...CLEAR_STALE,
+          ...(to === 'new' ? {} : CLEAR_OVERDUE),
           ...(lead.firstContactAt ? {} : to === 'contacted' ? { firstContactAt: now } : {}),
         },
       },
@@ -435,6 +454,7 @@ export function createLeadsService() {
         ...(isReopen(from, to) ? { reopened: true } : {}),
       },
     });
+    leadsChanged([lead._id]);
     return viewOne(updated);
   }
 
@@ -452,6 +472,8 @@ export function createLeadsService() {
       {
         $set: {
           lastActivityAt: now,
+          ...CLEAR_STALE,
+          ...(isContact ? CLEAR_OVERDUE : {}),
           ...(isContact && !lead.firstContactAt ? { firstContactAt: now } : {}),
         },
       },
@@ -481,6 +503,7 @@ export function createLeadsService() {
       }
     }
 
+    leadsChanged([lead._id]);
     const fresh = await Lead.findById(lead._id).orFail();
     const names = await namesOf([new Types.ObjectId(actor.userId), fresh.assignedTo]);
     return { activity: activityView(activity, names), lead: leadView(fresh, names) };
@@ -540,7 +563,7 @@ export function createLeadsService() {
     if (toMove.length > 0) {
       await Lead.updateMany(
         { _id: { $in: toMove.map((l) => l._id) } },
-        { $set: { assignedTo: agent._id, assignedAt: now, 'flags.needsAssignment': false } },
+        { $set: { assignedTo: agent._id, assignedAt: now, ...CLEARED_ON_ASSIGN } },
       );
       await moveFollowUps(
         toMove.map((l) => l._id),
@@ -554,6 +577,7 @@ export function createLeadsService() {
           payload: { from: lead.assignedTo ?? null, to: agent._id, reason: 'manual' },
         })),
       );
+      await announceAssignments([{ agentId: agent._id, leadIds: toMove.map((l) => l._id) }]);
     }
     return {
       agent: { id: agent.id, name: agent.name },

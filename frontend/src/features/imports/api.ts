@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { client } from '../../lib/api/client';
 import type { ApiSuccess, Paginated } from '../../lib/api/types';
+import { isLiveConnected } from '../../lib/realtime/socket';
 import type { ImportJob, ImportMapping } from './types';
 
 const key = ['imports'] as const;
@@ -26,7 +27,9 @@ export function useImportJob(id: string | null) {
       (await client.get<ApiSuccess<ImportJob>>(`/imports/${encodeURIComponent(id ?? '')}`)).data
         .data,
     enabled: id !== null,
-    refetchInterval: (query) => (running(query.state.data) ? 1_000 : false),
+    // Live progress events refresh it; polling stays as a (slower) safety net.
+    refetchInterval: (query) =>
+      running(query.state.data) ? (isLiveConnected() ? 5_000 : 1_000) : false,
   });
 }
 

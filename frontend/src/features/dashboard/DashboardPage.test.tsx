@@ -15,6 +15,7 @@ const report: ReportSummary = {
     { stage: 'qualified', count: 10 },
     { stage: 'won', count: 4 },
   ],
+  attention: { overdue: 0, stale: 0, needsAssignment: 0 },
   agents: [
     {
       agentId: 'a1',
@@ -91,7 +92,8 @@ describe('DashboardPage', () => {
     expect(
       within(summary).getByRole('link', { name: 'Conversion: 13.3%. Show these leads' }),
     ).toBeVisible();
-    expect(within(summary).getByText('₹12,50,000')).toBeInTheDocument();
+    // Figures count up once on screen; in tests (reduced motion) they jump to the final value.
+    expect(await within(summary).findByText('₹12,50,000')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Last 30 days' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -213,5 +215,37 @@ describe('DashboardPage', () => {
     });
     expect(await screen.findByRole('alert')).toHaveTextContent("This didn't load");
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});
+
+describe('Needs attention', () => {
+  it('shows live overdue / stale counts linking to the filtered leads', async () => {
+    renderPage({
+      ui: <DashboardPage />,
+      path: '/admin',
+      url: URL_RANGE,
+      handler: () => ok({ ...report, attention: { overdue: 3, stale: 1, needsAssignment: 0 } }),
+    });
+    const panel = (await screen.findByRole('heading', { name: 'Needs attention' })).closest(
+      'section',
+    );
+    if (!panel) throw new Error('no panel');
+    expect(
+      within(panel).getByRole('link', { name: '3 overdue: show these leads' }),
+    ).toHaveAttribute('href', '/admin/leads?flags=overdue');
+    expect(within(panel).getByRole('link', { name: '1 stale: show these leads' })).toHaveAttribute(
+      'href',
+      '/admin/leads?flags=stale',
+    );
+  });
+
+  it('says so when nothing needs attention', async () => {
+    renderPage({
+      ui: <DashboardPage />,
+      path: '/admin',
+      url: URL_RANGE,
+      handler: () => ok(report),
+    });
+    expect(await screen.findByText(/All caught up/)).toBeInTheDocument();
   });
 });

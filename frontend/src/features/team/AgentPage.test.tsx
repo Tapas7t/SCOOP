@@ -30,6 +30,7 @@ const report: ReportSummary = {
     { stage: 'qualified', count: 6 },
     { stage: 'won', count: 3 },
   ],
+  attention: { overdue: 0, stale: 0, needsAssignment: 0 },
   agents: [],
 };
 

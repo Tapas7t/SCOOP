@@ -6,7 +6,9 @@ import { Avatar } from '../components/ui/Avatar';
 import { useDismiss } from '../components/ui/useDismiss';
 import { useAuth } from '../features/auth/authContext';
 import { NotificationBell } from '../features/notifications/NotificationBell';
+import { LiveUpdates } from '../features/realtime/LiveUpdates';
 import { LogoutButton } from './LogoutButton';
+import { SectionBack } from './SectionBack';
 
 const NAV = [
   { to: '/agent', label: 'My leads', icon: InboxIcon, end: true },
@@ -104,8 +106,10 @@ export function AgentLayout() {
       </header>
 
       <main className="page-pad mx-auto max-w-3xl">
+        <SectionBack className="mb-4" />
         <Outlet />
       </main>
+      <LiveUpdates role="agent" />
 
       <nav
         aria-label="Main"

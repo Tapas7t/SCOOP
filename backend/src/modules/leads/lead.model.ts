@@ -35,6 +35,9 @@ const leadSchema = new Schema(
     flags: {
       overdue: { type: Boolean, default: false },
       stale: { type: Boolean, default: false },
+      // When each flag was raised by the rules job (PRD SLA-1..3); null when not flagged.
+      overdueAt: { type: Date, default: null },
+      staleAt: { type: Date, default: null },
       // Left without an agent (e.g. their agent was deactivated); an admin should assign it.
       needsAssignment: { type: Boolean, default: false },
     },
@@ -57,6 +60,9 @@ leadSchema.index({ tenantId: 1, assignedTo: 1, status: 1 });
 leadSchema.index({ tenantId: 1, nextFollowUpAt: 1 });
 leadSchema.index({ tenantId: 1, isDeleted: 1, createdAt: -1 });
 leadSchema.index({ tenantId: 1, closedAt: -1 });
+// Rules job: open, assigned leads per business, and the flagged ones.
+leadSchema.index({ tenantId: 1, isDeleted: 1, status: 1, assignedTo: 1 });
+leadSchema.index({ tenantId: 1, 'flags.overdue': 1, 'flags.stale': 1 });
 
 export type LeadAttrs = WithTenant<InferSchemaType<typeof leadSchema>>;
 export type LeadDocument = HydratedDocument<LeadAttrs>;

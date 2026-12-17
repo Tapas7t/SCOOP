@@ -30,6 +30,8 @@ coverage/
 
 # Claude Code personal settings (the shared .claude/settings.json is committed)
 .claude/settings.local.json
+# Local dev-server launch configs (per machine)
+.claude/launch.json
 
 # Read-only reference clone (kept on disk, never committed)
 reference-app/

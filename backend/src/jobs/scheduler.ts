@@ -1,9 +1,12 @@
 // Background jobs (node-cron). Started by server.ts only, never in tests.
 import cron, { type ScheduledTask } from 'node-cron';
 import { logger } from '../utils/logger.js';
+import { sendDailyDigests } from './dailyDigest.js';
+import { type EmailJobDeps, sendFollowUpEmails } from './followUpEmails.js';
 import { sendDueFollowUpReminders } from './followUpReminders.js';
+import { runSlaRulesJob } from './slaRules.js';
 
-export interface JobDeps {
+export interface JobDeps extends EmailJobDeps {
   /** Hourly: removes uploaded import files that were never confirmed. */
   cleanupImports: () => Promise<number>;
 }
@@ -31,6 +34,22 @@ export function startJobs(deps: JobDeps): () => Promise<void> {
         name: 'follow-up-reminders',
         noOverlap: true,
       },
+    ),
+    cron.schedule(
+      '* * * * *',
+      guarded('follow-up-emails', () => sendFollowUpEmails(deps)),
+      { name: 'follow-up-emails', noOverlap: true },
+    ),
+    // Response-time rules (SLA-5): every 5 minutes.
+    cron.schedule('*/5 * * * *', guarded('sla-rules', runSlaRulesJob), {
+      name: 'sla-rules',
+      noOverlap: true,
+    }),
+    // The digest goes out at 9:00 in each business's own time zone, so check every 5 minutes.
+    cron.schedule(
+      '*/5 * * * *',
+      guarded('daily-digest', () => sendDailyDigests(deps)),
+      { name: 'daily-digest', noOverlap: true },
     ),
     cron.schedule('17 * * * *', guarded('import-cleanup', deps.cleanupImports), {
       name: 'import-cleanup',

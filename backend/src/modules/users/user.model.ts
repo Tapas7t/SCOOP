@@ -28,6 +28,11 @@ const userSchema = new Schema(
     availability: { type: String, enum: AVAILABILITY, default: 'available', required: true },
     // Per-agent open-lead cap override; null = use the business default (PRD DIST-2).
     leadCap: { type: Number, min: 0, default: null },
+    // Email the user may turn off in their profile (PRD FUP-3, FUP-4).
+    emailPrefs: {
+      followUpReminders: { type: Boolean, default: true },
+      dailyDigest: { type: Boolean, default: true },
+    },
     failedLogins: { type: Number, min: 0, default: 0 },
     lockUntil: { type: Date, default: null },
   },

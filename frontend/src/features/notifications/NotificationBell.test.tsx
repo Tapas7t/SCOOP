@@ -34,6 +34,10 @@ describe('NotificationBell', () => {
     const bell = await screen.findByRole('button', { name: 'Notifications, 1 unread' });
     await user.click(bell);
     expect(screen.getByText('Ask about the site visit')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See all notifications' })).toHaveAttribute(
+      'href',
+      '/agent/notifications',
+    );
 
     await user.click(screen.getByRole('button', { name: 'Mark all read' }));
     await waitFor(() => {

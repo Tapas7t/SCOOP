@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { runWithTenant, withoutTenantScope } from '../../db/tenantContext.js';
 import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
+import { emitToUser, leadsChanged } from '../../realtime/hub.js';
 import { logger } from '../../utils/logger.js';
 import { toE164 } from '../../utils/phone.js';
 import type { AuthContext } from '../auth/auth.service.js';
@@ -335,7 +336,7 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
       );
     }
     const failed = issues.filter((i) => i.kind === 'failed').length;
-    await Import.updateOne(
+    const progress = await Import.findOneAndUpdate(
       { _id: imp._id },
       {
         $inc: {
@@ -348,7 +349,18 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
           'counts.unassigned': unassigned,
         },
       },
+      { returnDocument: 'after', projection: { counts: 1, totalRows: 1 } },
     );
+    // The progress bar moves live; the uploader's screen polls only as a fallback.
+    emitToUser(uploader.toString(), 'import:progress', {
+      importId: imp._id.toString(),
+      status: 'processing',
+      processed: progress?.counts?.processed ?? 0,
+      total: progress?.totalRows ?? 0,
+    });
+    if (created.length + toUpdate.length > 0) {
+      leadsChanged([...created.map((l) => l._id), ...toUpdate.map((u) => u.leadId)]);
+    }
     if (created.length > 0) {
       await Tenant.updateOne({ _id: imp.tenantId }, { $inc: { 'usage.leads': created.length } });
     }
@@ -372,6 +384,12 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
   await removeFile(imp.storedPath);
 
   const c = done.counts;
+  emitToUser(uploader.toString(), 'import:progress', {
+    importId: done._id.toString(),
+    status: 'completed',
+    processed: c?.processed ?? 0,
+    total: done.totalRows,
+  });
   await notifyUsers([uploader], {
     type: 'import_finished',
     title: `Import finished: ${done.fileName}`,

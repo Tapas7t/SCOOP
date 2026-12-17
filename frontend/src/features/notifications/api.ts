@@ -1,10 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { client } from '../../lib/api/client';
+import { pollWhenOffline } from '../../lib/realtime/socket';
 import type { ApiSuccess, Paginated } from '../../lib/api/types';
 
 export interface AppNotification {
   id: string;
-  type: 'follow_up_due' | 'no_eligible_agent' | 'import_finished';
+  type:
+    | 'follow_up_due'
+    | 'no_eligible_agent'
+    | 'import_finished'
+    | 'lead_overdue'
+    | 'lead_stale'
+    | 'lead_assigned';
   title: string;
   body: string | null;
   leadId: string | null;
@@ -17,14 +24,30 @@ type NotificationPage = Paginated<AppNotification> & { unreadCount: number };
 
 const key = ['notifications'] as const;
 
-/** Latest notifications; polled so follow-up reminders show up within half a minute. */
+/** Latest notifications. Live updates refresh them; every 30 s while the live connection is down. */
 export function useNotifications() {
   return useQuery({
     queryKey: key,
     queryFn: async () =>
       (await client.get<NotificationPage>('/notifications', { params: { limit: 15 } })).data,
-    refetchInterval: 30_000,
+    refetchInterval: pollWhenOffline(30_000),
     refetchOnWindowFocus: true,
+  });
+}
+
+/** One page of the full list (the Notifications page). Shares the key prefix, so marking
+ *  read refreshes the bell and the page together. */
+export function useNotificationPage(query: { page: number; unread: boolean }) {
+  return useQuery({
+    queryKey: [...key, 'page', query],
+    queryFn: async () =>
+      (
+        await client.get<NotificationPage>('/notifications', {
+          params: { page: query.page, limit: 20, ...(query.unread ? { unread: true } : {}) },
+        })
+      ).data,
+    placeholderData: (previous) => previous,
+    refetchInterval: pollWhenOffline(30_000),
   });
 }
 

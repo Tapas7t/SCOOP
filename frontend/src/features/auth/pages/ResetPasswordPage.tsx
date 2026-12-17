@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate } from 'react-router';
+import { BackLink } from '../../../components/ui/BackLink';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { TextField } from '../../../components/ui/TextField';
@@ -41,12 +42,12 @@ export function ResetPasswordPage() {
     return (
       <AuthCard title="Reset link not valid">
         <Alert tone="error">This reset link is invalid or has expired. Request a new one.</Alert>
-        <Link
-          to="/forgot-password"
-          className="mt-4 inline-block text-sm font-medium text-brand-600"
-        >
-          Request a new link
-        </Link>
+        <div className="mt-4 flex flex-wrap items-center gap-4">
+          <BackLink to="/login" label="Back to log in" />
+          <Link to="/forgot-password" className="text-sm font-medium text-brand-600">
+            Request a new link
+          </Link>
+        </div>
       </AuthCard>
     );
   }

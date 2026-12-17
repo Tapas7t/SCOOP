@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { Alert } from '../components/ui/Alert';
 import { Avatar } from '../components/ui/Avatar';
 import { PageHeader, Panel } from '../components/ui/Panel';
+import { Switch } from '../components/ui/Switch';
 import { useAuth } from '../features/auth/authContext';
 import { setMyAvailability } from '../features/team/api';
 import { LogoutButton } from '../layouts/LogoutButton';
 import { toApiError } from '../lib/api/errors';
+import { EmailPrefsPanel } from '../features/profile/EmailPrefsPanel';
 
 export function AgentProfilePage() {
   const { state, logout, reloadUser } = useAuth();
@@ -51,23 +53,13 @@ export function AgentProfilePage() {
               {available ? 'You receive new leads.' : 'You receive no new leads while away.'}
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={available}
-            aria-labelledby="availability-label"
+          <Switch
+            checked={available}
+            onChange={() => void toggle()}
+            labelledBy="availability-label"
             disabled={saving}
-            onClick={() => void toggle()}
-            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${
-              available ? 'bg-status-won' : 'bg-gray-300'
-            }`}
-          >
-            <span
-              className={`inline-block size-5 rounded-full bg-white shadow transition-transform ${
-                available ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
+            tone="won"
+          />
         </div>
         {error && (
           <div className="mt-3">
@@ -75,6 +67,8 @@ export function AgentProfilePage() {
           </div>
         )}
       </Panel>
+
+      <EmailPrefsPanel />
 
       <LogoutButton
         onLogout={logout}

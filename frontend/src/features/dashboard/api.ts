@@ -27,6 +27,8 @@ export interface ReportSummary {
   byStatus: Record<LeadStatus, number>;
   funnel: { stage: 'new' | 'contacted' | 'qualified' | 'won'; count: number }[];
   agents: AgentRow[];
+  /** Right now, whatever the date range: leads that need action (PRD SLA, REP-3). */
+  attention: { overdue: number; stale: number; needsAssignment: number };
 }
 
 export function useReportSummary(range: { from: string; to: string } | null, agentId?: string) {

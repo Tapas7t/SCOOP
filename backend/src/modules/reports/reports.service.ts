@@ -39,6 +39,8 @@ export interface ReportSummary {
   byStatus: Record<LeadStatus, number>;
   funnel: { stage: 'new' | 'contacted' | 'qualified' | 'won'; count: number }[];
   agents: AgentRow[];
+  /** Right now, whatever the date range (PRD REP-3, SLA): leads that need action. */
+  attention: { overdue: number; stale: number; needsAssignment: number };
 }
 
 interface FacetResult {
@@ -198,6 +200,12 @@ export function createReportsService() {
       };
     });
     agents.sort((a, b) => b.assigned - a.assigned || a.name.localeCompare(b.name));
+    const live = { isDeleted: false, ...(agentId ? { assignedTo: agentId } : {}) };
+    const [overdue, stale, needsAssignment] = await Promise.all([
+      Lead.countDocuments({ ...live, 'flags.overdue': true }),
+      Lead.countDocuments({ ...live, 'flags.stale': true }),
+      agentId ? 0 : Lead.countDocuments({ isDeleted: false, 'flags.needsAssignment': true }),
+    ]);
     const unassigned = byId.get('none');
     if (unassigned) {
       agents.push({
@@ -230,6 +238,7 @@ export function createReportsService() {
         { stage: 'won', count: t.won },
       ],
       agents,
+      attention: { overdue, stale, needsAssignment },
     };
   }
 

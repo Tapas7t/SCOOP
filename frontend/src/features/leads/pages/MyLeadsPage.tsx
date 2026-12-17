@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import AnimatedList from '../../../components/bits/AnimatedList';
 import { ClockIcon, InboxIcon, PlusIcon, SearchIcon } from '../../../components/icons';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
@@ -13,6 +14,7 @@ import { DueFollowUpsList } from '../../followUps/DueFollowUpsList';
 import { useInfiniteLeads } from '../api';
 import { LeadFormDialog } from '../components/LeadFormDialog';
 import type { Lead, LeadQuery } from '../types';
+import { LeadFlags } from '../components/LeadFlags';
 import { useDebounced } from '../useDebounced';
 
 type Tab = 'new' | 'due' | 'open' | 'closed';
@@ -64,7 +66,10 @@ function LeadCard({ lead }: { lead: Lead }) {
             {lead.city ? ` · ${lead.city}` : ''}
           </p>
         </div>
-        <StatusBadge status={lead.status} />
+        <div className="flex shrink-0 flex-wrap justify-end gap-1">
+          <StatusBadge status={lead.status} />
+          <LeadFlags flags={lead.flags} />
+        </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-gray-100 pt-3 text-xs text-gray-500">
         {lead.nextFollowUpAt && (
@@ -175,13 +180,22 @@ export function MyLeadsPage({ defaultTab = 'new' }: { defaultTab?: Tab }) {
             <p className="text-xs font-medium text-gray-500">
               {total} lead{total === 1 ? '' : 's'}
             </p>
-            <ul className="space-y-3">
-              {rows.map((lead) => (
-                <li key={lead.id}>
-                  <LeadCard lead={lead} />
-                </li>
-              ))}
-            </ul>
+            {/* Cards slide in, staggered (React Bits AnimatedList, plain-list mode). */}
+            <AnimatedList
+              plain
+              label="Leads"
+              frame={false}
+              width="100%"
+              gap={12}
+              animation="slide"
+              animateOnce
+              stagger={0.04}
+              items={rows.map((lead) => ({ id: lead.id, title: lead.name }))}
+              renderItem={(_item, index) => {
+                const lead = rows[index];
+                return lead ? <LeadCard lead={lead} /> : null;
+              }}
+            />
             {leads.hasNextPage && (
               <Button
                 variant="secondary"

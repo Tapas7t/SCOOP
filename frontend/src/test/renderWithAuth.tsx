@@ -15,6 +15,7 @@ export function makeUser(role: UserRole): CurrentUser {
     status: 'active',
     availability: 'available',
     leadCap: null,
+    emailPrefs: { followUpReminders: true, dailyDigest: true },
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     tenant: {

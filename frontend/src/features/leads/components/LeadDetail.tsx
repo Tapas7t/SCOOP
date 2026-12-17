@@ -26,6 +26,7 @@ import type { Lead, LeadStatus } from '../types';
 import { CloseLeadDialog } from './CloseLeadDialog';
 import { LeadFormDialog } from './LeadFormDialog';
 import { LeadTimeline } from './LeadTimeline';
+import { LeadFlags } from './LeadFlags';
 import { QuickLogDialog } from './QuickLogDialog';
 
 function Detail({ label, children }: { label: string; children: ReactNode }) {
@@ -55,7 +56,7 @@ export function LeadTitle({
         </Tag>
         <StatusBadge status={lead.status} />
         {lead.flags.needsAssignment && <Badge tone="amber">Needs assignment</Badge>}
-        {lead.flags.overdue && <Badge tone="red">Overdue</Badge>}
+        <LeadFlags flags={lead.flags} />
         {lead.doNotCall && <Badge tone="red">Do not call</Badge>}
       </div>
       {lead.status === 'won' && (

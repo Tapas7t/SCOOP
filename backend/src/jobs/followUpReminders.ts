@@ -6,6 +6,7 @@ import { Types } from 'mongoose';
 import { runWithTenant, withoutTenantScope } from '../db/tenantContext.js';
 import { FollowUp } from '../modules/followUps/followUp.model.js';
 import { Lead } from '../modules/leads/lead.model.js';
+import { emitToUser } from '../realtime/hub.js';
 import { notifyUsers } from '../modules/notifications/notifications.service.js';
 import { Tenant } from '../modules/tenants/tenant.model.js';
 import { User } from '../modules/users/user.model.js';
@@ -14,7 +15,6 @@ const BATCH = 500;
 
 export async function sendDueFollowUpReminders(now: Date = new Date()): Promise<number> {
   const due = await withoutTenantScope('follow-up reminder scan', () =>
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- a plain Date in a query filter
     FollowUp.find({ status: 'pending', remindedAt: null, dueAt: { $lte: now } })
       .select('_id tenantId')
       .sort({ dueAt: 1 })
@@ -58,6 +58,11 @@ export async function sendDueFollowUpReminders(now: Date = new Date()): Promise<
           body: followUp.note ?? null,
           leadId: lead._id,
           followUpId: followUp._id,
+        });
+        emitToUser(agent.id, 'followup:due', {
+          followUpId: followUp.id,
+          leadId: lead.id,
+          title: `Follow up with ${lead.name}`,
         });
         count += 1;
       }

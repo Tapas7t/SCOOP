@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate } from 'react-router';
+import { BackLink } from '../../../components/ui/BackLink';
 import { Alert } from '../../../components/ui/Alert';
 import { Avatar } from '../../../components/ui/Avatar';
 import { Button } from '../../../components/ui/Button';
@@ -23,9 +24,7 @@ function InvalidLink({ message = INVALID_LINK }: { message?: string }) {
   return (
     <AuthCard title="Invite link not valid">
       <Alert tone="error">{message}</Alert>
-      <Link to="/login" className="mt-4 inline-block text-sm font-semibold text-brand-700">
-        Go to log in
-      </Link>
+      <BackLink to="/login" label="Back to log in" className="mt-4" />
     </AuthCard>
   );
 }

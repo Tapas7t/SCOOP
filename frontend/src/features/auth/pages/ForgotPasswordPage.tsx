@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link } from 'react-router';
+import { BackLink } from '../../../components/ui/BackLink';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { TextField } from '../../../components/ui/TextField';
@@ -38,11 +38,7 @@ export function ForgotPasswordPage() {
     <AuthCard
       title="Reset your password"
       subtitle="We'll email you a link to choose a new password."
-      footer={
-        <Link to="/login" className="font-medium text-brand-600 hover:text-brand-700">
-          Back to log in
-        </Link>
-      }
+      footer={<BackLink to="/login" label="Back to log in" />}
     >
       {sentMessage ? (
         <Alert tone="success">{sentMessage} The link expires in 1 hour.</Alert>

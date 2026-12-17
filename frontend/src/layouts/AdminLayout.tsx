@@ -16,7 +16,9 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useModal } from '../components/ui/useModal';
 import { useAuth } from '../features/auth/authContext';
 import { NotificationBell } from '../features/notifications/NotificationBell';
+import { LiveUpdates } from '../features/realtime/LiveUpdates';
 import { LogoutButton } from './LogoutButton';
+import { SectionBack } from './SectionBack';
 import { useSidebarCollapsed } from './sidebarPreference';
 
 interface NavItem {
@@ -168,7 +170,7 @@ export function AdminLayout() {
       {/* Desktop sidebar */}
       <aside
         aria-label="Sidebar"
-        className={`sticky top-0 hidden h-dvh shrink-0 flex-col gap-6 border-r border-gray-200 bg-white px-3 py-4 transition-[width] duration-200 ease-out md:flex ${
+        className={`sticky top-0 z-30 hidden h-dvh shrink-0 flex-col gap-6 border-r border-gray-200 bg-white px-3 py-4 transition-[width] duration-200 ease-out md:flex ${
           collapsed ? 'w-[4.5rem]' : 'w-64'
         }`}
       >
@@ -232,8 +234,10 @@ export function AdminLayout() {
       )}
 
       <main className="page-pad mx-auto w-full max-w-7xl min-w-0 flex-1 md:py-8">
+        <SectionBack className="mb-4" />
         <Outlet />
       </main>
+      <LiveUpdates role="admin" />
     </div>
   );
 }

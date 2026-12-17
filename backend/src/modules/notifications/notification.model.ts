@@ -6,6 +6,9 @@ export const NOTIFICATION_TYPES = [
   'follow_up_due',
   'no_eligible_agent',
   'import_finished',
+  'lead_overdue',
+  'lead_stale',
+  'lead_assigned',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

@@ -960,6 +960,54 @@
               }
             }
           ]
+        },
+        {
+          "name": "My email preferences",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/me/email-prefs",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users", "me", "email-prefs"]
+            },
+            "description": "The signed-in user's own emails (PRD FUP-3, FUP-4): `followUpReminders` (15 minutes before a follow-up) and `dailyDigest` (9:00 summary in the business time zone). Either or both. GET /users/me returns `emailPrefs`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"followUpReminders\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1385,6 +1433,54 @@
               ]
             },
             "description": "Paginated (`page`, `limit` ≤ 100). Filters: `status` (comma list), `source`, `assignedTo` (agent id or \"unassigned\"; admins only), `flags` (overdue, stale, needsAssignment), `search` (name / email / city, or phone digits), `followUpDueBefore` (ISO time), `sort` (newest, oldest, followUp, recentActivity). Agents always get only their own leads. Date range: `from` / `to` (YYYY-MM-DD in the business time zone, inclusive, at most a year apart) filter on `dateField`: `createdAt` (default) or `closedAt` (when the lead was marked Won or Lost). `reached=contacted|qualified`: leads that got at least that far, including ones that later moved on or were lost (the dashboard funnel). `sort`: newest, oldest, followUp, followUpLatest, recentActivity, leastRecentActivity, name, nameDesc; leads without a date sort last.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List overdue leads",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/leads?flags=overdue&page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "leads"],
+              "query": [
+                {
+                  "key": "flags",
+                  "value": "overdue"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Leads flagged by the rules job: `flags=overdue` (not contacted in time) or `flags=stale` (no activity for staleDays). Also `flags=needsAssignment`.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2020,7 +2116,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "settings"]
             },
-            "description": "Admins only. Business details, lists and the default open-lead cap.",
+            "description": "Admins only. Business details, lists, the default open-lead cap and the response-time `rules` (firstContactHours, staleDays, autoReassign { enabled, afterHours }, workingHours { days 0=Sun..6=Sat, start, end }).",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2091,6 +2187,54 @@
               }
             }
           ]
+        },
+        {
+          "name": "Set response-time rules",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "settings"]
+            },
+            "description": "Admins only (PRD SLA-1..SLA-4, SET-3). Partial: send only what changes; the rest is kept. `firstContactHours` 1–72 working hours before a New lead is Overdue; `staleDays` 1–90 days without activity before an open lead is Stale; `autoReassign` moves a flagged lead untouched for `afterHours` more working hours to the next agent by round-robin (off by default); `workingHours` in the business time zone (days 0 = Sunday … 6 = Saturday, at least one; end after start). Unknown fields → 400. Audited as settings.update.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rules\": {\n    \"firstContactHours\": 2,\n    \"staleDays\": 5,\n    \"autoReassign\": {\n      \"enabled\": true,\n      \"afterHours\": 4\n    },\n    \"workingHours\": {\n      \"days\": [\n        1,\n        2,\n        3,\n        4,\n        5,\n        6\n      ],\n      \"start\": \"09:30\",\n      \"end\": \"18:30\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -2132,7 +2276,7 @@
                 }
               ]
             },
-            "description": "Admins only (PRD REP-1, part of REP-2). `from` / `to`: calendar days YYYY-MM-DD in the business time zone, inclusive, at most a year apart; both optional (default: the last 30 days). Every number is about leads CREATED in the range: totals (leads, open, won, lost, wonValue in paise, conversion %), byStatus (current status), funnel New → Contacted → Qualified → Won (a lead counts for every stage it reached, so a Lost lead that was Qualified counts there), and agents (assigned, contacted, won, lost, conversion = won ÷ assigned; every active agent, plus Unassigned). Errors: 400 VALIDATION_ERROR, 403 for agents. Optional `agentId` (an agent's id) limits every number to leads assigned to that agent (the Agent page); 404 NOT_FOUND if it isn't an agent in this business, 400 for a malformed id. Each number matches GET /leads with the same filters (see List leads), so the dashboard can drill down."
+            "description": "Admins only (PRD REP-1, part of REP-2). `from` / `to`: calendar days YYYY-MM-DD in the business time zone, inclusive, at most a year apart; both optional (default: the last 30 days). Every number is about leads CREATED in the range: totals (leads, open, won, lost, wonValue in paise, conversion %), byStatus (current status), funnel New → Contacted → Qualified → Won (a lead counts for every stage it reached, so a Lost lead that was Qualified counts there), and agents (assigned, contacted, won, lost, conversion = won ÷ assigned; every active agent, plus Unassigned). Errors: 400 VALIDATION_ERROR, 403 for agents. Optional `agentId` (an agent's id) limits every number to leads assigned to that agent (the Agent page); 404 NOT_FOUND if it isn't an agent in this business, 400 for a malformed id. Each number matches GET /leads with the same filters (see List leads), so the dashboard can drill down. Also returns `attention` { overdue, stale, needsAssignment }: current counts, independent of the date range (dashboard Needs attention panel)."
           },
           "event": [
             {
@@ -2147,6 +2291,11 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Live updates (Socket.io)",
+      "description": "Not an HTTP request: connect a Socket.io client (v4) to {{baseUrl}} with `auth: { token: <tenant access token> }`. Connections without a valid tenant token are refused (connect_error data.code UNAUTHORIZED / TOKEN_INVALID / TOKEN_EXPIRED); the socket closes when the token expires, so reconnect with a refreshed token. The server puts you in rooms tenant:<id> and user:<id> from the token; clients can't join rooms or send events. Events: lead:assigned { leadId, name } (to the agent), lead:updated { leadIds } (whole business; empty list = many changed), followup:due { followUpId, leadId, title }, notification:new { id, type, title, body, leadId, importId, createdAt }, import:progress { importId, status, processed, total } (to the uploader).",
+      "item": []
     }
   ],
   "variable": [

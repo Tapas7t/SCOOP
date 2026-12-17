@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { BellIcon } from '../../components/icons';
 import { formatRelative } from '../../lib/format';
 import { useAuth } from '../auth/authContext';
 import { type AppNotification, useMarkRead, useNotifications } from './api';
+import { notificationHref } from './target';
 
 /** Bell with an unread badge and a dropdown of recent notifications. */
 export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right' }) {
@@ -37,10 +38,8 @@ export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right'
   const openItem = (n: AppNotification) => {
     setOpen(false);
     if (!n.readAt) markRead.mutate({ ids: [n.id] });
-    const base = role === 'admin' ? '/admin' : '/agent';
-    if (n.leadId) void navigate(`${base}/leads/${n.leadId}`);
-    else if (n.importId && role === 'admin') void navigate(`/admin/imports?id=${n.importId}`);
-    else if (n.type === 'no_eligible_agent') void navigate('/admin/leads?flags=needsAssignment');
+    const href = notificationHref(n, role);
+    if (href) void navigate(href);
   };
 
   return (
@@ -119,6 +118,15 @@ export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right'
               ))}
             </ul>
           )}
+          <Link
+            to={role === 'admin' ? '/admin/notifications' : '/agent/notifications'}
+            onClick={() => {
+              setOpen(false);
+            }}
+            className="block rounded-b-xl border-t border-gray-100 px-4 py-3 text-center text-sm font-medium text-brand-700 hover:bg-gray-50"
+          >
+            See all notifications
+          </Link>
         </div>
       )}
     </div>

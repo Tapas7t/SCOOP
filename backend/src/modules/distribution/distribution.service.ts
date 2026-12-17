@@ -5,6 +5,7 @@
 // Runs inside the caller's tenant context.
 import { Types } from 'mongoose';
 import { getTenantContext } from '../../db/tenantContext.js';
+import { announceAssignments } from '../../realtime/announce.js';
 import { AppError } from '../../utils/AppError.js';
 import { FollowUp } from '../followUps/followUp.model.js';
 import { Activity } from '../leads/activity.model.js';
@@ -26,6 +27,8 @@ export interface EligibleAgent {
 interface LeadRef {
   _id: Types.ObjectId;
   assignedTo?: Types.ObjectId | null;
+  /** Extra details for this lead's activity (e.g. which rule moved it). */
+  meta?: Record<string, unknown>;
 }
 
 export interface DistributionResult {
@@ -36,6 +39,15 @@ export interface DistributionResult {
   leftover: Types.ObjectId[];
   perAgent: { agentId: string; name: string; count: number }[];
 }
+
+/** A new owner starts with a clean slate: their own first-contact window and stale clock. */
+export const CLEARED_ON_ASSIGN = {
+  'flags.needsAssignment': false,
+  'flags.overdue': false,
+  'flags.overdueAt': null,
+  'flags.stale': false,
+  'flags.staleAt': null,
+} as const;
 
 function tenantId(): Types.ObjectId {
   const ctx = getTenantContext();
@@ -109,6 +121,8 @@ export async function distributeLeads(
     reason: AssignmentReason;
     importId?: Types.ObjectId;
     flagLeftovers?: boolean;
+    /** Never give a lead back to the agent who has it (rule reassignment, SLA-3). */
+    avoidCurrent?: boolean;
   },
 ): Promise<DistributionResult> {
   const result: DistributionResult = { assigned: 0, unchanged: 0, leftover: [], perAgent: [] };
@@ -124,7 +138,11 @@ export async function distributeLeads(
     let chosen: EligibleAgent | null = null;
     for (let tries = 0; tries < order.length; tries += 1) {
       const candidate = order[(cursor + tries) % order.length];
-      if (candidate && candidate.remaining > 0) {
+      const sameAgent =
+        options.avoidCurrent === true &&
+        candidate !== undefined &&
+        lead.assignedTo?.equals(candidate.id) === true;
+      if (candidate && candidate.remaining > 0 && !sameAgent) {
         chosen = candidate;
         cursor = (cursor + tries + 1) % order.length;
         break;
@@ -152,7 +170,7 @@ export async function distributeLeads(
     const ids = moving.map((l) => l._id);
     await Lead.updateMany(
       { _id: { $in: ids } },
-      { $set: { assignedTo: agent.id, assignedAt: now, 'flags.needsAssignment': false } },
+      { $set: { assignedTo: agent.id, assignedAt: now, ...CLEARED_ON_ASSIGN } },
     );
     await FollowUp.updateMany(
       { leadId: { $in: ids }, status: 'pending' },
@@ -170,11 +188,18 @@ export async function distributeLeads(
           reason: options.reason,
           method: 'round_robin',
           ...(options.importId ? { importId: options.importId } : {}),
+          ...(lead.meta ?? {}),
         },
       });
     }
   }
   if (activities.length > 0) await Activity.insertMany(activities);
+  await announceAssignments(
+    [...picks.values()].map(({ agent, leads: mine }) => ({
+      agentId: agent.id,
+      leadIds: mine.filter((l) => l.assignedTo?.equals(agent.id) !== true).map((l) => l._id),
+    })),
+  );
   if (last) await Tenant.updateOne({ _id: tenantId() }, { $set: { rrPointer: last.id } });
 
   if (options.flagLeftovers && result.leftover.length > 0) {

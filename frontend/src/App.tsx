@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FullPageSpinner } from './components/ui/Spinner';
+import { ToastProvider } from './components/ui/Toast';
 import { AuthProvider } from './features/auth/AuthProvider';
 import {
   HomeRedirect,
@@ -16,7 +17,6 @@ import { PlatformAuthProvider } from './features/platform/PlatformAuthProvider';
 import { RequirePlatformAuth } from './features/platform/RequirePlatformAuth';
 import { toApiError } from './lib/api/errors';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { PlaceholderPage } from './pages/PlaceholderPage';
 
 // Each area loads on demand: someone on the login page doesn't download the platform screens.
 const AcceptInvitePage = lazy(() =>
@@ -42,11 +42,19 @@ const AdminLayout = lazy(() =>
 const AgentLayout = lazy(() =>
   import('./layouts/AgentLayout').then((m) => ({ default: m.AgentLayout })),
 );
+const SettingsPage = lazy(() =>
+  import('./features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
 const AgentProfilePage = lazy(() =>
   import('./pages/AgentProfilePage').then((m) => ({ default: m.AgentProfilePage })),
 );
 const DashboardPage = lazy(() =>
   import('./features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const NotificationsPage = lazy(() =>
+  import('./features/notifications/NotificationsPage').then((m) => ({
+    default: m.NotificationsPage,
+  })),
 );
 const ImportsPage = lazy(() =>
   import('./features/imports/ImportsPage').then((m) => ({ default: m.ImportsPage })),
@@ -111,15 +119,8 @@ export function AppRoutes() {
               <Route path="team" element={<TeamPage />} />
               <Route path="team/:id" element={<AgentPage />} />
               <Route path="imports" element={<ImportsPage />} />
-              <Route
-                path="settings"
-                element={
-                  <PlaceholderPage
-                    title="Settings"
-                    description="Business details, rules and lists."
-                  />
-                }
-              />
+              <Route path="notifications" element={<NotificationsPage />} />
+              <Route path="settings" element={<SettingsPage />} />
             </Route>
           </Route>
 
@@ -133,6 +134,7 @@ export function AppRoutes() {
                 element={<LeadDetailPage listPath="/agent" detailBasePath="/agent/leads" />}
               />
               <Route path="profile" element={<AgentProfilePage />} />
+              <Route path="notifications" element={<NotificationsPage />} />
             </Route>
           </Route>
         </Route>
@@ -158,7 +160,9 @@ export default function App() {
         <BrowserRouter>
           <AuthProvider>
             <PlatformAuthProvider>
-              <AppRoutes />
+              <ToastProvider>
+                <AppRoutes />
+              </ToastProvider>
             </PlatformAuthProvider>
           </AuthProvider>
         </BrowserRouter>

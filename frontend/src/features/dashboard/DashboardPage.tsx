@@ -7,6 +7,7 @@ import { TableShell, TD, TH } from '../../components/ui/Table';
 import { formatRange } from '../../lib/dateRange';
 import { useAuth } from '../auth/authContext';
 import { type AgentRow, useReportSummary } from './api';
+import { AttentionPanel } from './AttentionPanel';
 import { type Drill, leadsHref, type Range, useRangeParam } from './drillDown';
 import { DateRangeControl, PipelinePanel, ReportSkeleton, SummaryStrip } from './ReportParts';
 
@@ -218,6 +219,7 @@ export function DashboardPage() {
           className={`space-y-6 transition-opacity ${report.isPlaceholderData ? 'opacity-60' : ''}`}
           aria-busy={report.isFetching}
         >
+          <AttentionPanel attention={data.attention} />
           <SummaryStrip data={data} range={range} currency={currency} />
           <PipelinePanel data={data} range={range} />
           <AgentsPanel agents={data.agents} range={range} />

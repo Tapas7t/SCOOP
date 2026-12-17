@@ -1,6 +1,9 @@
 // Dashboard pieces shared by the Dashboard and the Agent page: the date control, the summary
 // strip and the pipeline. Every number links to the Leads list with matching URL filters.
+import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router';
+import CountUp from '../../components/bits/CountUp';
+import SpotlightCard from '../../components/bits/SpotlightCard';
 import { DateRangePicker } from '../../components/ui/DateRangePicker';
 import { Panel } from '../../components/ui/Panel';
 import { Segment, SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -62,10 +65,9 @@ export function DateRangeControl({
   );
 }
 
-const pct = (v: number | null) => (v === null ? '—' : `${v.toLocaleString('en-IN')}%`);
 const num = (v: number) => v.toLocaleString('en-IN');
 
-function NumberLink({ to, children, label }: { to: string; children: string; label: string }) {
+function NumberLink({ to, children, label }: { to: string; children: ReactNode; label: string }) {
   return (
     <Link
       to={to}
@@ -77,7 +79,31 @@ function NumberLink({ to, children, label }: { to: string; children: string; lab
   );
 }
 
-/** One panel, six figures divided by hairlines. */
+/** Brand-blue spotlight that follows the pointer (React Bits), on a white panel. */
+export function SpotlightPanel({
+  className = '',
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <SpotlightCard
+      theme="light"
+      spotlightColor="#2240ae"
+      intensity={0.6}
+      borderGlow={0.8}
+      spotlightSize={280}
+      className={`rounded-xl border border-gray-200 bg-white shadow-panel ${className}`}
+      // Our own border draws the edge; hide the card's built-in hairline.
+      style={{ '--spotlight-card-border': 'transparent' } as CSSProperties}
+    >
+      {children}
+    </SpotlightCard>
+  );
+}
+
+/** One panel, six figures divided by hairlines; the figures count up (React Bits CountUp). */
 export function SummaryStrip({
   data,
   range,
@@ -91,52 +117,77 @@ export function SummaryStrip({
 }) {
   const t = data.totals;
   const href = (drill: Drill) => leadsHref(range, { ...drill, ...(agent ? { agent } : {}) });
-  const items: { label: string; value: string; hint?: string; to: string; accent?: boolean }[] = [
-    { label: 'Leads', value: num(t.leads), hint: 'created in the period', to: href({}) },
+  const whole = (v: number) => num(Math.round(v));
+  // Whole rupees while counting; the exact amount (paise included) at the end.
+  const money = (v: number) =>
+    formatMoney(v >= t.wonValue ? t.wonValue : Math.round(v / 100) * 100, currency);
+  const percent = (v: number) => `${(Math.round(v * 10) / 10).toLocaleString('en-IN')}%`;
+  const items: {
+    label: string;
+    value: number | null;
+    format: (v: number) => string;
+    hint?: string;
+    to: string;
+    accent?: boolean;
+  }[] = [
+    { label: 'Leads', value: t.leads, format: whole, hint: 'created in the period', to: href({}) },
     {
       label: 'Open',
-      value: num(t.open),
+      value: t.open,
+      format: whole,
       hint: 'still being worked',
       to: href({ status: 'new,contacted,qualified' }),
     },
-    { label: 'Won', value: num(t.won), to: href({ status: 'won' }), accent: true },
+    { label: 'Won', value: t.won, format: whole, to: href({ status: 'won' }), accent: true },
     {
       label: 'Won value',
-      value: formatMoney(t.wonValue, currency) || formatMoney(0, currency),
+      value: t.wonValue,
+      format: money,
       to: href({ status: 'won' }),
       accent: true,
     },
-    { label: 'Lost', value: num(t.lost), to: href({ status: 'lost' }) },
+    { label: 'Lost', value: t.lost, format: whole, to: href({ status: 'lost' }) },
     {
       label: 'Conversion',
-      value: pct(t.conversion),
+      value: t.conversion,
+      format: percent,
       hint: 'won ÷ leads',
       to: href({ status: 'won' }),
     },
   ];
   return (
-    <section
-      aria-label="Summary"
-      className="rounded-xl border border-gray-200 bg-white shadow-panel"
-    >
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-gray-100 sm:grid-cols-3 xl:grid-cols-6">
-        {items.map((item) => (
-          <div key={item.label} className="bg-white px-4 py-4 md:px-5">
-            <dt className="flex items-center gap-1.5 text-sm font-medium text-gray-500">
-              {item.accent && (
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-accent-500" />
-              )}
-              {item.label}
-            </dt>
-            <dd className="mt-1 text-2xl font-bold tracking-tight text-gray-900 md:text-3xl">
-              <NumberLink to={item.to} label={`${item.label}: ${item.value}. Show these leads`}>
-                {item.value}
-              </NumberLink>
-            </dd>
-            {item.hint && <dd className="mt-0.5 text-xs text-gray-500">{item.hint}</dd>}
-          </div>
-        ))}
-      </dl>
+    <section aria-label="Summary">
+      <SpotlightPanel>
+        {/* Hairlines are drawn per cell (right and bottom); the panel clips the outer ones. */}
+        <dl className="-mr-px -mb-px grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
+          {items.map((item) => {
+            const final = item.value === null ? '—' : item.format(item.value);
+            return (
+              <div
+                key={item.label}
+                className="px-4 py-4 shadow-[inset_-1px_0_0_var(--color-gray-100),inset_0_-1px_0_var(--color-gray-100)] md:px-5"
+              >
+                <dt className="flex items-center gap-1.5 text-sm font-medium text-gray-500">
+                  {item.accent && (
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-accent-500" />
+                  )}
+                  {item.label}
+                </dt>
+                <dd className="mt-1 text-2xl font-bold tracking-tight text-gray-900 md:text-3xl">
+                  <NumberLink to={item.to} label={`${item.label}: ${final}. Show these leads`}>
+                    {item.value === null ? (
+                      final
+                    ) : (
+                      <CountUp to={item.value} formatter={item.format} duration={1.2} />
+                    )}
+                  </NumberLink>
+                </dd>
+                {item.hint && <dd className="mt-0.5 text-xs text-gray-500">{item.hint}</dd>}
+              </div>
+            );
+          })}
+        </dl>
+      </SpotlightPanel>
     </section>
   );
 }

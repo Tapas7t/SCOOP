@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { ArrowLeftIcon, MailIcon, PhoneIcon } from '../../components/icons';
+import { MailIcon, PhoneIcon } from '../../components/icons';
 import { Avatar } from '../../components/ui/Avatar';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -17,6 +17,7 @@ import {
   DateRangeControl,
   PipelinePanel,
   ReportSkeleton,
+  SpotlightPanel,
   SummaryStrip,
 } from '../dashboard/ReportParts';
 import { useLeads } from '../leads/api';
@@ -37,7 +38,7 @@ function Header({ member, cap }: { member: TeamMember; cap: number | null }) {
   const [editing, setEditing] = useState(false);
   const [deactivating, setDeactivating] = useState(false);
   return (
-    <Panel as="div" bodyClassName="p-4 md:p-6">
+    <SpotlightPanel className="p-4 md:p-6">
       <div className="flex flex-col gap-5 md:flex-row md:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-4">
           <Avatar name={member.name} size="lg" />
@@ -139,7 +140,7 @@ function Header({ member, cap }: { member: TeamMember; cap: number | null }) {
           }}
         />
       )}
-    </Panel>
+    </SpotlightPanel>
   );
 }
 
@@ -325,19 +326,8 @@ export function AgentPage() {
   const settings = useSettings();
   const cap = settings.data?.openLeadCap ?? null;
 
-  const back = (
-    <Link
-      to="/admin/team"
-      className="inline-flex items-center gap-1 rounded text-sm font-semibold text-gray-600 hover:text-gray-900"
-    >
-      <ArrowLeftIcon className="size-4" />
-      Team
-    </Link>
-  );
-
   const notOnTeam = (
     <div className="space-y-4">
-      {back}
       <Panel>
         <p role="alert" className="py-8 text-center text-sm text-gray-600">
           This person isn't on your team.
@@ -349,7 +339,6 @@ export function AgentPage() {
   if (member.isPending) {
     return (
       <div className="space-y-4">
-        {back}
         <Panel>
           <SkeletonBlock label="Loading team member" rows={2} />
         </Panel>
@@ -360,7 +349,6 @@ export function AgentPage() {
   if (member.isError) {
     return (
       <div className="space-y-4">
-        {back}
         <Panel>
           {toApiError(member.error).status === 404 ? (
             <p role="alert" className="py-8 text-center text-sm text-gray-600">
@@ -377,7 +365,6 @@ export function AgentPage() {
   const m = member.data;
   return (
     <section className="space-y-6">
-      {back}
       <Header member={m} cap={cap} />
       {m.role === 'agent' ? (
         <>

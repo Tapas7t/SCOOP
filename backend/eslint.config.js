@@ -26,7 +26,12 @@ export default defineConfig([
     // Mongoose types schema options and Date fields as class instances (SchemaTypeOptions,
     // NativeDate), so plain schema definitions and Date values in queries trip this rule.
     // Off only for files that define schemas or query Mongoose models.
-    files: ['src/**/*.model.ts', 'src/**/*.service.ts', 'src/db/plugins/**/*.ts'],
+    files: [
+      'src/**/*.model.ts',
+      'src/**/*.service.ts',
+      'src/db/plugins/**/*.ts',
+      'src/jobs/**/*.ts',
+    ],
     rules: { '@typescript-eslint/no-unsafe-class-instance-assignment': 'off' },
   },
   {

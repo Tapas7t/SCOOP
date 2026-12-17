@@ -6,6 +6,7 @@ import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { endOfDayIn } from '../../utils/timezone.js';
 import type { AuthContext } from '../auth/auth.service.js';
+import { leadsChanged } from '../../realtime/hub.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { OPEN_STATUSES } from '../leads/lead.rules.js';
@@ -88,6 +89,7 @@ export function createFollowUpsService() {
       existing.note = input.note ?? null;
       existing.agentId = agentId;
       existing.remindedAt = null;
+      existing.emailRemindedAt = null;
       followUp = await existing.save();
     } else {
       try {
@@ -106,7 +108,19 @@ export function createFollowUpsService() {
         throw error;
       }
     }
-    await Lead.updateOne({ _id: lead._id }, { $set: { nextFollowUpAt: input.dueAt } });
+    // Planning the next step is activity on the lead: the stale clock restarts (SLA-2).
+    await Lead.updateOne(
+      { _id: lead._id },
+      {
+        $set: {
+          nextFollowUpAt: input.dueAt,
+          lastActivityAt: new Date(),
+          'flags.stale': false,
+          'flags.staleAt': null,
+        },
+      },
+    );
+    leadsChanged([lead._id]);
     await Activity.create({
       leadId: lead._id,
       actorId: actor.userId,
@@ -215,10 +229,13 @@ export function createFollowUpsService() {
       {
         $set: {
           nextFollowUpAt: null,
-          ...(input.action === 'done' ? { lastActivityAt: now } : {}),
+          ...(input.action === 'done'
+            ? { lastActivityAt: now, 'flags.stale': false, 'flags.staleAt': null }
+            : {}),
         },
       },
     );
+    leadsChanged([followUp.leadId]);
     await Activity.create({
       leadId: followUp.leadId,
       actorId: actor.userId,

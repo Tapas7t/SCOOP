@@ -13,6 +13,11 @@ export interface TenantSummary {
   leadSources: string[];
 }
 
+export interface EmailPrefs {
+  followUpReminders: boolean;
+  dailyDigest: boolean;
+}
+
 export interface CurrentUser {
   _id: string;
   tenantId: string;
@@ -23,6 +28,8 @@ export interface CurrentUser {
   status: 'invited' | 'active' | 'deactivated';
   availability: 'available' | 'away';
   leadCap: number | null;
+  /** Emails the user can turn off (PRD FUP-3, FUP-4). */
+  emailPrefs: EmailPrefs;
   createdAt: string;
   updatedAt: string;
   tenant: TenantSummary;

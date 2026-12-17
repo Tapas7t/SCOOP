@@ -9,8 +9,11 @@ import {
   isDatabaseReady,
 } from './config/db.js';
 import { env } from './config/env.js';
+import { withoutTenantScope } from './db/tenantContext.js';
 import { tmpdir } from 'node:os';
 import { startJobs } from './jobs/scheduler.js';
+import { migrateRuleSettings } from './modules/settings/rules.js';
+import { attachRealtime } from './realtime/socketServer.js';
 import { defaultUploadDir } from './modules/imports/imports.routes.js';
 import {
   expireUnconfirmedImports,
@@ -34,6 +37,19 @@ try {
 const interrupted = await failInterruptedImports();
 if (interrupted > 0) logger.warn('Marked interrupted imports as failed', { count: interrupted });
 
+// Older businesses stored autoReassign as a boolean (Phase 1); safe to repeat.
+const migrated = await withoutTenantScope('rules settings migration', () => migrateRuleSettings());
+if (migrated > 0) logger.info('Upgraded rule settings', { count: migrated });
+
+const mailer = createMailer({
+  nodeEnv: env.NODE_ENV,
+  from: env.EMAIL_FROM,
+  smtp:
+    env.SMTP_HOST === undefined
+      ? undefined
+      : { host: env.SMTP_HOST, port: env.SMTP_PORT, user: env.SMTP_USER, pass: env.SMTP_PASS },
+});
+
 const app = createApp({
   nodeEnv: env.NODE_ENV,
   corsOrigins: env.CORS_ORIGINS,
@@ -51,17 +67,10 @@ const app = createApp({
     maxRows: env.IMPORT_MAX_ROWS,
     uploadDir: env.IMPORT_UPLOAD_DIR ?? defaultUploadDir(tmpdir()),
   },
-  mailer: createMailer({
-    nodeEnv: env.NODE_ENV,
-    from: env.EMAIL_FROM,
-    smtp:
-      env.SMTP_HOST === undefined
-        ? undefined
-        : { host: env.SMTP_HOST, port: env.SMTP_PORT, user: env.SMTP_USER, pass: env.SMTP_PASS },
-  }),
+  mailer,
 });
 if (env.SMTP_HOST === undefined) {
-  logger.warn('SMTP not configured: invite and password-reset links will be logged, not emailed');
+  logger.warn('SMTP not configured: emails (invites, resets, reminders, digests) will be logged');
 }
 
 const server = app.listen(env.PORT, (error?: Error) => {
@@ -72,7 +81,17 @@ const server = app.listen(env.PORT, (error?: Error) => {
   logger.info('Scoop API listening', { port: env.PORT, nodeEnv: env.NODE_ENV });
 });
 
-const stopJobs = startJobs({ cleanupImports: () => expireUnconfirmedImports() });
+// Live updates share the HTTP server (same origin rules as the API).
+const io = attachRealtime(server, {
+  corsOrigins: env.CORS_ORIGINS,
+  accessTokenSecret: env.JWT_ACCESS_SECRET,
+});
+
+const stopJobs = startJobs({
+  cleanupImports: () => expireUnconfirmedImports(),
+  mailer,
+  clientUrl: env.CLIENT_URL,
+});
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 let shuttingDown = false;
@@ -101,6 +120,9 @@ function shutdown(signal: NodeJS.Signals): void {
 
   // Stop accepting connections, let in-flight requests finish, drop idle keep-alive sockets,
   // then close MongoDB.
+  // Live connections would hold the HTTP server open: end them first (clients reconnect elsewhere).
+  io.disconnectSockets(true);
+  io.engine.close();
   server.close((closeError) => {
     void closeResources().finally(() => {
       if (closeError) {

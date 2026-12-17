@@ -16,6 +16,8 @@ const followUpSchema = new Schema(
     status: { type: String, enum: FOLLOW_UP_STATUSES, default: 'pending', required: true },
     // Set once the in-app "due" notification went out (FUP-3), so it is sent only once.
     remindedAt: { type: Date, default: null },
+    // Set once the 15-minutes-before email went out (FUP-3); cleared when rescheduled.
+    emailRemindedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
@@ -30,6 +32,7 @@ followUpSchema.index(
 );
 // Reminder scan across tenants: pending, due, not yet reminded.
 followUpSchema.index({ status: 1, remindedAt: 1, dueAt: 1 });
+followUpSchema.index({ status: 1, emailRemindedAt: 1, dueAt: 1 });
 
 export type FollowUpAttrs = WithTenant<InferSchemaType<typeof followUpSchema>>;
 export type FollowUpDocument = HydratedDocument<FollowUpAttrs>;
