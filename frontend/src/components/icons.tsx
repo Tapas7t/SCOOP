@@ -69,3 +69,12 @@ export const BellIcon = (p: P) => (
 export const ClockIcon = (p: P) => (
   <Icon d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" {...p} />
 );
+export const ChevronLeftIcon = (p: P) => <Icon d="M15 18l-6-6 6-6" {...p} />;
+export const ChevronRightIcon = (p: P) => <Icon d="M9 18l6-6-6-6" {...p} />;
+export const ChevronDownIcon = (p: P) => <Icon d="M6 9l6 6 6-6" {...p} />;
+export const SidebarIcon = (p: P) => (
+  <Icon d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 5v14" {...p} />
+);
+export const FilterIcon = (p: P) => <Icon d="M3 5h18M6 12h12M10 19h4" {...p} />;
+export const MailIcon = (p: P) => <Icon d="M4 6h16v12H4zM4 7l8 6 8-6" {...p} />;
+export const ExternalIcon = (p: P) => <Icon d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5" {...p} />;

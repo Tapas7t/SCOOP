@@ -110,6 +110,60 @@ describe('POST /team/invites', () => {
   });
 });
 
+describe('GET /team/:id and /team/:id/activity (Agent page)', () => {
+  it('returns one member with their open-lead count; 404 across businesses', async () => {
+    const res = await request(app).get(`/api/v1/team/${agentA2.id}`).set(adminA.headers);
+    expect(res.status).toBe(200);
+    expect(dataOf<{ id: string; role: string; openLeads: number }>(res)).toMatchObject({
+      id: agentA2.id,
+      role: 'agent',
+      openLeads: 0,
+    });
+    const other = await request(app).get(`/api/v1/team/${agentB.id}`).set(adminA.headers);
+    expect(other.status).toBe(404);
+    const byAgent = await request(app).get(`/api/v1/team/${agentA2.id}`).set(agentA1.headers);
+    expect(byAgent.status).toBe(403);
+  });
+
+  it('lists what the member did most recently, with the lead name', async () => {
+    const lead = await inTenant(tenantA, () =>
+      Lead.create({ name: 'Activity lead', phoneE164: '+919800000777' }),
+    );
+    await inTenant(tenantA, async () => {
+      await Activity.create({
+        leadId: lead._id,
+        actorId: agentA2.user._id,
+        type: 'call',
+        payload: { outcome: 'busy' },
+      });
+      await Activity.create({
+        leadId: lead._id,
+        actorId: agentA2.user._id,
+        type: 'note',
+        payload: { note: 'Second' },
+      });
+      // Someone else's activity is not theirs.
+      await Activity.create({ leadId: lead._id, actorId: adminA.user._id, type: 'note' });
+    });
+    // Another business's activity naming this agent is never shown.
+    await inTenant(tenantB, () =>
+      Activity.create({ leadId: lead._id, actorId: agentA2.user._id, type: 'note' }),
+    );
+
+    const res = await request(app)
+      .get(`/api/v1/team/${agentA2.id}/activity?limit=5`)
+      .set(adminA.headers);
+    expect(res.status).toBe(200);
+    const rows = dataOf<{ type: string; lead: { id: string; name: string } | null }[]>(res);
+    expect(rows.map((r) => r.type)).toEqual(['note', 'call']);
+    expect(rows[0]?.lead).toMatchObject({ id: lead.id, name: 'Activity lead', deleted: false });
+    const tooMany = await request(app)
+      .get(`/api/v1/team/${agentA2.id}/activity?limit=500`)
+      .set(adminA.headers);
+    expect(tooMany.status).toBe(400);
+  });
+});
+
 describe('PATCH /team/:id', () => {
   it('updates name, phone (normalised to E.164) and lead cap', async () => {
     const res = await request(app)

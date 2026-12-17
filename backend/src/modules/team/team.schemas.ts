@@ -51,3 +51,8 @@ export const availabilityBody = z.object({
   availability: z.enum(AVAILABILITY, { error: "Must be 'available' or 'away'" }),
 });
 export type AvailabilityBody = z.output<typeof availabilityBody>;
+
+export const recentActivityQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(15),
+});
+export type RecentActivityQuery = z.output<typeof recentActivityQuery>;

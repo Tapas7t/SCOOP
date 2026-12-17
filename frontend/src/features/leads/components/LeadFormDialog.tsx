@@ -45,13 +45,13 @@ export function LeadFormDialog({
   lead,
   open,
   onClose,
-  detailBasePath,
+  leadHref,
 }: {
   lead?: Lead;
   open: boolean;
   onClose: () => void;
-  /** Where "Open existing lead" links point, e.g. /admin/leads. */
-  detailBasePath: string;
+  /** Where a lead opens: the new one after creating, or the existing duplicate. */
+  leadHref: (id: string) => string;
 }) {
   const { state } = useAuth();
   const isAdmin = state.status === 'authenticated' && state.user.role === 'admin';
@@ -109,7 +109,7 @@ export function LeadFormDialog({
           ...(isAdmin && values.assignedTo ? { assignedTo: values.assignedTo } : {}),
         });
         close();
-        void navigate(`${detailBasePath}/${created.id}`);
+        void navigate(leadHref(created.id));
       }
     } catch (error) {
       const apiError = toApiError(error);
@@ -150,7 +150,7 @@ export function LeadFormDialog({
                 className="font-semibold underline"
                 onClick={() => {
                   close();
-                  void navigate(`${detailBasePath}/${duplicateId}`);
+                  void navigate(leadHref(duplicateId));
                 }}
               >
                 Open it
@@ -207,8 +207,8 @@ export function LeadFormDialog({
         <label className="flex items-start gap-3 text-sm">
           <input type="checkbox" className="mt-0.5 size-4" {...register('doNotCall')} />
           <span>
-            <span className="font-medium text-slate-900">Do not call</span>
-            <span className="block text-slate-500">Hides the Call and WhatsApp buttons.</span>
+            <span className="font-medium text-gray-900">Do not call</span>
+            <span className="block text-gray-500">Hides the Call and WhatsApp buttons.</span>
           </span>
         </label>
       </form>

@@ -30,6 +30,8 @@ const leadSchema = new Schema(
     firstContactAt: { type: Date, default: null },
     lastActivityAt: { type: Date, default: null },
     nextFollowUpAt: { type: Date, default: null },
+    // When the lead was last marked Won or Lost; cleared when it is reopened.
+    closedAt: { type: Date, default: null },
     flags: {
       overdue: { type: Boolean, default: false },
       stale: { type: Boolean, default: false },
@@ -54,6 +56,7 @@ leadSchema.index({ tenantId: 1, email: 1 });
 leadSchema.index({ tenantId: 1, assignedTo: 1, status: 1 });
 leadSchema.index({ tenantId: 1, nextFollowUpAt: 1 });
 leadSchema.index({ tenantId: 1, isDeleted: 1, createdAt: -1 });
+leadSchema.index({ tenantId: 1, closedAt: -1 });
 
 export type LeadAttrs = WithTenant<InferSchemaType<typeof leadSchema>>;
 export type LeadDocument = HydratedDocument<LeadAttrs>;

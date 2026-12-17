@@ -53,11 +53,11 @@ export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right'
         onClick={() => {
           setOpen((v) => !v);
         }}
-        className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        className="relative rounded-lg p-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900"
       >
         <BellIcon />
         {unread > 0 && (
-          <span className="absolute top-1 right-1 flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] leading-4 font-semibold text-white">
+          <span className="absolute top-1 right-1 flex min-w-4 items-center justify-center rounded-full bg-accent-500 px-1 text-[10px] leading-4 font-bold text-accent-950 ring-2 ring-white">
             {unread > 99 ? '99+' : unread}
           </span>
         )}
@@ -67,12 +67,12 @@ export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right'
           id={panelId}
           role="region"
           aria-label="Notifications"
-          className={`absolute top-full z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-white shadow-lg ring-1 ring-slate-200 ${
+          className={`absolute top-full z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-200 bg-white shadow-overlay animate-pop-in ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
         >
-          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-            <p className="text-sm font-semibold text-slate-900">Notifications</p>
+          <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3">
+            <p className="text-sm font-semibold text-gray-900">Notifications</p>
             {unread > 0 && (
               <button
                 type="button"
@@ -86,9 +86,9 @@ export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right'
             )}
           </div>
           {items.length === 0 ? (
-            <p className="px-4 py-8 text-center text-sm text-slate-500">You're all caught up.</p>
+            <p className="px-4 py-8 text-center text-sm text-gray-500">You're all caught up.</p>
           ) : (
-            <ul className="max-h-96 divide-y divide-slate-100 overflow-y-auto">
+            <ul className="max-h-96 divide-y divide-gray-100 overflow-y-auto">
               {items.map((n) => (
                 <li key={n.id}>
                   <button
@@ -96,21 +96,21 @@ export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right'
                     onClick={() => {
                       openItem(n);
                     }}
-                    className="flex w-full gap-3 px-4 py-3 text-left hover:bg-slate-50"
+                    className="flex w-full gap-3 px-4 py-3 text-left hover:bg-gray-50"
                   >
                     <span
                       aria-hidden="true"
                       className={`mt-1.5 size-2 shrink-0 rounded-full ${n.readAt ? 'bg-transparent' : 'bg-brand-600'}`}
                     />
                     <span className="min-w-0">
-                      <span className="block text-sm font-medium text-slate-900">
+                      <span className="block text-sm font-medium text-gray-900">
                         {n.title}
                         {!n.readAt && <span className="sr-only"> (unread)</span>}
                       </span>
                       {n.body && (
-                        <span className="line-clamp-2 block text-sm text-slate-600">{n.body}</span>
+                        <span className="line-clamp-2 block text-sm text-gray-600">{n.body}</span>
                       )}
-                      <span className="block text-xs text-slate-500">
+                      <span className="block text-xs text-gray-500">
                         {formatRelative(n.createdAt)}
                       </span>
                     </span>

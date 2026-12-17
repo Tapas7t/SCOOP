@@ -54,7 +54,7 @@ export function DeactivateDialog({ member, onClose }: { member: TeamMember; onCl
     >
       <div className="space-y-4">
         {error && <Alert tone="error">{error}</Alert>}
-        <p className="text-sm text-slate-700">
+        <p className="text-sm text-gray-700">
           {hasLeads
             ? `${member.name} has ${String(member.openLeads)} open lead${member.openLeads === 1 ? '' : 's'}. Where should they go?`
             : `${member.name} has no open leads.`}
@@ -62,7 +62,7 @@ export function DeactivateDialog({ member, onClose }: { member: TeamMember; onCl
         {hasLeads && (
           <fieldset className="space-y-3">
             <legend className="sr-only">Lead handover</legend>
-            <label className="flex gap-3 rounded-lg p-3 ring-1 ring-slate-200 has-checked:ring-brand-500">
+            <label className="flex gap-3 rounded-lg p-3 ring-1 ring-gray-200 has-checked:ring-brand-500">
               <input
                 type="radio"
                 name="handover"
@@ -74,13 +74,13 @@ export function DeactivateDialog({ member, onClose }: { member: TeamMember; onCl
               />
               <span>
                 <span className="block text-sm font-medium">Share them round-robin</span>
-                <span className="block text-sm text-slate-600">
+                <span className="block text-sm text-gray-600">
                   Spread across available agents under their cap. Any nobody can take stay
                   unassigned, flagged “Needs assignment”, and admins are notified.
                 </span>
               </span>
             </label>
-            <label className="flex gap-3 rounded-lg p-3 ring-1 ring-slate-200 has-checked:ring-brand-500">
+            <label className="flex gap-3 rounded-lg p-3 ring-1 ring-gray-200 has-checked:ring-brand-500">
               <input
                 type="radio"
                 name="handover"

@@ -30,6 +30,36 @@ export function useActiveAgents(enabled = true) {
   });
 }
 
+export function useTeamMember(id: string | null) {
+  return useQuery({
+    queryKey: [...teamKey, 'member', id],
+    queryFn: async () =>
+      (await client.get<ApiSuccess<TeamMember>>(`/team/${encodeURIComponent(id ?? '')}`)).data.data,
+    enabled: id !== null && /^[0-9a-f]{24}$/i.test(id),
+    staleTime: 60_000,
+  });
+}
+
+export interface MemberActivity {
+  id: string;
+  type: string;
+  payload: Record<string, unknown>;
+  lead: { id: string; name: string; deleted: boolean } | null;
+  createdAt: string;
+}
+
+export function useMemberActivity(id: string, limit = 15) {
+  return useQuery({
+    queryKey: [...teamKey, 'member', id, 'activity', limit],
+    queryFn: async () =>
+      (
+        await client.get<ApiSuccess<MemberActivity[]>>(`/team/${encodeURIComponent(id)}/activity`, {
+          params: { limit },
+        })
+      ).data.data,
+  });
+}
+
 function useTeamMutation<TInput, TResult>(fn: (input: TInput) => Promise<TResult>) {
   const queryClient = useQueryClient();
   return useMutation({

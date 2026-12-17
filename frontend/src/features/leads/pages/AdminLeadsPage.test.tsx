@@ -1,7 +1,8 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ok, renderPage } from '../../../test/renderPage';
-import { makeLead, paginated } from '../testData';
+import type { RecordedCall } from '../../../test/renderPage';
+import { emptyTimeline, makeLead, paginated } from '../testData';
 import { AdminLeadsPage } from './AdminLeadsPage';
 
 const agent = {
@@ -38,10 +39,11 @@ describe('AdminLeadsPage', () => {
       },
     });
 
-    expect(await screen.findByText('Kabir Reddy')).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: /Needs assignment/ })).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Leads' });
+    expect(within(table).getByText('Kabir Reddy')).toBeInTheDocument();
+    expect(within(table).getByRole('cell', { name: /Needs assignment/ })).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText('Assigned to'), 'unassigned');
+    await user.selectOptions(screen.getByLabelText('Agent'), 'unassigned');
     await waitFor(() => {
       expect(calls.filter((c) => c.url === '/leads').at(-1)?.params).toMatchObject({
         assignedTo: 'unassigned',
@@ -105,7 +107,7 @@ describe('AdminLeadsPage', () => {
       },
     });
 
-    await screen.findByText('Kabir Reddy');
+    await screen.findByRole('table', { name: 'Leads' });
     await user.click(screen.getByLabelText('Select all on this page'));
     await user.selectOptions(screen.getByLabelText('Assign selected to'), 'auto');
     await user.click(screen.getByRole('button', { name: 'Assign' }));
@@ -143,6 +145,8 @@ describe('AdminLeadsPage', () => {
             },
           };
         }
+        if (call.url === '/leads/lead1') return ok(makeLead());
+        if (call.url === '/leads/lead1/activities') return emptyTimeline;
         return paginated([]);
       },
     });
@@ -156,6 +160,133 @@ describe('AdminLeadsPage', () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Open it' }));
     expect(dialog).not.toBeInTheDocument();
-    expect(await screen.findByText('Elsewhere')).toBeInTheDocument();
+    // The existing lead opens in the drawer on this page.
+    expect(await screen.findByRole('dialog', { name: /Aarav Sharma/ })).toBeInTheDocument();
+  });
+
+  it('reads every filter from the URL, shows chips and removes them', async () => {
+    const { calls, user } = renderPage({
+      ui: <AdminLeadsPage />,
+      path: '/admin/leads',
+      url: '/admin/leads?status=won&agent=a1&from=2026-12-01&to=2026-12-15&dateField=closedAt&search=Kabir&source=Website',
+      handler: (call) => {
+        if (call.url === '/team') return paginated([agent]);
+        return paginated([makeLead({ id: 'lead2', name: 'Kabir Reddy', status: 'won' })]);
+      },
+    });
+    await screen.findByRole('table', { name: 'Leads' });
+    const lastList = () => calls.filter((c: RecordedCall) => c.url === '/leads').at(-1)?.params;
+    expect(lastList()).toEqual({
+      page: 1,
+      limit: 25,
+      sort: 'newest',
+      status: 'won',
+      assignedTo: 'a1',
+      source: 'Website',
+      search: 'Kabir',
+      from: '2026-12-01',
+      to: '2026-12-15',
+      dateField: 'closedAt',
+    });
+
+    const chips = screen.getByRole('list', { name: 'Active filters' });
+    expect(within(chips).getByText('Status: Won')).toBeInTheDocument();
+    expect(await within(chips).findByText('Agent: Priya Agent')).toBeInTheDocument();
+    expect(within(chips).getByText('Closed 1 Dec – 15 Dec 2026')).toBeInTheDocument();
+    expect(within(chips).getByText('Source: Website')).toBeInTheDocument();
+    expect(within(chips).getByText('Search: Kabir')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove filter: Status: Won' }));
+    await waitFor(() => {
+      expect(lastList()).not.toHaveProperty('status');
+    });
+    expect(lastList()).toMatchObject({ assignedTo: 'a1', from: '2026-12-01' });
+
+    await user.click(screen.getByRole('button', { name: 'Clear all' }));
+    await waitFor(() => {
+      expect(lastList()).toEqual({ page: 1, limit: 25, sort: 'newest' });
+    });
+    expect(screen.queryByRole('list', { name: 'Active filters' })).not.toBeInTheDocument();
+  });
+
+  it('reads the drill-down "reached" filter and sorts by a column', async () => {
+    const { calls, user } = renderPage({
+      ui: <AdminLeadsPage />,
+      path: '/admin/leads',
+      url: '/admin/leads?reached=qualified&from=2026-12-01&to=2026-12-15&dateField=createdAt',
+      handler: (call) => (call.url === '/team' ? paginated([agent]) : paginated([makeLead()])),
+    });
+    await screen.findByRole('table', { name: 'Leads' });
+    expect(screen.getByText('Reached Qualified')).toBeInTheDocument();
+    expect(screen.getByText('Created 1 Dec – 15 Dec 2026')).toBeInTheDocument();
+    const lastList = () => calls.filter((c: RecordedCall) => c.url === '/leads').at(-1)?.params;
+    expect(lastList()).toMatchObject({ reached: 'qualified', dateField: 'createdAt' });
+
+    const header = screen.getByRole('columnheader', { name: /Last activity/ });
+    expect(header).toHaveAttribute('aria-sort', 'none');
+    await user.click(within(header).getByRole('button'));
+    await waitFor(() => {
+      expect(lastList()).toMatchObject({ sort: 'recentActivity' });
+    });
+    expect(screen.getByRole('columnheader', { name: /Last activity/ })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    await user.click(
+      within(screen.getByRole('columnheader', { name: /Last activity/ })).getByRole('button'),
+    );
+    await waitFor(() => {
+      expect(lastList()).toMatchObject({ sort: 'leastRecentActivity' });
+    });
+  });
+
+  it('opens the lead drawer from ?lead= (deep link) and closes it', async () => {
+    const { calls, user } = renderPage({
+      ui: <AdminLeadsPage />,
+      path: '/admin/leads',
+      url: '/admin/leads?status=new&lead=lead1',
+      handler: (call) => {
+        if (call.url === '/team') return paginated([agent]);
+        if (call.url === '/leads/lead1') return ok(makeLead());
+        if (call.url === '/leads/lead1/activities') return emptyTimeline;
+        if (call.url === '/follow-ups') return paginated([]);
+        return paginated([makeLead(), makeLead({ id: 'lead2', name: 'Kabir Reddy' })]);
+      },
+    });
+    const drawer = await screen.findByRole('dialog', { name: /Aarav Sharma/ });
+    expect(calls.some((c) => c.url === '/leads/lead1')).toBe(true);
+    expect(await within(drawer).findByRole('link', { name: 'Call' })).toHaveAttribute(
+      'href',
+      'tel:+919876543210',
+    );
+    expect(within(drawer).getByText('Assigned agent')).toBeInTheDocument();
+    expect(within(drawer).getByLabelText('Reassign to')).toBeInTheDocument();
+
+    await user.click(within(drawer).getByRole('button', { name: 'Close lead details' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Clicking a lead in the table opens it again, keeping the filters in the link.
+    const table = screen.getByRole('table', { name: 'Leads' });
+    expect(within(table).getByRole('link', { name: 'Kabir Reddy' })).toHaveAttribute(
+      'href',
+      '/admin/leads?status=new&lead=lead2',
+    );
+    await user.click(within(table).getByRole('link', { name: 'Aarav Sharma' }));
+    expect(await screen.findByRole('dialog', { name: /Aarav Sharma/ })).toBeInTheDocument();
+  });
+
+  it('opens the date calendar when any part of the date field is clicked', async () => {
+    const { user } = renderPage({
+      ui: <AdminLeadsPage />,
+      path: '/admin/leads',
+      url: '/admin/leads',
+      handler: (call) => (call.url === '/team' ? paginated([agent]) : paginated([makeLead()])),
+    });
+    await screen.findByRole('table', { name: 'Leads' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(screen.getByText('Any date'));
+    expect(screen.getByRole('dialog', { name: 'Date: pick dates' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

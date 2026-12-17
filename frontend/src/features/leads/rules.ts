@@ -3,21 +3,7 @@
 import type { UserRole } from '../auth/types';
 import type { ContactOutcome, LeadStatus } from './types';
 
-export const STATUS_LABEL: Record<LeadStatus, string> = {
-  new: 'New',
-  contacted: 'Contacted',
-  qualified: 'Qualified',
-  won: 'Won',
-  lost: 'Lost',
-};
-
-export const STATUS_TONE = {
-  new: 'blue',
-  contacted: 'amber',
-  qualified: 'violet',
-  won: 'green',
-  lost: 'slate',
-} as const satisfies Record<LeadStatus, string>;
+export { STATUS_LABEL } from '../../lib/status';
 
 export const OPEN_STATUSES: LeadStatus[] = ['new', 'contacted', 'qualified'];
 

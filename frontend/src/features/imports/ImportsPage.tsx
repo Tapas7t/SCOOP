@@ -4,6 +4,7 @@ import { Alert } from '../../components/ui/Alert';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Pagination } from '../../components/ui/Pagination';
+import { PageHeader } from '../../components/ui/Panel';
 import { Spinner } from '../../components/ui/Spinner';
 import { toApiError } from '../../lib/api/errors';
 import { formatRelative } from '../../lib/format';
@@ -103,7 +104,7 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
           onDistribution={setDistribution}
         />
       )}
-      <div className="flex justify-between gap-2 border-t border-slate-100 pt-4">
+      <div className="flex justify-between gap-2 border-t border-gray-100 pt-4">
         <Button
           variant="secondary"
           disabled={step === 1}
@@ -134,10 +135,10 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
   if (imports.data.data.length === 0) return null;
   return (
     <section className="space-y-3">
-      <h2 className="text-base font-semibold text-slate-900">Past imports</h2>
-      <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+      <h2 className="text-base font-semibold text-gray-900">Past imports</h2>
+      <div className="overflow-x-auto rounded-xl bg-white border border-gray-200 shadow-panel">
         <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="bg-slate-50 text-xs font-medium tracking-wide text-slate-500 uppercase">
+          <thead className="bg-gray-50 text-xs font-medium text-gray-500">
             <tr>
               <th className="px-4 py-3">File</th>
               <th className="px-4 py-3">Status</th>
@@ -147,7 +148,7 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
               <th className="px-4 py-3">When</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200">
+          <tbody className="divide-y divide-gray-200">
             {imports.data.data.map((imp) => (
               <tr key={imp.id}>
                 <td className="px-4 py-3">
@@ -156,7 +157,7 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
                     onClick={() => {
                       onOpen(imp.id);
                     }}
-                    className="font-medium text-slate-900 hover:text-brand-700 hover:underline"
+                    className="font-medium text-gray-900 hover:text-brand-700 hover:underline"
                   >
                     {imp.fileName}
                   </button>
@@ -172,8 +173,8 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
                 <td className="px-4 py-3 text-right">
                   {imp.counts.failed.toLocaleString('en-IN')}
                 </td>
-                <td className="px-4 py-3 text-slate-600">{imp.uploadedBy.name ?? '—'}</td>
-                <td className="px-4 py-3 text-slate-500">{formatRelative(imp.createdAt)}</td>
+                <td className="px-4 py-3 text-gray-600">{imp.uploadedBy.name ?? '—'}</td>
+                <td className="px-4 py-3 text-gray-500">{formatRelative(imp.createdAt)}</td>
               </tr>
             ))}
           </tbody>
@@ -258,11 +259,8 @@ export function ImportsPage() {
 
   return (
     <section className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-900">Imports</h1>
-        <p className="text-sm text-slate-600">Upload a CSV of leads, check it, then import.</p>
-      </div>
-      <div className="space-y-5 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-6">
+      <PageHeader title="Imports" description="Upload a CSV of leads, check it, then import." />
+      <div className="space-y-5 rounded-xl bg-white p-4 border border-gray-200 shadow-panel sm:p-6">
         {body}
       </div>
       <History onOpen={open} />

@@ -52,6 +52,7 @@ async function waitFor(user: TestUser, id: string, timeoutMs = 60_000): Promise<
   const start = Date.now();
   for (;;) {
     const res = await request(app).get(`/api/v1/imports/${id}`).set(user.headers);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
     const imp = dataOf<ImportView>(res);
     if (imp.status === 'completed' || imp.status === 'failed') return imp;
     if (Date.now() - start > timeoutMs) throw new Error(`import still ${imp.status}`);

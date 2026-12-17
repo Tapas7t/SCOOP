@@ -29,15 +29,12 @@ export interface ReportSummary {
   agents: AgentRow[];
 }
 
-export function useReportSummary(range: { from: string; to: string } | null) {
+export function useReportSummary(range: { from: string; to: string } | null, agentId?: string) {
+  const params = { ...(range ?? {}), ...(agentId ? { agentId } : {}) };
   return useQuery({
-    queryKey: ['reports', 'summary', range],
+    queryKey: ['reports', 'summary', params],
     queryFn: async () =>
-      (
-        await client.get<ApiSuccess<ReportSummary>>('/reports/summary', {
-          params: range ?? {},
-        })
-      ).data.data,
+      (await client.get<ApiSuccess<ReportSummary>>('/reports/summary', { params })).data.data,
     placeholderData: keepPreviousData,
   });
 }

@@ -238,6 +238,59 @@ describe('GET /reports/summary', () => {
     }
   });
 
+  it('narrows every number to one agent (the Agent page)', async () => {
+    const res = await summary(admin, { from: '2026-12-01', to: '2026-12-15', agentId: asha.id });
+    expect(res.status).toBe(200);
+    const data = dataOf<ReportSummary>(res);
+    expect(data.totals).toEqual({
+      leads: 4,
+      open: 2,
+      won: 1,
+      lost: 1,
+      wonValue: 500_000,
+      conversion: 25,
+    });
+    expect(data.funnel.map((f) => f.count)).toEqual([4, 3, 2, 1]);
+    expect(data.agents).toEqual([
+      expect.objectContaining({ agentId: asha.id, assigned: 4, won: 1, conversion: 25 }),
+    ]);
+  });
+
+  it('404s an agent of another business or an admin, 400s a bad id', async () => {
+    const other = await makeTenant('Agent Filter Other');
+    const stranger = await makeMember(other, email('stranger'), 'agent');
+    for (const agentId of [stranger.id, admin.id]) {
+      expect((await summary(admin, { agentId })).status).toBe(404);
+    }
+    expect((await summary(admin, { agentId: 'nope' })).status).toBe(400);
+  });
+
+  it('every number has a Leads-list drill-down that finds the same leads', async () => {
+    const range = { from: '2026-12-01', to: '2026-12-15' };
+    const count = async (query: Record<string, string>) => {
+      const res = await request(app)
+        .get('/api/v1/leads')
+        .query({ ...range, limit: '100', ...query })
+        .set(admin.headers);
+      expect(res.status).toBe(200);
+      return (res.body as { pagination: { total: number } }).pagination.total;
+    };
+    const data = dataOf<ReportSummary>(await summary(admin, range));
+    const ashaRow = data.agents.find((a) => a.agentId === asha.id);
+
+    expect(await count({})).toBe(data.totals.leads);
+    expect(await count({ status: 'new,contacted,qualified' })).toBe(data.totals.open);
+    expect(await count({ status: 'won' })).toBe(data.totals.won);
+    expect(await count({ status: 'lost' })).toBe(data.totals.lost);
+    // Funnel stages: the forged activity from the other business must not count here either.
+    expect(await count({ reached: 'contacted' })).toBe(data.funnel[1]?.count);
+    expect(await count({ reached: 'qualified' })).toBe(data.funnel[2]?.count);
+    expect(await count({ assignedTo: asha.id })).toBe(ashaRow?.assigned);
+    expect(await count({ assignedTo: asha.id, reached: 'contacted' })).toBe(ashaRow?.contacted);
+    expect(await count({ assignedTo: asha.id, status: 'won' })).toBe(ashaRow?.won);
+    expect(await count({ assignedTo: 'unassigned' })).toBe(1);
+  });
+
   it('is for admins only', async () => {
     const res = await summary(asha);
     expect(res.status).toBe(403);

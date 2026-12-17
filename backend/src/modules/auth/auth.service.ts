@@ -294,6 +294,28 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     }
   }
 
+  /**
+   * What the accept-invite page shows before the form is sent: the name the admin typed, the
+   * email and the business. Only for a live invite to an active business; otherwise the same
+   * error accepting it would give.
+   */
+  async function previewInvite(
+    token: string,
+  ): Promise<{ name: string; email: string; role: string; businessName: string }> {
+    const invite = await withoutTenantScope('invite preview: find invite by token hash', () =>
+      Invite.findOne({ tokenHash: hashToken(token), expiresAt: { $gt: new Date() } }),
+    );
+    if (!invite) throw linkInvalid();
+    const tenant = await Tenant.findById(invite.tenantId);
+    if (tenant?.status === 'suspended') throw tenantSuspended();
+    if (tenant?.status !== 'active') throw linkInvalid();
+    const user = await runWithTenant(systemContext(invite.tenantId, invite.userId), () =>
+      User.findOne({ _id: invite.userId, status: 'invited' }).select('name email'),
+    );
+    if (!user) throw linkInvalid();
+    return { name: user.name, email: user.email, role: invite.role, businessName: tenant.name };
+  }
+
   async function acceptInvite(token: string, name: string, password: string): Promise<void> {
     const tokenHash = hashToken(token);
     const invite = await withoutTenantScope('accept invite: find invite by token hash', () =>
@@ -382,6 +404,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     listSessions,
     revokeSession,
     sendInvite,
+    previewInvite,
     acceptInvite,
     requestPasswordReset,
     resetPassword,

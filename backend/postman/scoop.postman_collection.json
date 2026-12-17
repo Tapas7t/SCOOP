@@ -259,6 +259,45 @@
           ]
         },
         {
+          "name": "Invite preview",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/invite-preview",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "invite-preview"]
+            },
+            "description": "Who an invite is for, before accepting it: { name, email, role, businessName }. The accept-invite page uses it to greet the person and pre-fill the name the admin entered. Doesn't use the invite up. Errors: 400 INVALID_REQUEST (unknown, used or expired link), 403 TENANT_SUSPENDED.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{inviteToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
           "name": "Accept invite",
           "request": {
             "method": "POST",
@@ -655,6 +694,76 @@
                   "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));",
                   "const a = pm.response.json().data.find((m) => m.status === \"active\"); if (a) pm.collectionVariables.set(\"agentId\", a.id);"
                 ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get member",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/team/{{memberId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "team", "{{memberId}}"]
+            },
+            "description": "Admins only. One team member with their open-lead count (the Agent page header). 404 NOT_FOUND if they aren't in this business."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Member recent activity",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/team/{{memberId}}/activity?limit=15",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "team", "{{memberId}}", "activity"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "15"
+                }
+              ]
+            },
+            "description": "Admins only. What this person did most recently, newest first: [{ id, type, payload, lead: { id, name, deleted } | null, createdAt }]. `limit` 1–50 (default 15)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
               }
             }
           ]
@@ -1242,10 +1351,40 @@
                 {
                   "key": "status",
                   "value": "new,contacted,qualified"
+                },
+                {
+                  "key": "assignedTo",
+                  "value": "{{memberId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-01",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31",
+                  "disabled": true
+                },
+                {
+                  "key": "dateField",
+                  "value": "closedAt",
+                  "disabled": true
+                },
+                {
+                  "key": "reached",
+                  "value": "qualified",
+                  "disabled": true
+                },
+                {
+                  "key": "sort",
+                  "value": "recentActivity",
+                  "disabled": true
                 }
               ]
             },
-            "description": "Paginated (`page`, `limit` ≤ 100). Filters: `status` (comma list), `source`, `assignedTo` (agent id or \"unassigned\"; admins only), `flags` (overdue, stale, needsAssignment), `search` (name / email / city, or phone digits), `followUpDueBefore` (ISO time), `sort` (newest, oldest, followUp, recentActivity). Agents always get only their own leads.",
+            "description": "Paginated (`page`, `limit` ≤ 100). Filters: `status` (comma list), `source`, `assignedTo` (agent id or \"unassigned\"; admins only), `flags` (overdue, stale, needsAssignment), `search` (name / email / city, or phone digits), `followUpDueBefore` (ISO time), `sort` (newest, oldest, followUp, recentActivity). Agents always get only their own leads. Date range: `from` / `to` (YYYY-MM-DD in the business time zone, inclusive, at most a year apart) filter on `dateField`: `createdAt` (default) or `closedAt` (when the lead was marked Won or Lost). `reached=contacted|qualified`: leads that got at least that far, including ones that later moved on or were lost (the dashboard funnel). `sort`: newest, oldest, followUp, followUpLatest, recentActivity, leastRecentActivity, name, nameDesc; leads without a date sort last.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1985,10 +2124,15 @@
                 {
                   "key": "to",
                   "value": "2026-12-31"
+                },
+                {
+                  "key": "agentId",
+                  "value": "{{memberId}}",
+                  "disabled": true
                 }
               ]
             },
-            "description": "Admins only (PRD REP-1, part of REP-2). `from` / `to`: calendar days YYYY-MM-DD in the business time zone, inclusive, at most a year apart; both optional (default: the last 30 days). Every number is about leads CREATED in the range: totals (leads, open, won, lost, wonValue in paise, conversion %), byStatus (current status), funnel New → Contacted → Qualified → Won (a lead counts for every stage it reached, so a Lost lead that was Qualified counts there), and agents (assigned, contacted, won, lost, conversion = won ÷ assigned; every active agent, plus Unassigned). Errors: 400 VALIDATION_ERROR, 403 for agents."
+            "description": "Admins only (PRD REP-1, part of REP-2). `from` / `to`: calendar days YYYY-MM-DD in the business time zone, inclusive, at most a year apart; both optional (default: the last 30 days). Every number is about leads CREATED in the range: totals (leads, open, won, lost, wonValue in paise, conversion %), byStatus (current status), funnel New → Contacted → Qualified → Won (a lead counts for every stage it reached, so a Lost lead that was Qualified counts there), and agents (assigned, contacted, won, lost, conversion = won ÷ assigned; every active agent, plus Unassigned). Errors: 400 VALIDATION_ERROR, 403 for agents. Optional `agentId` (an agent's id) limits every number to leads assigned to that agent (the Agent page); 404 NOT_FOUND if it isn't an agent in this business, 400 for a malformed id. Each number matches GET /leads with the same filters (see List leads), so the dashboard can drill down."
           },
           "event": [
             {

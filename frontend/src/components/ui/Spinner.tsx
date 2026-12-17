@@ -7,10 +7,17 @@ export function Spinner({ className = 'size-5' }: { className?: string }) {
   );
 }
 
+/** App loading screen: the Scoop mark, gently pulsing. */
 export function FullPageSpinner({ label = 'Loading' }: { label?: string }) {
   return (
-    <div role="status" className="flex min-h-dvh items-center justify-center text-brand-600">
-      <Spinner className="size-8" />
+    <div role="status" className="flex min-h-dvh items-center justify-center">
+      <img
+        src="/brand/scoop-mark.png"
+        alt=""
+        width={48}
+        height={48}
+        className="size-12 animate-pulse motion-reduce:animate-none"
+      />
       <span className="sr-only">{label}</span>
     </div>
   );

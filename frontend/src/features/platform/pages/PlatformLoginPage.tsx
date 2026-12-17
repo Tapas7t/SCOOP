@@ -45,7 +45,7 @@ export function PlatformLoginPage() {
       title="Platform owner"
       subtitle="Manage the businesses on Scoop."
       footer={
-        <Link to="/login" className="hover:text-slate-900">
+        <Link to="/login" className="hover:text-gray-900">
           Not the platform owner? Log in to your business
         </Link>
       }

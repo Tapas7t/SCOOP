@@ -17,14 +17,14 @@ function Stat({
   tone?: 'slate' | 'green' | 'amber' | 'red';
 }) {
   const colors = {
-    slate: 'text-slate-900',
+    slate: 'text-gray-900',
     green: 'text-emerald-700',
     amber: 'text-amber-700',
     red: 'text-red-700',
   };
   return (
-    <div className="rounded-xl bg-slate-50 p-3">
-      <dt className="text-xs text-slate-500">{label}</dt>
+    <div className="rounded-xl bg-gray-50 p-3">
+      <dt className="text-xs text-gray-500">{label}</dt>
       <dd className={`text-xl font-semibold ${colors[tone]}`}>{value.toLocaleString('en-IN')}</dd>
     </div>
   );
@@ -55,8 +55,8 @@ export function ImportProgress({ job, onNew }: { job: ImportJob; onNew: () => vo
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-sm font-medium text-slate-900">{job.fileName}</p>
-        <p className="text-xs text-slate-500">
+        <p className="text-sm font-medium text-gray-900">{job.fileName}</p>
+        <p className="text-xs text-gray-500">
           {job.totalRows.toLocaleString('en-IN')} rows
           {job.finishedAt ? ` · finished ${formatDateTime(job.finishedAt)}` : ''}
         </p>
@@ -65,7 +65,7 @@ export function ImportProgress({ job, onNew }: { job: ImportJob; onNew: () => vo
       {running && (
         <div role="status" aria-live="polite" className="space-y-2">
           <div
-            className="h-3 overflow-hidden rounded-full bg-slate-200"
+            className="h-3 overflow-hidden rounded-full bg-gray-200"
             role="progressbar"
             aria-label="Import progress"
             aria-valuemin={0}
@@ -77,12 +77,12 @@ export function ImportProgress({ job, onNew }: { job: ImportJob; onNew: () => vo
               style={{ width: `${String(percent)}%` }}
             />
           </div>
-          <p className="text-sm text-slate-700">
+          <p className="text-sm text-gray-700">
             {job.status === 'queued'
               ? 'Waiting to start…'
               : `Imported ${c.processed.toLocaleString('en-IN')} of ${job.totalRows.toLocaleString('en-IN')} rows (${String(percent)}%)`}
           </p>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-gray-500">
             You can leave this page. We'll notify you when the import is done.
           </p>
         </div>

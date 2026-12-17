@@ -1,23 +1,150 @@
 @import 'tailwindcss';
 
+/*
+ * Scoop theme: the one place colours, type and shape are defined. Light mode only for now.
+ *
+ * brand  #2240AE (600): primary buttons, links, active nav, focus rings. White on 600 is 8.7:1.
+ * accent #F6A00E (500): sparing highlights only (notification dot, active-nav marker, key
+ *        figures). Never as text on white: use accent-700 (#B55A09, 4.7:1) when it must be text.
+ * gray: cool neutrals tinted toward the brand blue. Body text gray-900, secondary gray-600
+ *       (7.2:1), muted gray-500 (5.1:1, the lightest allowed for text). gray-400 is for icons
+ *       and borders only.
+ * status: New slate-blue, Contacted cyan, Qualified violet, Won green, Lost rose. Each has a
+ *         solid (bars, dots), a soft background and a text colour (4.5:1+ on its background).
+ */
 @theme {
-  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
 
-  /* Brand: one accent colour, used sparingly (primary buttons, active nav, focus rings). */
-  --color-brand-50: #eef4ff;
-  --color-brand-100: #dbe6fe;
-  --color-brand-500: #4a6cf7;
-  --color-brand-600: #3651e8;
-  --color-brand-700: #2b40c9;
+  /* Type scale 12 / 14 / 16 / 20 / 24 / 30 (text-lg is deliberately not used). */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: 2.25rem;
+
+  --color-brand-50: #eef2fd;
+  --color-brand-100: #dce4fb;
+  --color-brand-200: #bccbf7;
+  --color-brand-300: #8fa7f0;
+  --color-brand-400: #5e7fe6;
+  --color-brand-500: #3a5fd6;
+  --color-brand-600: #2240ae;
+  --color-brand-700: #1c3592;
+  --color-brand-800: #1a2e76;
+  --color-brand-900: #192960;
+  --color-brand-950: #111a3b;
+
+  --color-accent-50: #fff8eb;
+  --color-accent-100: #feedc7;
+  --color-accent-200: #fcd98b;
+  --color-accent-300: #fac24f;
+  --color-accent-400: #f8ae2a;
+  --color-accent-500: #f6a00e;
+  --color-accent-600: #da7e06;
+  --color-accent-700: #b55a09;
+  --color-accent-800: #93460e;
+  --color-accent-900: #793a0f;
+  --color-accent-950: #451c03;
+
+  --color-gray-50: #f6f7fb;
+  --color-gray-100: #edeff5;
+  --color-gray-200: #dde1eb;
+  --color-gray-300: #c3c9d7;
+  --color-gray-400: #8f98ae;
+  --color-gray-500: #646e87;
+  --color-gray-600: #4a536b;
+  --color-gray-700: #373f55;
+  --color-gray-800: #242b3f;
+  --color-gray-900: #161c2e;
+  --color-gray-950: #0c1020;
+
+  --color-status-new: #6574a8;
+  --color-status-new-soft: #eef0f8;
+  --color-status-new-text: #3d4a7a;
+  --color-status-contacted: #0891b2;
+  --color-status-contacted-soft: #e3f6fa;
+  --color-status-contacted-text: #0b6077;
+  --color-status-qualified: #7c3aed;
+  --color-status-qualified-soft: #f1ebfe;
+  --color-status-qualified-text: #5b21b6;
+  --color-status-won: #16a34a;
+  --color-status-won-soft: #e6f6ec;
+  --color-status-won-text: #166534;
+  --color-status-lost: #e11d48;
+  --color-status-lost-soft: #fdecf0;
+  --color-status-lost-text: #9f1239;
+
+  /* 12 px panels, 8 px controls. */
+  --radius-panel: 0.75rem;
+  --radius-control: 0.5rem;
+
+  --shadow-panel: 0 1px 2px 0 rgb(22 28 46 / 0.04);
+  --shadow-overlay: 0 12px 32px -8px rgb(22 28 46 / 0.22), 0 2px 6px rgb(22 28 46 / 0.06);
+
+  --animate-drawer-in: drawer-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-fade-in: fade-in 160ms ease-out;
+  --animate-pop-in: pop-in 140ms ease-out;
+  --animate-sheet-in: sheet-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  @keyframes drawer-in {
+    from {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes sheet-in {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+    }
+  }
 }
 
 @layer base {
   html {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    @apply bg-gray-50 text-gray-900 antialiased;
+    font-feature-settings: 'tnum' 0;
+  }
+  /* Focus rings are always visible for keyboard users. */
+  :focus-visible {
+    outline: 2px solid var(--color-brand-600);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 1ms !important;
+      transition-duration: 1ms !important;
+    }
   }
 }
 
 /* Safe-area padding for the agent bottom nav on phones with a home indicator. */
 @utility pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Page padding: 16 px on phones, 24 px from md. */
+@utility page-pad {
+  padding: 1rem;
+  @media (width >= 48rem) {
+    padding: 1.5rem;
+  }
 }

@@ -132,6 +132,35 @@ export function createTeamService(deps: { auth: AuthService }) {
     };
   }
 
+  async function get(id: string): Promise<TeamMember> {
+    const user = await assertTenantResource(User, id);
+    const counts = await openLeadCounts([user._id]);
+    return memberView(user, counts.get(user.id) ?? 0);
+  }
+
+  /** What this member did most recently (newest first), with the lead each entry is about. */
+  async function recentActivity(id: string, limit: number) {
+    const user = await assertTenantResource(User, id);
+    const activities = await Activity.find({ actorId: user._id })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(limit);
+    const leads = await Lead.find({ _id: { $in: activities.map((a) => a.leadId) } }).select(
+      'name isDeleted',
+    );
+    const leadById = new Map(leads.map((l) => [l.id, l]));
+    return activities.map((a) => {
+      const lead = leadById.get(a.leadId.toString());
+      return {
+        id: a.id,
+        type: a.type,
+        payload: (a.payload ?? {}) as Record<string, unknown>,
+        // Deleted leads keep their name in the history but can't be opened.
+        lead: lead ? { id: lead.id, name: lead.name, deleted: lead.isDeleted } : null,
+        createdAt: a.createdAt,
+      };
+    });
+  }
+
   /**
    * Invites a new admin or agent. Inviting someone who is already invited to this business
    * resends their invite. Emails are unique across Scoop (one user, one business).
@@ -360,5 +389,5 @@ export function createTeamService(deps: { auth: AuthService }) {
     return { availability: user.availability };
   }
 
-  return { list, invite, update, deactivate, setOwnAvailability };
+  return { list, get, recentActivity, invite, update, deactivate, setOwnAvailability };
 }

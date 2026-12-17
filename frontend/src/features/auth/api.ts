@@ -21,6 +21,21 @@ export async function logout(): Promise<void> {
   await refreshClient.post('/auth/logout');
 }
 
+export interface InvitePreview {
+  name: string;
+  email: string;
+  role: 'admin' | 'agent';
+  businessName: string;
+}
+
+/** Who the invite is for, so the form can greet them and pre-fill the name. */
+export async function previewInvite(token: string): Promise<InvitePreview> {
+  const res = await refreshClient.post<ApiSuccess<InvitePreview>>('/auth/invite-preview', {
+    token,
+  });
+  return res.data.data;
+}
+
 export async function acceptInvite(input: {
   token: string;
   name: string;

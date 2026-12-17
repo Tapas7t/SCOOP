@@ -45,6 +45,9 @@ export const acceptInviteBody = z.object({
 });
 export type AcceptInviteBody = z.output<typeof acceptInviteBody>;
 
+export const invitePreviewBody = z.object({ token: tokenSchema });
+export type InvitePreviewBody = z.output<typeof invitePreviewBody>;
+
 export const forgotPasswordBody = z.object({ email: emailSchema });
 export type ForgotPasswordBody = z.output<typeof forgotPasswordBody>;
 

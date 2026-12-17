@@ -1,9 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { dateKey, presetRange } from '../../lib/dateRange';
 import { ok, renderPage } from '../../test/renderPage';
 import type { ReportSummary } from './api';
 import { DashboardPage } from './DashboardPage';
-import { presetRange } from './range';
 
 const report: ReportSummary = {
   range: { from: '2026-11-18', to: '2026-12-17', timezone: 'Asia/Kolkata' },
@@ -49,6 +49,29 @@ const report: ReportSummary = {
   ],
 };
 
+const RANGE = { from: '2026-12-01', to: '2026-12-15' };
+const URL_RANGE = `/admin?from=${RANGE.from}&to=${RANGE.to}`;
+/** A link's path and filters, independent of parameter order. */
+const norm = (href: string | null) => {
+  const [path = '', query = ''] = (href ?? '').split('?');
+  const p = new URLSearchParams(query);
+  p.sort();
+  return `${path}?${p.toString()}`;
+};
+/** The Leads-page URL a number should open. */
+const leads = (filters: Record<string, string>) =>
+  norm(
+    `/admin/leads?${new URLSearchParams({ ...filters, ...RANGE, dateField: 'createdAt' }).toString()}`,
+  );
+
+const dayLabel = new Intl.DateTimeFormat('en-IN', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+const dayName = (key: string) => dayLabel.format(new Date(`${key}T00:00:00`));
+
 function renderDashboard(url = '/admin') {
   return renderPage({
     ui: <DashboardPage />,
@@ -59,75 +82,136 @@ function renderDashboard(url = '/admin') {
 }
 
 describe('DashboardPage', () => {
-  it('shows cards, the funnel and the agent table for the last 30 days', async () => {
+  it('shows one summary strip, the pipeline and the agents for the last 30 days', async () => {
     const { calls } = renderDashboard();
-    expect(await screen.findByText('Won value')).toBeInTheDocument();
+    const summary = await screen.findByRole('region', { name: 'Summary' });
     expect(calls[0]).toMatchObject({ url: '/reports/summary', params: presetRange('30d') });
 
-    expect(screen.getByText('20 still open')).toBeInTheDocument();
-    expect(screen.getByText('13.3% conversion')).toBeInTheDocument();
-    expect(screen.getByText('₹12,50,000')).toBeInTheDocument();
+    expect(within(summary).getByRole('link', { name: 'Open: 20. Show these leads' })).toBeVisible();
+    expect(
+      within(summary).getByRole('link', { name: 'Conversion: 13.3%. Show these leads' }),
+    ).toBeVisible();
+    expect(within(summary).getByText('₹12,50,000')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Last 30 days' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
 
-    const funnel = screen.getByRole('table', { name: 'Funnel' });
-    const qualified = within(funnel).getByRole('rowheader', { name: 'Qualified' }).closest('tr');
-    expect(qualified).toHaveTextContent('Qualified1033%50%');
+    const funnel = screen.getByRole('list', { name: 'Funnel' });
+    const qualified = within(funnel).getByText('Qualified').closest('li');
+    expect(qualified).toHaveTextContent('Qualified1050% of the step before');
+    expect(screen.getByRole('list', { name: 'By status now' })).toHaveTextContent('Lost6');
 
-    const agents = screen.getAllByRole('table').find((t) => within(t).queryByText('Priya Nair'));
-    expect(agents).toBeDefined();
-    const priya = within(agents ?? document.body)
-      .getByRole('rowheader', { name: 'Priya Nair' })
+    const agents = screen.getByRole('table', { name: 'Agents' });
+    const priya = within(agents)
+      .getByRole('rowheader', { name: /Priya Nair/ })
       .closest('tr');
     expect(priya).toHaveTextContent('Priya Nair15123220%');
-    expect(within(agents ?? document.body).getByText('Deactivated')).toBeInTheDocument();
-    expect(
-      within(agents ?? document.body).getByRole('link', { name: 'Unassigned' }),
-    ).toHaveAttribute('href', '/admin/leads?assignedTo=unassigned');
+    expect(within(agents).getByText('Deactivated')).toBeInTheDocument();
+    expect(within(agents).getByRole('link', { name: 'Priya Nair' })).toHaveAttribute(
+      'href',
+      '/admin/team/a1',
+    );
+  });
+
+  it('links every number to the matching Leads filters', async () => {
+    renderDashboard(URL_RANGE);
+    const summary = await screen.findByRole('region', { name: 'Summary' });
+    const href = (name: string, within_: HTMLElement = document.body) =>
+      norm(within(within_).getByRole('link', { name }).getAttribute('href'));
+
+    // Summary strip
+    expect(href('Leads: 30. Show these leads', summary)).toBe(leads({}));
+    expect(href('Open: 20. Show these leads', summary)).toBe(
+      leads({ status: 'new,contacted,qualified' }),
+    );
+    expect(href('Won: 4. Show these leads', summary)).toBe(leads({ status: 'won' }));
+    expect(href('Lost: 6. Show these leads', summary)).toBe(leads({ status: 'lost' }));
+
+    // Pipeline: stages reached, and where they are now
+    expect(href('New: 30 leads. Show them')).toBe(leads({}));
+    expect(href('Contacted: 20 leads. Show them')).toBe(leads({ reached: 'contacted' }));
+    expect(href('Qualified: 10 leads. Show them')).toBe(leads({ reached: 'qualified' }));
+    expect(href('Won: 4 leads. Show them')).toBe(leads({ status: 'won' }));
+    expect(href('Qualified now: 5. Show them')).toBe(leads({ status: 'qualified' }));
+
+    // Agents table: every number, per agent (and the unassigned pool)
+    const agents = screen.getByRole('table', { name: 'Agents' });
+    expect(href('Priya Nair: 15 assigned', agents)).toBe(leads({ agent: 'a1' }));
+    expect(href('Priya Nair: 12 contacted', agents)).toBe(
+      leads({ agent: 'a1', reached: 'contacted' }),
+    );
+    expect(href('Priya Nair: 3 won', agents)).toBe(leads({ agent: 'a1', status: 'won' }));
+    expect(href('Priya Nair: 2 lost', agents)).toBe(leads({ agent: 'a1', status: 'lost' }));
+    expect(href('Unassigned: 5 assigned', agents)).toBe(leads({ agent: 'unassigned' }));
   });
 
   it('lists agents as cards for phones', async () => {
     renderDashboard();
     const list = await screen.findByRole('list', { name: 'Agents' });
     const priya = within(list).getByText('Priya Nair').closest('li');
-    expect(priya).toHaveTextContent('20% conversion');
-    expect(priya).toHaveTextContent('15 assigned · 12 contacted · 3 won · 2 lost');
+    expect(priya).toHaveTextContent('20%');
+    expect(priya).toHaveTextContent('15assigned12contacted3won2lost');
   });
 
-  it('switches presets and applies a custom range', async () => {
+  it('switches presets', async () => {
     const { calls, user } = renderDashboard();
-    await screen.findByText('Won value');
-
+    await screen.findByRole('region', { name: 'Summary' });
     await user.click(screen.getByRole('button', { name: 'Last 7 days' }));
     await waitFor(() => {
       expect(calls.at(-1)?.params).toEqual(presetRange('7d'));
     });
+    expect(screen.getByRole('button', { name: 'Last 7 days' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
 
-    await user.click(screen.getByRole('button', { name: 'Custom' }));
-    const from = screen.getByLabelText('From');
-    const to = screen.getByLabelText('To');
-    await user.clear(from);
-    await user.type(from, '2026-12-10');
-    await user.clear(to);
-    await user.type(to, '2026-12-01');
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('on or before the end date');
+  it('opens the calendar from the whole date field and applies a custom range', async () => {
+    const { calls, user } = renderDashboard();
+    await screen.findByRole('region', { name: 'Summary' });
 
-    await user.clear(to);
-    await user.type(to, '2026-12-15');
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    // Click the label text inside the field, not an icon: the whole field is the button.
+    const field = screen.getByRole('button', { name: /Custom date range/ });
+    await user.click(within(field).getByText('Custom'));
+    const dialog = screen.getByRole('dialog', { name: 'Custom date range: pick dates' });
+
+    // It starts on the current range; pick two days last month (always in the past).
+    const now = new Date();
+    const from = dateKey(new Date(now.getFullYear(), now.getMonth() - 1, 3));
+    const to = dateKey(new Date(now.getFullYear(), now.getMonth() - 1, 9));
+    await user.click(within(dialog).getByRole('button', { name: dayName(to) }));
+    await user.click(within(dialog).getByRole('button', { name: dayName(from) }));
+    await user.click(within(dialog).getByRole('button', { name: 'Apply' }));
+
     await waitFor(() => {
-      expect(calls.at(-1)?.params).toEqual({ from: '2026-12-10', to: '2026-12-15' });
+      expect(calls.at(-1)?.params).toEqual({ from, to });
     });
-    expect(screen.getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Custom date range/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 
   it('reads the range from the URL', async () => {
     const { calls } = renderDashboard('/admin?from=2026-12-01&to=2026-12-05');
-    await screen.findByText('Won value');
+    await screen.findByRole('region', { name: 'Summary' });
     expect(calls[0]?.params).toEqual({ from: '2026-12-01', to: '2026-12-05' });
     expect(screen.getByText(/1 Dec 2026 – 5 Dec 2026/)).toBeInTheDocument();
+  });
+
+  it('shows an error with a retry when the report fails', async () => {
+    renderPage({
+      ui: <DashboardPage />,
+      path: '/admin',
+      url: '/admin',
+      handler: () => ({
+        status: 500,
+        data: { success: false, error: { code: 'INTERNAL', message: 'Boom' } },
+      }),
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent("This didn't load");
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });

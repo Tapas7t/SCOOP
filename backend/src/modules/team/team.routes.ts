@@ -12,6 +12,8 @@ import {
   inviteBody,
   type ListTeamQuery,
   listTeamQuery,
+  type RecentActivityQuery,
+  recentActivityQuery,
   type UpdateMemberBody,
   updateMemberBody,
 } from './team.schemas.js';
@@ -26,6 +28,21 @@ export function createTeamRouter(deps: { team: TeamService; accessTokenSecret: s
     const result = await team.list(req.query as unknown as ListTeamQuery);
     res.status(200).json({ success: true, ...result });
   });
+
+  router.get('/:id', validate({ params: idParams }), async (req, res) => {
+    const { id } = req.params as IdParams;
+    res.status(200).json({ success: true, data: await team.get(id) });
+  });
+
+  router.get(
+    '/:id/activity',
+    validate({ params: idParams, query: recentActivityQuery }),
+    async (req, res) => {
+      const { id } = req.params as IdParams;
+      const { limit } = req.query as unknown as RecentActivityQuery;
+      res.status(200).json({ success: true, data: await team.recentActivity(id, limit) });
+    },
+  );
 
   router.post('/invites', validate({ body: inviteBody }), async (req, res) => {
     const result = await team.invite(req.body as InviteBody, getAuth(req), requestMeta(req).ip);

@@ -33,12 +33,12 @@ export function Stepper({ current }: { current: number }) {
                   ? 'bg-brand-600 text-white'
                   : state === 'done'
                     ? 'bg-brand-100 text-brand-700'
-                    : 'bg-slate-200 text-slate-600'
+                    : 'bg-gray-200 text-gray-600'
               }`}
             >
               {i + 1}
             </span>
-            <span className={state === 'current' ? 'font-medium text-slate-900' : 'text-slate-600'}>
+            <span className={state === 'current' ? 'font-medium text-gray-900' : 'text-gray-600'}>
               {label}
             </span>
           </li>
@@ -90,13 +90,13 @@ export function UploadStep({ onUploaded }: { onUploaded: (job: ImportJob) => voi
           setDragging(false);
         }}
         onDrop={onDrop}
-        className={`flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed p-8 text-center ${
-          dragging ? 'border-brand-500 bg-brand-50' : 'border-slate-300 bg-white'
+        className={`flex flex-col items-center gap-3 rounded-xl border-2 border-dashed p-8 text-center ${
+          dragging ? 'border-brand-500 bg-brand-50' : 'border-gray-300 bg-white'
         }`}
       >
-        <UploadIcon className="size-8 text-slate-400" />
+        <UploadIcon className="size-8 text-gray-400" />
         <div>
-          <p className="text-sm font-medium text-slate-900">Drop a CSV file here, or</p>
+          <p className="text-sm font-medium text-gray-900">Drop a CSV file here, or</p>
           <label className="mt-2 inline-flex cursor-pointer items-center rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-600">
             Choose file
             <input
@@ -109,18 +109,18 @@ export function UploadStep({ onUploaded }: { onUploaded: (job: ImportJob) => voi
             />
           </label>
         </div>
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-gray-500">
           CSV up to {MAX_UPLOAD_MB} MB and 50,000 rows. The first row must hold the column names.
         </p>
         {progress !== null && (
           <div className="w-full max-w-xs" role="status">
-            <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+            <div className="h-2 overflow-hidden rounded-full bg-gray-200">
               <div
                 className="h-full bg-brand-600"
                 style={{ width: `${String(Math.round(progress * 100))}%` }}
               />
             </div>
-            <p className="mt-1 text-xs text-slate-500">Uploading and reading the file…</p>
+            <p className="mt-1 text-xs text-gray-500">Uploading and reading the file…</p>
           </div>
         )}
       </div>
@@ -149,7 +149,7 @@ export function MapStep({
   const extraCount = job.headers.filter((h) => !used.has(h)).length;
   return (
     <div className="space-y-4">
-      <p className="text-sm text-slate-600">
+      <p className="text-sm text-gray-600">
         We matched your columns where we could. A phone or an email column is required.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -181,8 +181,8 @@ export function MapStep({
           }}
         />
         <span>
-          <span className="font-medium text-slate-900">Keep the other columns as extra fields</span>
-          <span className="block text-slate-500">
+          <span className="font-medium text-gray-900">Keep the other columns as extra fields</span>
+          <span className="block text-gray-500">
             {extraCount === 0
               ? 'Every column is mapped.'
               : `${String(extraCount)} column${extraCount === 1 ? '' : 's'}: ${job.headers
@@ -206,13 +206,13 @@ export function PreviewStep({ job, mapping }: { job: ImportJob; mapping: ImportM
   const columns = IMPORT_FIELDS.filter((f) => mapping[f] !== null);
   return (
     <div className="space-y-3">
-      <p className="text-sm text-slate-600">
+      <p className="text-sm text-gray-600">
         The first {job.preview.length} of {job.totalRows.toLocaleString('en-IN')} rows, as they will
         be imported. Phones are converted to international format when saved.
       </p>
-      <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+      <div className="overflow-x-auto rounded-xl bg-white border border-gray-200 shadow-panel">
         <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="bg-slate-50 text-xs font-medium tracking-wide text-slate-500 uppercase">
+          <thead className="bg-gray-50 text-xs font-medium text-gray-500">
             <tr>
               <th className="px-3 py-2">Row</th>
               {columns.map((f) => (
@@ -223,14 +223,14 @@ export function PreviewStep({ job, mapping }: { job: ImportJob; mapping: ImportM
               <th className="px-3 py-2">Check</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-gray-100">
             {job.preview.map((row, i) => {
               const ok = value(row, 'phone') !== '' || value(row, 'email') !== '';
               return (
                 <tr key={i} className={ok ? '' : 'bg-red-50'}>
-                  <td className="px-3 py-2 text-slate-500">{i + 2}</td>
+                  <td className="px-3 py-2 text-gray-500">{i + 2}</td>
                   {columns.map((f) => (
-                    <td key={f} className="max-w-48 truncate px-3 py-2 text-slate-800">
+                    <td key={f} className="max-w-48 truncate px-3 py-2 text-gray-800">
                       {value(row, f)}
                     </td>
                   ))}
@@ -266,11 +266,11 @@ export function OptionsStep({
 }) {
   const agents = useActiveAgents();
   const mode = distribution === 'auto' || distribution === 'none' ? distribution : 'agent';
-  const radio = 'flex gap-3 rounded-lg p-3 ring-1 ring-slate-200 has-checked:ring-brand-500';
+  const radio = 'flex gap-3 rounded-lg p-3 ring-1 ring-gray-200 has-checked:ring-brand-500';
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <fieldset className="space-y-3">
-        <legend className="mb-2 text-sm font-semibold text-slate-900">
+        <legend className="mb-2 text-sm font-semibold text-gray-900">
           Leads already in Scoop (same phone or email)
         </legend>
         <label className={radio}>
@@ -285,7 +285,7 @@ export function OptionsStep({
           />
           <span>
             <span className="block text-sm font-medium">Skip them</span>
-            <span className="block text-sm text-slate-600">
+            <span className="block text-sm text-gray-600">
               Listed in the failed-rows file as skipped duplicates.
             </span>
           </span>
@@ -302,7 +302,7 @@ export function OptionsStep({
           />
           <span>
             <span className="block text-sm font-medium">Update them</span>
-            <span className="block text-sm text-slate-600">
+            <span className="block text-sm text-gray-600">
               Name, city, source and extra fields are updated. Phone, email, status and agent stay
               as they are.
             </span>
@@ -311,9 +311,7 @@ export function OptionsStep({
       </fieldset>
 
       <fieldset className="space-y-3">
-        <legend className="mb-2 text-sm font-semibold text-slate-900">
-          Who gets the new leads
-        </legend>
+        <legend className="mb-2 text-sm font-semibold text-gray-900">Who gets the new leads</legend>
         <label className={radio}>
           <input
             type="radio"
@@ -326,7 +324,7 @@ export function OptionsStep({
           />
           <span>
             <span className="block text-sm font-medium">Share round-robin</span>
-            <span className="block text-sm text-slate-600">
+            <span className="block text-sm text-gray-600">
               Across available agents under their cap, continuing where the last import stopped.
             </span>
           </span>
@@ -375,11 +373,11 @@ export function OptionsStep({
           />
           <span>
             <span className="block text-sm font-medium">Leave them unassigned</span>
-            <span className="block text-sm text-slate-600">Assign later from the Leads page.</span>
+            <span className="block text-sm text-gray-600">Assign later from the Leads page.</span>
           </span>
         </label>
       </fieldset>
-      <p className="text-sm text-slate-600 lg:col-span-2">
+      <p className="text-sm text-gray-600 lg:col-span-2">
         Ready to import {job.totalRows.toLocaleString('en-IN')} rows from{' '}
         <strong>{job.fileName}</strong>.
       </p>

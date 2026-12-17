@@ -118,7 +118,8 @@ describe('security headers and rate limit', () => {
   });
 
   it('returns 429 RATE_LIMIT_EXCEEDED after 100 /api requests in a minute', async () => {
-    const agent = request(makeApp());
+    // The production limits (the shared test app raises them for feature tests).
+    const agent = request(createTestApp({ rateLimits: {} }).app);
     for (let i = 0; i < 100; i += 1) {
       const ok = await agent.get('/api/v1/x');
       expect(ok.status).toBe(404);

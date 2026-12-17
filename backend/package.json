@@ -19,6 +19,7 @@
     "db:ping": "tsx scripts/ping-db.ts",
     "env:check": "tsx scripts/env-check.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "db:backfill-closed-at": "tsx scripts/backfill-closed-at.ts",
     "platform:create-admin": "tsx scripts/create-platform-admin.ts"
   },
   "dependencies": {

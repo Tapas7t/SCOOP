@@ -58,7 +58,7 @@ describe('MyLeadsPage', () => {
       role: 'agent',
       handler: () => paginated([]),
     });
-    expect(await screen.findByText('Nothing here yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No open leads')).toBeInTheDocument();
     await user.type(screen.getByLabelText('Search my leads'), '98765');
     await waitFor(() => {
       expect(calls.at(-1)?.params).toMatchObject({

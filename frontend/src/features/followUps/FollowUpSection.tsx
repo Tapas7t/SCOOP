@@ -71,7 +71,7 @@ function ScheduleDialog({
               onClick={() => {
                 setWhen(toLocalInput(pick.value));
               }}
-              className="rounded-full px-3 py-1.5 text-sm font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50"
+              className="rounded-full px-3 py-1.5 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50"
             >
               {pick.label}
             </button>
@@ -120,26 +120,26 @@ export function FollowUpSection({ leadId, isOpenLead }: { leadId: string; isOpen
   };
 
   return (
-    <section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-      <h2 className="text-sm font-semibold text-slate-900">Follow-up</h2>
+    <section className="space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-panel md:p-5">
+      <h2 className="text-base font-semibold text-gray-900">Follow-up</h2>
       {error && <Alert tone="error">{error}</Alert>}
       {current ? (
         <div
-          className={`flex items-start gap-3 rounded-xl p-3 ${current.overdue ? 'bg-red-50 ring-1 ring-red-200' : 'bg-slate-50'}`}
+          className={`flex items-start gap-3 rounded-xl p-3 ${current.overdue ? 'bg-red-50 ring-1 ring-red-200' : 'bg-gray-50'}`}
         >
           <ClockIcon
-            className={`mt-0.5 size-5 shrink-0 ${current.overdue ? 'text-red-600' : 'text-slate-500'}`}
+            className={`mt-0.5 size-5 shrink-0 ${current.overdue ? 'text-red-600' : 'text-gray-500'}`}
           />
           <div className="min-w-0 flex-1">
             <p
-              className={`text-sm font-medium ${current.overdue ? 'text-red-800' : 'text-slate-900'}`}
+              className={`text-sm font-medium ${current.overdue ? 'text-red-800' : 'text-gray-900'}`}
             >
               {current.overdue ? 'Overdue · ' : ''}
               {formatDateTime(current.dueAt)}
-              <span className="font-normal text-slate-500"> ({formatRelative(current.dueAt)})</span>
+              <span className="font-normal text-gray-500"> ({formatRelative(current.dueAt)})</span>
             </p>
             {current.note && (
-              <p className="mt-1 text-sm whitespace-pre-wrap text-slate-700">{current.note}</p>
+              <p className="mt-1 text-sm whitespace-pre-wrap text-gray-700">{current.note}</p>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
               <Button

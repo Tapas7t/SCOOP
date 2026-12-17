@@ -470,6 +470,31 @@ describe('POST /auth/accept-invite', () => {
     });
   });
 
+  it('previews a live invite (name, email, business) without using it up', async () => {
+    const { token } = await invite('preview@a.example');
+    const res = await request(app).post('/api/v1/auth/invite-preview').send({ token });
+    expect(res.status).toBe(200);
+    const tenant = await Tenant.findById(tenantA);
+    expect(dataOf<Record<string, string>>(res)).toEqual({
+      name: 'preview',
+      email: 'preview@a.example',
+      role: 'agent',
+      businessName: tenant?.name,
+    });
+    // The link still works afterwards.
+    const accepted = await request(app)
+      .post('/api/v1/auth/accept-invite')
+      .send({ token, name: 'Pre View', password: 'brand-new-password' });
+    expect(accepted.status).toBe(200);
+    const used = await request(app).post('/api/v1/auth/invite-preview').send({ token });
+    expect(used.status).toBe(400);
+    expect(errorCode(used)).toBe('INVALID_REQUEST');
+    const unknown = await request(app)
+      .post('/api/v1/auth/invite-preview')
+      .send({ token: 'x'.repeat(43) });
+    expect(errorCode(unknown)).toBe('INVALID_REQUEST');
+  });
+
   it('rejects expired and unknown tokens with the same generic error', async () => {
     const { token } = await invite('expired-invite@a.example');
     await withoutTenantScope('test: expire invite', () =>

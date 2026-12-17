@@ -104,6 +104,7 @@ export async function seedDemoLeads(input: {
       firstContactAt,
       lastActivityAt,
       nextFollowUpAt,
+      closedAt: status === 'won' || status === 'lost' ? lastActivityAt : null,
       doNotCall: i === 9,
       createdBy: input.adminId,
       createdAt,

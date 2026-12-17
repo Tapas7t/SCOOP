@@ -10,6 +10,8 @@ import {
   acceptInviteBody,
   type ForgotPasswordBody,
   forgotPasswordBody,
+  type InvitePreviewBody,
+  invitePreviewBody,
   type IdParams,
   idParams,
   type LoginBody,
@@ -84,6 +86,12 @@ export function createAuthRouter(deps: { auth: AuthService; config: AuthConfig }
     await auth.logout(readRefreshCookie(req));
     clearRefreshCookie(res);
     res.status(200).json({ success: true, data: { loggedOut: true } });
+  });
+
+  // POST (not GET) so the token stays out of URLs and access logs.
+  router.post('/invite-preview', validate({ body: invitePreviewBody }), async (req, res) => {
+    const { token } = req.body as InvitePreviewBody;
+    res.status(200).json({ success: true, data: await auth.previewInvite(token) });
   });
 
   router.post('/accept-invite', validate({ body: acceptInviteBody }), async (req, res) => {

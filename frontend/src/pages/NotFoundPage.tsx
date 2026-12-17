@@ -1,11 +1,13 @@
 import { Link } from 'react-router';
+import { Logo } from '../components/Logo';
 
 export function NotFoundPage() {
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
-      <p className="text-sm font-semibold text-brand-600">404</p>
-      <h1 className="text-2xl font-semibold text-slate-900">Page not found</h1>
-      <p className="max-w-sm text-sm text-slate-600">
+      <Logo variant="mark" height={48} className="mb-2" />
+      <p className="text-sm font-semibold text-brand-700 tabular-nums">404</p>
+      <h1 className="text-2xl font-bold tracking-tight text-gray-900">Page not found</h1>
+      <p className="max-w-sm text-sm text-gray-600">
         The page you're looking for doesn't exist or has moved.
       </p>
       <Link

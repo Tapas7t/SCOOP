@@ -30,7 +30,9 @@ export function createTestApp(overrides: Partial<AppConfig> = {}) {
         return Promise.resolve();
       },
     },
-    rateLimits: { authPerMinute: 1_000, importsPerHour: 1_000 },
+    // Feature tests make many requests from one IP (import polling, drill-down checks); the
+    // limits themselves are tested with their real values (app.test.ts, auth.test.ts).
+    rateLimits: { apiPerMinute: 100_000, authPerMinute: 1_000, importsPerHour: 1_000 },
     imports: {
       maxBytes: 10 * 1024 * 1024,
       maxRows: 50_000,

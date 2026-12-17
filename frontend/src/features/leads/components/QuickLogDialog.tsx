@@ -82,7 +82,7 @@ export function QuickLogDialog({
               className={`min-h-12 rounded-lg px-3 text-sm font-medium ring-1 ring-inset ${
                 outcome === option.value
                   ? 'bg-brand-600 text-white ring-brand-600'
-                  : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
+                  : 'bg-white text-gray-700 ring-gray-300 hover:bg-gray-50'
               }`}
             >
               {option.label}

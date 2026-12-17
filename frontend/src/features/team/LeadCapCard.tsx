@@ -32,7 +32,7 @@ function LeadCapForm({ initial }: { initial: number | null }) {
   };
 
   return (
-    <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+    <section className="rounded-xl bg-white p-4 border border-gray-200 shadow-panel">
       <div className="flex flex-wrap items-end gap-3">
         <TextField
           label="Default open-lead cap per agent"

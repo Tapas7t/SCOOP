@@ -3,11 +3,13 @@
 // the tenant $match the tenantScope plugin puts first; the $lookup into activities carries its
 // own explicit tenantId match, because sub-pipelines are not scoped by the plugin.
 import { Types } from 'mongoose';
+import { AppError } from '../../utils/AppError.js';
+import { rangeBounds } from '../../utils/dateRange.js';
 import { Lead } from '../leads/lead.model.js';
 import { LEAD_STATUSES, type LeadStatus } from '../leads/lead.rules.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
-import { addDays, dateKeyIn, startOfDayIn } from '../../utils/timezone.js';
+import { addDays, dateKeyIn } from '../../utils/timezone.js';
 import type { SummaryQuery } from './reports.schemas.js';
 
 export interface AgentRow {
@@ -68,13 +70,21 @@ export function createReportsService() {
     const timezone = tenant.timezone;
     const to = query.to ?? dateKeyIn(timezone);
     const from = query.from ?? addDays(to, -29);
-    const start = startOfDayIn(timezone, from);
-    const end = new Date(startOfDayIn(timezone, addDays(to, 1)).getTime() - 1);
+    const agentId = query.agentId ? new Types.ObjectId(query.agentId) : null;
+    if (agentId && !(await User.exists({ _id: agentId, role: 'agent' }))) {
+      throw new AppError(404, 'NOT_FOUND', 'Agent not found');
+    }
 
     const sum = (cond: unknown) => ({ $sum: { $cond: [cond, 1, 0] } });
     const [result] = await Lead.aggregate<FacetResult>([
       // (tenantScope puts { $match: { tenantId } } before this stage.)
-      { $match: { isDeleted: false, createdAt: { $gte: start, $lte: end } } },
+      {
+        $match: {
+          isDeleted: false,
+          createdAt: rangeBounds(timezone, from, to),
+          ...(agentId ? { assignedTo: agentId } : {}),
+        },
+      },
       // A Lost lead may have been Qualified before; look that up in its history.
       {
         $lookup: {
@@ -164,9 +174,11 @@ export function createReportsService() {
     // Every active agent gets a row (zeros included); others only if they had leads.
     const groups = result?.agents ?? [];
     const agentIds = groups.flatMap((g) => (g._id ? [g._id] : []));
-    const people = await User.find({
-      $or: [{ _id: { $in: agentIds } }, { role: 'agent', status: 'active' }],
-    })
+    const people = await User.find(
+      agentId
+        ? { _id: agentId }
+        : { $or: [{ _id: { $in: agentIds } }, { role: 'agent', status: 'active' }] },
+    )
       .select('name status')
       .sort({ name: 1 });
     const byId = new Map(groups.map((g) => [g._id?.toString() ?? 'none', g]));

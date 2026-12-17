@@ -60,7 +60,7 @@ export function LoginPage() {
       title="Log in to Scoop"
       subtitle="Use the email your business invited you with."
       footer={
-        <Link to="/platform/login" className="hover:text-slate-900">
+        <Link to="/platform/login" className="hover:text-gray-900">
           Platform owner? Log in here
         </Link>
       }

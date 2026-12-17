@@ -91,15 +91,15 @@ export function TenantList() {
         <h2 id="tenants-heading" className="text-base font-semibold">
           Businesses
         </h2>
-        <span className="text-sm text-slate-500">{pagination.total} total</span>
+        <span className="text-sm text-gray-500">{pagination.total} total</span>
       </div>
 
       {data.length === 0 ? (
-        <p className="rounded-2xl bg-white p-6 text-center text-sm text-slate-600 ring-1 ring-slate-200">
+        <p className="rounded-xl bg-white p-6 text-center text-sm text-gray-600 ring-1 ring-gray-200">
           No businesses yet. Add the first one.
         </p>
       ) : (
-        <ul className="divide-y divide-slate-200 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+        <ul className="divide-y divide-gray-200 overflow-hidden rounded-xl bg-white border border-gray-200 shadow-panel">
           {data.map((tenant) => (
             <li
               key={tenant.id}
@@ -110,11 +110,11 @@ export function TenantList() {
                   <p className="truncate font-medium">{tenant.name}</p>
                   <Badge tone={STATUS_TONE[tenant.status]}>{tenant.status}</Badge>
                 </div>
-                <p className="mt-0.5 text-sm text-slate-500">
+                <p className="mt-0.5 text-sm text-gray-500">
                   {tenant.slug} · {tenant.timezone} · since{' '}
                   {dateFormat.format(new Date(tenant.createdAt))}
                 </p>
-                <p className="mt-1 text-sm text-slate-700">
+                <p className="mt-1 text-sm text-gray-700">
                   {tenant.userCounts.admins} admin{tenant.userCounts.admins === 1 ? '' : 's'} ·{' '}
                   {tenant.userCounts.agents} agent{tenant.userCounts.agents === 1 ? '' : 's'} ·{' '}
                   {tenant.userCounts.active} active · {tenant.userCounts.invited} invited
@@ -137,7 +137,7 @@ export function TenantList() {
           >
             Previous
           </Button>
-          <span className="text-sm text-slate-600">
+          <span className="text-sm text-gray-600">
             Page {pagination.page} of {pagination.totalPages}
           </span>
           <Button

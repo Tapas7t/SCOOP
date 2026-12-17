@@ -18,7 +18,7 @@ export function TextAreaField({
   const fieldId = id ?? generatedId;
   return (
     <div className={className}>
-      <label htmlFor={fieldId} className="block text-sm font-medium text-slate-700">
+      <label htmlFor={fieldId} className="block text-sm font-medium text-gray-700">
         {label}
       </label>
       <textarea
@@ -26,15 +26,13 @@ export function TextAreaField({
         rows={3}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${fieldId}-error` : hint ? `${fieldId}-hint` : undefined}
-        className={`mt-1 block w-full rounded-lg border bg-white px-3 py-2 text-base text-slate-900 shadow-xs placeholder:text-slate-400 focus:outline-2 focus:outline-offset-0 sm:text-sm ${
-          error
-            ? 'border-red-400 focus:outline-red-500'
-            : 'border-slate-300 focus:outline-brand-500'
+        className={`mt-1 block w-full rounded-lg border bg-white px-3 py-2 text-base text-gray-900  placeholder:text-gray-400 focus:outline-2 focus:outline-offset-0 sm:text-sm ${
+          error ? 'border-red-400 focus:outline-red-500' : 'border-gray-300 focus:outline-brand-500'
         }`}
         {...rest}
       />
       {hint && !error && (
-        <p id={`${fieldId}-hint`} className="mt-1 text-xs text-slate-500">
+        <p id={`${fieldId}-hint`} className="mt-1 text-xs text-gray-500">
           {hint}
         </p>
       )}

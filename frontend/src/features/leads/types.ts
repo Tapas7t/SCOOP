@@ -26,6 +26,7 @@ export interface Lead {
   firstContactAt: string | null;
   lastActivityAt: string | null;
   nextFollowUpAt: string | null;
+  closedAt: string | null;
   flags: { overdue: boolean; stale: boolean; needsAssignment: boolean };
   doNotCall: boolean;
   createdAt: string;
@@ -65,8 +66,22 @@ export interface LeadQuery {
   flags?: string;
   search?: string;
   followUpDueBefore?: string;
-  sort?: 'newest' | 'oldest' | 'followUp' | 'recentActivity';
+  sort?: LeadSort;
+  from?: string;
+  to?: string;
+  dateField?: 'createdAt' | 'closedAt';
+  reached?: 'contacted' | 'qualified';
 }
+
+export type LeadSort =
+  | 'newest'
+  | 'oldest'
+  | 'followUp'
+  | 'followUpLatest'
+  | 'recentActivity'
+  | 'leastRecentActivity'
+  | 'name'
+  | 'nameDesc';
 
 export interface LeadInput {
   name?: string;

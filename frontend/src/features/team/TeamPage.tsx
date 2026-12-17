@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Alert } from '../../components/ui/Alert';
+import { Link } from 'react-router';
+import { Avatar } from '../../components/ui/Avatar';
+import { ErrorState } from '../../components/ui/EmptyState';
+import { PageHeader } from '../../components/ui/Panel';
+import { SkeletonBlock } from '../../components/ui/Skeleton';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Pagination } from '../../components/ui/Pagination';
-import { Spinner } from '../../components/ui/Spinner';
-import { toApiError } from '../../lib/api/errors';
 import { formatPhone } from '../../lib/format';
 import { useAuth } from '../auth/authContext';
 import { useTeam } from './api';
@@ -27,34 +29,35 @@ export function TeamPage() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-slate-900">Team</h1>
-          <p className="text-sm text-slate-600">Invite agents and admins, and manage access.</p>
-        </div>
-        <Button
-          onClick={() => {
-            setInviteOpen(true);
-          }}
-        >
-          Invite member
-        </Button>
-      </div>
+      <PageHeader
+        title="Team"
+        description="Invite agents and admins, and manage access."
+        actions={
+          <Button
+            onClick={() => {
+              setInviteOpen(true);
+            }}
+          >
+            Invite member
+          </Button>
+        }
+      />
 
       <LeadCapCard />
 
       {team.isPending ? (
-        <div role="status" className="flex justify-center py-12 text-brand-600">
-          <Spinner className="size-6" />
-          <span className="sr-only">Loading team</span>
+        <div className="rounded-xl border border-gray-200 bg-white p-4">
+          <SkeletonBlock label="Loading team" rows={4} />
         </div>
       ) : team.isError ? (
-        <Alert tone="error">{toApiError(team.error).message}</Alert>
+        <div className="rounded-xl border border-gray-200 bg-white">
+          <ErrorState error={team.error} onRetry={() => void team.refetch()} />
+        </div>
       ) : (
         <>
-          <div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+          <div className="overflow-hidden rounded-xl bg-white border border-gray-200 shadow-panel">
             <table className="w-full text-left text-sm">
-              <thead className="hidden bg-slate-50 text-xs font-medium tracking-wide text-slate-500 uppercase md:table-header-group">
+              <thead className="hidden border-b border-gray-100 bg-gray-50/70 text-xs font-medium text-gray-500 md:table-header-group">
                 <tr>
                   <th className="px-4 py-3">Member</th>
                   <th className="px-4 py-3">Role</th>
@@ -65,18 +68,28 @@ export function TeamPage() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-gray-100">
                 {team.data.data.map((member) => (
                   <tr key={member.id} className="flex flex-col gap-2 p-4 md:table-row md:p-0">
                     <td className="md:px-4 md:py-3">
-                      <p className="font-medium text-slate-900">
-                        {member.name}
-                        {member.id === myId && <span className="text-slate-500"> (you)</span>}
-                      </p>
-                      <p className="text-slate-500">{member.email}</p>
-                      {member.phone && (
-                        <p className="text-slate-500">{formatPhone(member.phone)}</p>
-                      )}
+                      <div className="flex items-center gap-3">
+                        <Avatar name={member.name} size="md" />
+                        <div className="min-w-0">
+                          <Link
+                            to={`/admin/team/${member.id}`}
+                            className="font-semibold text-gray-900 hover:text-brand-700 hover:underline"
+                          >
+                            {member.name}
+                          </Link>
+                          {member.id === myId && <span className="text-gray-500"> (you)</span>}
+                          <p className="truncate text-gray-500">{member.email}</p>
+                          {member.phone && (
+                            <p className="text-gray-500 tabular-nums">
+                              {formatPhone(member.phone)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     </td>
                     <td className="md:px-4 md:py-3">
                       <Badge tone={member.role === 'admin' ? 'violet' : 'blue'}>
@@ -85,17 +98,20 @@ export function TeamPage() {
                     </td>
                     <td className="md:px-4 md:py-3">
                       <div className="flex flex-wrap gap-1.5">
-                        <Badge tone={STATUS_TONE[member.status]}>{member.status}</Badge>
+                        <Badge tone={STATUS_TONE[member.status]}>
+                          {member.status[0]?.toUpperCase()}
+                          {member.status.slice(1)}
+                        </Badge>
                         {member.status === 'active' && member.availability === 'away' && (
-                          <Badge tone="slate">away</Badge>
+                          <Badge tone="amber">Away</Badge>
                         )}
                       </div>
                     </td>
-                    <td className="text-slate-700 md:px-4 md:py-3 md:text-right">
+                    <td className="text-gray-700 md:px-4 md:py-3 md:text-right">
                       <span className="md:hidden">Open leads: </span>
                       {member.openLeads}
                       {member.leadCap !== null && (
-                        <span className="text-slate-400"> / {member.leadCap}</span>
+                        <span className="text-gray-400"> / {member.leadCap}</span>
                       )}
                     </td>
                     <td className="md:px-4 md:py-3">

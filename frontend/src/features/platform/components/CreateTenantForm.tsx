@@ -91,12 +91,12 @@ export function CreateTenantForm() {
   return (
     <section
       aria-labelledby="create-tenant-heading"
-      className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200"
+      className="rounded-xl bg-white p-5 border border-gray-200 shadow-panel"
     >
       <h2 id="create-tenant-heading" className="text-base font-semibold">
         Add a business
       </h2>
-      <p className="mt-1 text-sm text-slate-600">
+      <p className="mt-1 text-sm text-gray-600">
         The first admin gets an email invite to set their password.
       </p>
       <form onSubmit={(event) => void onSubmit(event)} noValidate className="mt-4 space-y-4">

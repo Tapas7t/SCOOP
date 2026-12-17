@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FullPageSpinner } from './components/ui/Spinner';
 import { AuthProvider } from './features/auth/AuthProvider';
@@ -54,6 +54,9 @@ const ImportsPage = lazy(() =>
 const TeamPage = lazy(() =>
   import('./features/team/TeamPage').then((m) => ({ default: m.TeamPage })),
 );
+const AgentPage = lazy(() =>
+  import('./features/team/AgentPage').then((m) => ({ default: m.AgentPage })),
+);
 const AdminLeadsPage = lazy(() =>
   import('./features/leads/pages/AdminLeadsPage').then((m) => ({ default: m.AdminLeadsPage })),
 );
@@ -63,6 +66,11 @@ const MyLeadsPage = lazy(() =>
 const LeadDetailPage = lazy(() =>
   import('./features/leads/pages/LeadDetailPage').then((m) => ({ default: m.LeadDetailPage })),
 );
+
+function AdminLeadRedirect() {
+  const { id = '' } = useParams();
+  return <Navigate to={`/admin/leads?lead=${encodeURIComponent(id)}`} replace />;
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -98,11 +106,10 @@ export function AppRoutes() {
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<DashboardPage />} />
               <Route path="leads" element={<AdminLeadsPage />} />
-              <Route
-                path="leads/:id"
-                element={<LeadDetailPage listPath="/admin/leads" detailBasePath="/admin/leads" />}
-              />
+              {/* Old lead links open the drawer on the Leads page. */}
+              <Route path="leads/:id" element={<AdminLeadRedirect />} />
               <Route path="team" element={<TeamPage />} />
+              <Route path="team/:id" element={<AgentPage />} />
               <Route path="imports" element={<ImportsPage />} />
               <Route
                 path="settings"

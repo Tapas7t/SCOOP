@@ -34,6 +34,7 @@ interface LeadBody {
   firstContactAt: string | null;
   lostReason: string | null;
   wonValue: number | null;
+  closedAt: string | null;
 }
 
 /** A fresh valid Indian mobile number each call. */
@@ -49,6 +50,17 @@ async function createLead(as: TestUser, body: Record<string, unknown> = {}): Pro
     .send({ name: 'Test Lead', phone: nextPhone(), ...body });
   expect(res.status).toBe(201);
   return dataOf<LeadBody>(res);
+}
+
+async function insertLead(name: string, agent?: TestUser): Promise<{ id: string }> {
+  const lead = await inTenant(tenantA, () =>
+    Lead.create({
+      name,
+      phoneE164: `+91${nextPhone()}`,
+      assignedTo: agent?.user._id ?? null,
+    }),
+  );
+  return { id: lead.id };
 }
 
 const setStatus = (as: TestUser, id: string, body: Record<string, unknown>) =>
@@ -194,6 +206,64 @@ describe('GET /leads', () => {
     const bad = await request(app).get('/api/v1/leads?status=open').set(adminA.headers);
     expect(bad.status).toBe(400);
   });
+
+  it('filters by the day a lead was closed, in the business time zone', async () => {
+    // Inserted directly: these tests stay clear of the lead-creation rate limit.
+    const lead = await insertLead('Closed Today', agentA1);
+    await setStatus(agentA1, lead.id, { status: 'contacted' });
+    await setStatus(agentA1, lead.id, { status: 'won', wonValue: 100 });
+    const day = (offset: number) =>
+      new Intl.DateTimeFormat('en-CA', { timeZone: tenantA.timezone }).format(
+        new Date(Date.now() + offset * 86_400_000),
+      );
+    const closedOn = (from: string, to: string) =>
+      request(app)
+        .get('/api/v1/leads')
+        .query({ search: 'Closed Today', dateField: 'closedAt', from, to })
+        .set(adminA.headers);
+    expect(dataOf<LeadBody[]>(await closedOn(day(0), day(0))).map((l) => l.id)).toEqual([lead.id]);
+    expect(dataOf<LeadBody[]>(await closedOn(day(-3), day(-1)))).toEqual([]);
+    // Created today too, so the creation-date filter finds it as well.
+    const created = await request(app)
+      .get('/api/v1/leads')
+      .query({ search: 'Closed Today', from: day(0), to: day(0) })
+      .set(adminA.headers);
+    expect(dataOf<LeadBody[]>(created)).toHaveLength(1);
+    const backwards = await closedOn(day(0), day(-1));
+    expect(backwards.status).toBe(400);
+    expect(errorOf(backwards).fields).toHaveProperty(['query.from']);
+  });
+
+  it('sorts by name, and puts leads without a follow-up or activity last', async () => {
+    const b = await insertLead('Sortable Bravo');
+    const a = await insertLead('Sortable Alpha');
+    const c = await insertLead('Sortable Charlie');
+    await inTenant(tenantA, async () => {
+      await Lead.updateOne(
+        { _id: c.id },
+        { $set: { nextFollowUpAt: new Date(Date.now() + 86_400_000), lastActivityAt: new Date() } },
+      );
+      await Lead.updateOne(
+        { _id: b.id },
+        { $set: { nextFollowUpAt: new Date(Date.now() + 3_600_000) } },
+      );
+    });
+    const ids = async (sort: string) =>
+      dataOf<LeadBody[]>(
+        await request(app)
+          .get('/api/v1/leads')
+          .query({ search: 'Sortable', sort })
+          .set(adminA.headers),
+      ).map((l) => l.id);
+    expect(await ids('name')).toEqual([a.id, b.id, c.id]);
+    expect(await ids('nameDesc')).toEqual([c.id, b.id, a.id]);
+    expect(await ids('followUp')).toEqual([b.id, c.id, a.id]);
+    expect(await ids('followUpLatest')).toEqual([c.id, b.id, a.id]);
+    expect((await ids('leastRecentActivity'))[0]).toBe(c.id);
+    expect((await request(app).get('/api/v1/leads?sort=random').set(adminA.headers)).status).toBe(
+      400,
+    );
+  });
 });
 
 describe('access: other businesses and other agents get 404', () => {
@@ -296,10 +366,16 @@ describe('status changes', () => {
     const lead = await createLead(adminA, { assignedTo: agentA1.id });
     await setStatus(agentA1, lead.id, { status: 'contacted' });
     await setStatus(agentA1, lead.id, { status: 'lost', lostReason: 'Other' });
+    const stored = await inTenant(tenantA, () => Lead.findById(lead.id));
+    expect(stored?.closedAt).toBeInstanceOf(Date);
     const byAgent = await setStatus(agentA1, lead.id, { status: 'contacted' });
     expect(errorOf(byAgent).code).toBe('INVALID_STATUS_TRANSITION');
     const byAdmin = await setStatus(adminA, lead.id, { status: 'contacted' });
-    expect(dataOf<LeadBody>(byAdmin)).toMatchObject({ status: 'contacted', lostReason: null });
+    expect(dataOf<LeadBody>(byAdmin)).toMatchObject({
+      status: 'contacted',
+      lostReason: null,
+      closedAt: null,
+    });
     const reopen = await inTenant(tenantA, () =>
       Activity.findOne({ leadId: lead.id, 'payload.reopened': true }),
     );

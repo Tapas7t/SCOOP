@@ -46,3 +46,23 @@ export function formatRange(range: { from: string; to: string }): string {
     );
   return range.from === range.to ? fmt(range.from) : `${fmt(range.from)} – ${fmt(range.to)}`;
 }
+
+/** "1 Dec – 17 Dec 2026" (year shown once when both ends share it). */
+export function formatRangeShort(range: { from: string; to: string }): string {
+  const d = (key: string) => new Date(`${key}T00:00:00`);
+  const sameYear = range.from.slice(0, 4) === range.to.slice(0, 4);
+  const short = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+  const long = new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  if (range.from === range.to) return long.format(d(range.from));
+  return `${(sameYear ? short : long).format(d(range.from))} – ${long.format(d(range.to))}`;
+}
+
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+export const MAX_RANGE_DAYS = 366;

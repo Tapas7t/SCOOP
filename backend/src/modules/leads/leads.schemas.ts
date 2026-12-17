@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dateKey, refineRange } from '../../utils/dateRange.js';
 import { objectIdSchema } from '../auth/auth.schemas.js';
 import { paginationQuery, phoneInput } from '../team/team.schemas.js';
 import { CONTACT_OUTCOMES, LEAD_FLAGS, LEAD_STATUSES, NOTE_MAX_LENGTH } from './lead.rules.js';
@@ -38,20 +39,39 @@ function csvEnum<T extends readonly [string, ...string[]]>(values: T) {
     .pipe(z.array(z.enum(values)).max(values.length));
 }
 
-export const LEAD_SORTS = ['newest', 'oldest', 'followUp', 'recentActivity'] as const;
+export const LEAD_SORTS = [
+  'newest',
+  'oldest',
+  'followUp',
+  'followUpLatest',
+  'recentActivity',
+  'leastRecentActivity',
+  'name',
+  'nameDesc',
+] as const;
 
-export const listLeadsQuery = z.object({
-  ...paginationQuery,
-  status: csvEnum(LEAD_STATUSES).optional(),
-  source: z.string().trim().max(60).optional(),
-  // Admins only (agents always see their own): an agent id, or 'unassigned'.
-  assignedTo: z.union([z.literal('unassigned'), objectIdSchema]).optional(),
-  flags: csvEnum(LEAD_FLAGS).optional(),
-  search: z.string().trim().max(100).optional(),
-  // "Follow-ups due": open leads with nextFollowUpAt before this instant (client sends end of today).
-  followUpDueBefore: z.iso.datetime({ offset: true }).optional(),
-  sort: z.enum(LEAD_SORTS).default('newest'),
-});
+/** Funnel stages a lead has reached (the dashboard's definitions, for drill-down). */
+export const LEAD_STAGES = ['contacted', 'qualified'] as const;
+
+export const listLeadsQuery = refineRange(
+  z.object({
+    ...paginationQuery,
+    status: csvEnum(LEAD_STATUSES).optional(),
+    source: z.string().trim().max(60).optional(),
+    // Admins only (agents always see their own): an agent id, or 'unassigned'.
+    assignedTo: z.union([z.literal('unassigned'), objectIdSchema]).optional(),
+    flags: csvEnum(LEAD_FLAGS).optional(),
+    search: z.string().trim().max(100).optional(),
+    // "Follow-ups due": open leads with nextFollowUpAt before this instant (client sends end of today).
+    followUpDueBefore: z.iso.datetime({ offset: true }).optional(),
+    sort: z.enum(LEAD_SORTS).default('newest'),
+    // Calendar days in the business time zone, on the creation or the closing date.
+    from: dateKey.optional(),
+    to: dateKey.optional(),
+    dateField: z.enum(['createdAt', 'closedAt']).default('createdAt'),
+    reached: z.enum(LEAD_STAGES).optional(),
+  }),
+);
 export type ListLeadsQuery = z.output<typeof listLeadsQuery>;
 
 export const createLeadBody = z

@@ -1,31 +1,33 @@
 import { Outlet } from 'react-router';
-import { LogoutIcon } from '../../components/icons';
 import { Logo } from '../../components/Logo';
-import { Button } from '../../components/ui/Button';
+import { Avatar } from '../../components/ui/Avatar';
+import { LogoutButton } from '../../layouts/LogoutButton';
 import { usePlatformAuth } from './platformAuthContext';
 
 export function PlatformLayout() {
   const { admin, logout } = usePlatformAuth();
   return (
     <div className="min-h-dvh">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
+      <header className="sticky top-0 z-20 border-b border-gray-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 md:px-6">
           <div className="flex items-center gap-3">
-            <Logo />
-            <span className="rounded-md bg-slate-900 px-2 py-0.5 text-xs font-medium text-white">
+            <Logo height={26} />
+            <span className="rounded-md bg-brand-900 px-2 py-0.5 text-xs font-semibold text-white">
               Platform
             </span>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden text-sm text-slate-600 sm:inline">{admin?.email}</span>
-            <Button variant="ghost" onClick={logout}>
-              <LogoutIcon />
-              Log out
-            </Button>
+          <div className="flex items-center gap-2">
+            {admin && (
+              <span className="hidden items-center gap-2 text-sm text-gray-600 sm:flex">
+                <Avatar name={admin.name || admin.email} size="sm" />
+                {admin.email}
+              </span>
+            )}
+            <LogoutButton onLogout={logout} />
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className="page-pad mx-auto max-w-6xl md:py-8">
         <Outlet />
       </main>
     </div>

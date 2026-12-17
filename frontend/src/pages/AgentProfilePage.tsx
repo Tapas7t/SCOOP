@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { LogoutIcon } from '../components/icons';
 import { Alert } from '../components/ui/Alert';
-import { Button } from '../components/ui/Button';
+import { Avatar } from '../components/ui/Avatar';
+import { PageHeader, Panel } from '../components/ui/Panel';
 import { useAuth } from '../features/auth/authContext';
 import { setMyAvailability } from '../features/team/api';
+import { LogoutButton } from '../layouts/LogoutButton';
 import { toApiError } from '../lib/api/errors';
 
 export function AgentProfilePage() {
@@ -28,26 +29,25 @@ export function AgentProfilePage() {
   };
   return (
     <section className="space-y-4">
-      <h1 className="text-xl font-semibold">Profile</h1>
-      <dl className="divide-y divide-slate-200 rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
-        {[
-          ['Name', user.name],
-          ['Email', user.email],
-          ['Business', user.tenant.name],
-        ].map(([label, value]) => (
-          <div key={label} className="flex justify-between gap-4 px-4 py-3 text-sm">
-            <dt className="text-slate-500">{label}</dt>
-            <dd className="truncate font-medium text-slate-900">{value}</dd>
+      <PageHeader title="Profile" />
+      <Panel as="div" bodyClassName="p-4 md:p-5">
+        <div className="flex items-center gap-4">
+          <Avatar name={user.name} size="lg" />
+          <div className="min-w-0">
+            <p className="truncate text-lg font-semibold text-gray-900">{user.name}</p>
+            <p className="truncate text-sm text-gray-600">{user.email}</p>
+            <p className="truncate text-sm text-gray-500">Agent · {user.tenant.name}</p>
           </div>
-        ))}
-      </dl>
-      <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+        </div>
+      </Panel>
+
+      <Panel title="Availability">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p id="availability-label" className="text-sm font-medium text-slate-900">
+            <p id="availability-label" className="text-sm font-semibold text-gray-900">
               {available ? 'Available' : 'Away'}
             </p>
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-gray-600">
               {available ? 'You receive new leads.' : 'You receive no new leads while away.'}
             </p>
           </div>
@@ -58,8 +58,8 @@ export function AgentProfilePage() {
             aria-labelledby="availability-label"
             disabled={saving}
             onClick={() => void toggle()}
-            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:opacity-60 ${
-              available ? 'bg-emerald-500' : 'bg-slate-300'
+            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${
+              available ? 'bg-status-won' : 'bg-gray-300'
             }`}
           >
             <span
@@ -74,11 +74,12 @@ export function AgentProfilePage() {
             <Alert tone="error">{error}</Alert>
           </div>
         )}
-      </div>
-      <Button variant="secondary" fullWidth onClick={() => void logout()}>
-        <LogoutIcon />
-        Log out
-      </Button>
+      </Panel>
+
+      <LogoutButton
+        onLogout={logout}
+        className="w-full justify-center border border-gray-300 bg-white"
+      />
     </section>
   );
 }

@@ -6,6 +6,7 @@ import { Types } from 'mongoose';
 import { getTenantContext } from '../../db/tenantContext.js';
 import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
+import { rangeBounds } from '../../utils/dateRange.js';
 import { normalisePhoneField } from '../../utils/phone.js';
 import type { AuthContext } from '../auth/auth.service.js';
 import { distributeLeads, noEligibleAgent } from '../distribution/distribution.service.js';
@@ -31,12 +32,18 @@ interface PersonRef {
   name: string;
 }
 
+// Leads with no date sort after those that have one, in either direction (see list()).
 const SORTS = {
   newest: { createdAt: -1, _id: -1 },
   oldest: { createdAt: 1, _id: 1 },
-  followUp: { nextFollowUpAt: 1, createdAt: -1 },
+  followUp: { _noFollowUp: 1, nextFollowUpAt: 1, createdAt: -1 },
+  followUpLatest: { _noFollowUp: 1, nextFollowUpAt: -1, createdAt: -1 },
   recentActivity: { lastActivityAt: -1, createdAt: -1 },
+  leastRecentActivity: { _noActivity: 1, lastActivityAt: 1, createdAt: 1 },
+  name: { name: 1, _id: 1 },
+  nameDesc: { name: -1, _id: -1 },
 } as const;
+const NEEDS_NULL_FLAGS = new Set(['followUp', 'followUpLatest', 'leastRecentActivity']);
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -93,6 +100,7 @@ export function leadView(lead: LeadDocument, names: Map<string, string>) {
     firstContactAt: lead.firstContactAt ?? null,
     lastActivityAt: lead.lastActivityAt ?? null,
     nextFollowUpAt: lead.nextFollowUpAt ?? null,
+    closedAt: lead.closedAt ?? null,
     flags: {
       overdue: lead.flags?.overdue ?? false,
       stale: lead.flags?.stale ?? false,
@@ -184,23 +192,67 @@ export function createLeadsService() {
       filter.nextFollowUpAt = { $ne: null, $lte: new Date(query.followUpDueBefore) };
       filter.status ??= { $in: [...OPEN_STATUSES] };
     }
+    if (query.from || query.to) {
+      const tenant = await currentTenant();
+      filter[query.dateField] = rangeBounds(tenant.timezone, query.from, query.to);
+    }
+    if (query.reached) {
+      // Same definitions as the dashboard funnel (reports.service).
+      const and = (filter.$and ??= []) as Record<string, unknown>[];
+      if (query.reached === 'contacted') {
+        and.push({
+          $or: [
+            { firstContactAt: { $ne: null } },
+            { status: { $in: ['contacted', 'qualified', 'won'] } },
+          ],
+        });
+      } else {
+        // A Lost lead counts when its history shows it was Qualified first.
+        const lostAfterQualified = await Activity.distinct('leadId', {
+          type: 'status_changed',
+          'payload.to': 'qualified',
+        });
+        and.push({
+          $or: [
+            { status: { $in: ['qualified', 'won'] } },
+            { status: 'lost', _id: { $in: lostAfterQualified } },
+          ],
+        });
+      }
+    }
     if (query.search) {
       const digits = query.search.replace(/[\s()+.-]/g, '');
       if (/^\d{3,}$/.test(digits)) {
         filter.phoneE164 = new RegExp(escapeRegex(digits));
       } else {
         const pattern = new RegExp(escapeRegex(query.search), 'i');
-        filter.$or = [{ name: pattern }, { email: pattern }, { city: pattern }];
+        const and = (filter.$and ??= []) as Record<string, unknown>[];
+        and.push({ $or: [{ name: pattern }, { email: pattern }, { city: pattern }] });
       }
     }
 
-    const [total, leads] = await Promise.all([
-      Lead.countDocuments(filter),
-      Lead.find(filter)
-        .sort(SORTS[query.sort])
-        .skip((query.page - 1) * query.limit)
-        .limit(query.limit),
-    ]);
+    const skip = (query.page - 1) * query.limit;
+    const pageOf = async (): Promise<LeadDocument[]> => {
+      if (!NEEDS_NULL_FLAGS.has(query.sort)) {
+        return Lead.find(filter).sort(SORTS[query.sort]).skip(skip).limit(query.limit);
+      }
+      // MongoDB sorts null before any date; flag the missing ones so they go last instead.
+      const raw = await Lead.aggregate<Record<string, unknown>>([
+        { $match: filter },
+        {
+          $addFields: {
+            _noFollowUp: { $eq: [{ $ifNull: ['$nextFollowUpAt', null] }, null] },
+            _noActivity: { $eq: [{ $ifNull: ['$lastActivityAt', null] }, null] },
+          },
+        },
+        { $sort: SORTS[query.sort] },
+        { $skip: skip },
+        { $limit: query.limit },
+        { $project: { _noFollowUp: 0, _noActivity: 0 } },
+      ]);
+      return raw.map((doc) => Lead.hydrate(doc));
+    };
+    const [total, leads] = await Promise.all([Lead.countDocuments(filter), pageOf()]);
     const names = await namesOf(leads.map((l) => l.assignedTo));
     return {
       data: leads.map((lead) => leadView(lead, names)),
@@ -356,6 +408,7 @@ export function createLeadsService() {
           status: to,
           lostReason,
           wonValue: to === 'won' ? (input.wonValue ?? null) : null,
+          closedAt: to === 'won' || to === 'lost' ? now : null,
           lastActivityAt: now,
           ...(lead.firstContactAt ? {} : to === 'contacted' ? { firstContactAt: now } : {}),
         },
