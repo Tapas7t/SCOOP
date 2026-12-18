@@ -182,7 +182,7 @@ export function SummaryStrip({
               return (
                 <div
                   key={item.label}
-                  className="px-4 py-4 shadow-[inset_-1px_0_0_var(--color-gray-100),inset_0_-1px_0_var(--color-gray-100)] md:px-5"
+                  className="px-6 py-5 shadow-[inset_-1px_0_0_var(--color-gray-100),inset_0_-1px_0_var(--color-gray-100)]"
                 >
                   <dt className="flex items-center gap-1.5 text-sm font-medium text-gray-500">
                     {item.accent && (
@@ -222,6 +222,15 @@ const STAGE_LABEL = {
 } as const;
 
 /** The funnel and where the leads are now, in one panel. */
+/** Count colour inside each status segment: 4.5:1 or better on that status colour. */
+const SEGMENT_TEXT: Record<LeadStatus, string> = {
+  new: 'text-white',
+  contacted: 'text-gray-950',
+  qualified: 'text-white',
+  won: 'text-gray-950',
+  lost: 'text-white',
+};
+
 export function PipelinePanel({
   data,
   range,
@@ -292,21 +301,28 @@ export function PipelinePanel({
             })}
           </ol>
 
-          <div className="border-t border-gray-100 pt-5">
+          <div className="border-t border-gray-100 pt-4">
             <h3 className="text-sm font-semibold text-gray-900">Where they are now</h3>
-            <div
-              className="mt-3 flex h-3 overflow-hidden rounded-full bg-gray-100"
-              aria-hidden="true"
-            >
-              {STATUS_ORDER.map((s) =>
-                data.byStatus[s] === 0 ? null : (
-                  <span
+            {/* Each segment links to its leads and shows its count when it fits. Mouse
+                shortcut only: keyboard and screen-reader users get the same links in the legend. */}
+            <div className="mt-3 flex h-8 gap-0.5 overflow-hidden rounded-lg" aria-hidden="true">
+              {STATUS_ORDER.map((s) => {
+                const count = data.byStatus[s];
+                if (count === 0) return null;
+                const share = (count / Math.max(total, 1)) * 100;
+                return (
+                  <Link
                     key={s}
-                    className={STATUS_CLASS[s].solid}
-                    style={{ width: `${String((data.byStatus[s] / Math.max(total, 1)) * 100)}%` }}
-                  />
-                ),
-              )}
+                    to={withAgent({ status: s })}
+                    tabIndex={-1}
+                    title={`${STATUS_LABEL[s]} now: ${num(count)}`}
+                    className={`flex min-w-1.5 items-center justify-center text-xs font-semibold tabular-nums transition-opacity duration-150 hover:opacity-80 ${STATUS_CLASS[s].solid} ${SEGMENT_TEXT[s]}`}
+                    style={{ width: `${String(share)}%` }}
+                  >
+                    {share >= 7 ? num(count) : null}
+                  </Link>
+                );
+              })}
             </div>
             <ul aria-label="By status now" className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
               {STATUS_ORDER.map((s: LeadStatus) => (
@@ -338,14 +354,14 @@ export function ReportSkeleton() {
       <div className="@container">
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-gray-200 bg-gray-100 @lg:grid-cols-3 @5xl:grid-cols-6">
           {Array.from({ length: 6 }, (_, i) => (
-            <div key={i} className="space-y-2 bg-white p-5">
+            <div key={i} className="space-y-2 bg-white px-6 py-5">
               <Skeleton className="h-3.5 w-16" />
               <Skeleton className="h-8 w-20" />
             </div>
           ))}
         </div>
       </div>
-      <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-5">
+      <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-6">
         {Array.from({ length: 4 }, (_, i) => (
           <Skeleton key={i} className="h-7" />
         ))}

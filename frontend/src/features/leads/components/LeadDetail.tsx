@@ -349,7 +349,7 @@ export function LeadDetail({
             Edit
           </Button>
         }
-        bodyClassName="px-4 py-1 md:px-5"
+        bodyClassName="px-6 pb-3"
       >
         <dl className="divide-y divide-gray-100">
           {phone && <Detail label="Phone">{formatPhone(phone)}</Detail>}

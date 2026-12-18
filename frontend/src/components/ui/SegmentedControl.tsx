@@ -1,12 +1,9 @@
 import type { ReactNode } from 'react';
+import { PILL_TRACK, pillOption } from './pill';
 
 export function SegmentedControl({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div
-      role="group"
-      aria-label={label}
-      className="inline-flex max-w-full overflow-x-auto rounded-lg border border-gray-200 bg-white p-0.5"
-    >
+    <div role="group" aria-label={label} className={PILL_TRACK}>
       {children}
     </div>
   );
@@ -30,9 +27,7 @@ export function Segment({
       type="button"
       aria-pressed={pressed}
       onClick={onClick}
-      className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-3 text-sm font-semibold whitespace-nowrap transition-colors ${
-        pressed ? 'bg-brand-600 text-white' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-      }`}
+      className={pillOption(pressed)}
       {...rest}
     >
       {children}

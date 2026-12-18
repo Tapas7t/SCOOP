@@ -48,7 +48,7 @@ function SignedInAsSomeoneElse({
       title="You're already signed in"
       subtitle="This invite is for someone joining the team."
     >
-      <div className="flex items-center gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+      <div className="flex items-center gap-3">
         <Avatar name={name} size="md" />
         <div className="min-w-0 text-sm">
           <p className="font-semibold text-gray-900">{name}</p>

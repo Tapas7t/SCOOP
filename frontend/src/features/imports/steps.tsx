@@ -210,8 +210,8 @@ export function PreviewStep({ job, mapping }: { job: ImportJob; mapping: ImportM
         The first {job.preview.length} of {job.totalRows.toLocaleString('en-IN')} rows, as they will
         be imported. Phones are converted to international format when saved.
       </p>
-      <div className="overflow-x-auto rounded-xl bg-white border border-gray-200 shadow-panel">
-        <table className="w-full min-w-[640px] text-left text-sm">
+      <div className="-mx-6 overflow-x-auto border-y border-gray-100">
+        <table className="w-full min-w-[640px] text-left text-sm [&_td:first-child]:pl-6 [&_th:first-child]:pl-6">
           <thead className="bg-gray-50 text-xs font-medium text-gray-500">
             <tr>
               <th className="px-3 py-2">Row</th>

@@ -1,4 +1,5 @@
 import { type ComponentType, useRef } from 'react';
+import { PILL_TRACK, pillOption } from './pill';
 
 /** Pill tabs with arrow-key movement. The caller renders the panel. */
 export function Tabs<T extends string>({
@@ -29,11 +30,7 @@ export function Tabs<T extends string>({
     refs.current[next]?.focus();
   };
   return (
-    <div
-      role="tablist"
-      aria-label={label}
-      className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:px-0"
-    >
+    <div role="tablist" aria-label={label} className={PILL_TRACK}>
       {tabs.map((t, i) => {
         const selected = t.id === value;
         const TabIcon = t.icon;
@@ -55,13 +52,9 @@ export function Tabs<T extends string>({
               if (e.key === 'ArrowRight') move(i + 1);
               if (e.key === 'ArrowLeft') move(i - 1);
             }}
-            className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3.5 text-sm sm:px-4 font-semibold transition-colors ${
-              selected
-                ? 'bg-brand-600 text-white'
-                : 'border border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50'
-            }`}
+            className={pillOption(selected)}
           >
-            {TabIcon && <TabIcon className="size-4 shrink-0" />}
+            {TabIcon && <TabIcon className="hidden size-4 shrink-0 sm:block" />}
             {t.shortLabel ? (
               <>
                 <span className="sm:hidden">{t.shortLabel}</span>

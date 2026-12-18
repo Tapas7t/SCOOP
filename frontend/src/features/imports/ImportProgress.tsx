@@ -23,7 +23,7 @@ function Stat({
     red: 'text-red-700',
   };
   return (
-    <div className="rounded-xl bg-gray-50 p-3">
+    <div className="border-l border-gray-100 py-1 pl-4">
       <dt className="text-xs text-gray-500">{label}</dt>
       <dd className={`text-xl font-semibold ${colors[tone]}`}>{value.toLocaleString('en-IN')}</dd>
     </div>
@@ -102,7 +102,7 @@ export function ImportProgress({ job, onNew }: { job: ImportJob; onNew: () => vo
       )}
 
       {job.status !== 'uploaded' && job.status !== 'expired' && (
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-y-4 sm:grid-cols-4">
           <Stat label="Rows read" value={c.processed} />
           <Stat label="Created" value={c.created} tone="green" />
           <Stat label="Updated" value={c.updated} />

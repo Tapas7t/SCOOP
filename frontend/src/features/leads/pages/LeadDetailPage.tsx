@@ -24,7 +24,7 @@ export function LeadDetailPage({
 
   if (lead.isPending) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Panel>
           <SkeletonBlock label="Loading lead" rows={5} />
         </Panel>
@@ -34,7 +34,7 @@ export function LeadDetailPage({
   if (lead.isError) {
     const notFound = toApiError(lead.error).status === 404;
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Panel>
           {notFound ? (
             <div role="alert" className="py-8 text-center">
@@ -50,7 +50,7 @@ export function LeadDetailPage({
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="mx-auto max-w-2xl space-y-6">
       <LeadTitle lead={lead.data} currency={currency} />
       <LeadDetail
         lead={lead.data}

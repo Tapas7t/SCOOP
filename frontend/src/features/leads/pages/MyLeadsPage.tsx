@@ -111,7 +111,7 @@ export function MyLeadsPage({ defaultTab = 'new' }: { defaultTab?: Tab }) {
   const total = leads.data?.pages[0]?.pagination.total ?? 0;
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-6">
       <PageHeader
         title={defaultTab === 'due' ? 'Follow-ups' : 'My leads'}
         actions={

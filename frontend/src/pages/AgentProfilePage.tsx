@@ -30,9 +30,9 @@ export function AgentProfilePage() {
     }
   };
   return (
-    <section className="space-y-4">
+    <section className="space-y-6">
       <PageHeader title="Profile" />
-      <Panel as="div" bodyClassName="p-4 md:p-5">
+      <Panel as="div">
         <div className="flex items-center gap-4">
           <Avatar name={user.name} size="lg" />
           <div className="min-w-0">

@@ -29,7 +29,7 @@ export function SettingsPage() {
   const tab: Tab = TABS.some((t) => t.id === requested) ? (requested as Tab) : 'general';
   const data = settings.data;
   return (
-    <section className="space-y-5">
+    <section className="space-y-6">
       <PageHeader title="Settings" description="How your business and team work in Scoop." />
       <Tabs
         label="Settings sections"

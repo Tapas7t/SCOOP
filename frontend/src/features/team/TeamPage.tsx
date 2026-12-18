@@ -29,7 +29,7 @@ export function TeamPage() {
   const team = useTeam({ page, limit: 20 });
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-6">
       <PageHeader
         title="Team"
         description="Invite agents and admins, and manage access."
@@ -58,7 +58,7 @@ export function TeamPage() {
       ) : (
         <>
           <div className="overflow-hidden rounded-xl bg-white border border-gray-200 shadow-panel">
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-left text-sm md:[&_td:first-child]:pl-6 md:[&_td:last-child]:pr-6 md:[&_th:first-child]:pl-6 md:[&_th:last-child]:pr-6">
               <thead className="hidden border-b border-gray-100 bg-gray-50/70 text-xs font-medium text-gray-500 md:table-header-group">
                 <tr>
                   <th className="px-4 py-3">Member</th>

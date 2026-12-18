@@ -137,7 +137,7 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
     <section className="space-y-3">
       <h2 className="text-base font-semibold text-gray-900">Past imports</h2>
       <div className="overflow-x-auto rounded-xl bg-white border border-gray-200 shadow-panel">
-        <table className="w-full min-w-[640px] text-left text-sm">
+        <table className="w-full min-w-[640px] text-left text-sm [&_td:first-child]:pl-6 [&_th:first-child]:pl-6">
           <thead className="bg-gray-50 text-xs font-medium text-gray-500">
             <tr>
               <th className="px-4 py-3">File</th>
@@ -260,7 +260,7 @@ export function ImportsPage() {
   return (
     <section className="space-y-6">
       <PageHeader title="Imports" description="Upload a CSV of leads, check it, then import." />
-      <div className="space-y-5 rounded-xl bg-white p-4 border border-gray-200 shadow-panel sm:p-6">
+      <div className="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-panel">
         {body}
       </div>
       <History onOpen={open} />

@@ -17,7 +17,7 @@ interface Row {
 function BarList({ rows, label, tone }: { rows: Row[]; label: string; tone: string }) {
   const max = Math.max(...rows.map((r) => r.value), 1);
   return (
-    <ul className="space-y-1" aria-label={label}>
+    <ul className="-mx-2 space-y-1" aria-label={label}>
       {rows.map((r) => (
         <li key={r.key}>
           <Link

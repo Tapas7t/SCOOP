@@ -9,6 +9,7 @@ import {
 import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon } from '../icons';
 import { Button } from './Button';
 import { useDismiss } from './useDismiss';
+import { pillOption } from './pill';
 
 export interface DateRange {
   from: string;
@@ -200,11 +201,7 @@ export function DateRangePicker({
         }}
         className={
           segment
-            ? `inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-3 text-sm font-semibold whitespace-nowrap transition-colors ${
-                segment.pressed
-                  ? 'bg-brand-600 text-white'
-                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-              }`
+            ? pillOption(segment.pressed)
             : 'flex min-h-10 w-full items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-left text-sm text-gray-900 hover:border-gray-400'
         }
       >

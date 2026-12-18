@@ -10,6 +10,7 @@ import { TextField } from '../../components/ui/TextField';
 import { toApiError } from '../../lib/api/errors';
 import { applyServerFieldErrors } from '../../lib/forms';
 import { type RuleSettings, useUpdateSettings } from './api';
+import { pillOption } from '../../components/ui/pill';
 
 // Monday first, the way a working week reads.
 const DAYS = [
@@ -149,10 +150,8 @@ export function RulesPanel({ rules, timezone }: { rules: RuleSettings; timezone:
                           on ? field.value.filter((x) => x !== d.value) : [...field.value, d.value],
                         );
                       }}
-                      className={`min-h-10 min-w-12 rounded-lg border px-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
-                        on
-                          ? 'border-brand-600 bg-brand-600 text-white'
-                          : 'border-gray-300 bg-white text-gray-600 hover:border-brand-300'
+                      className={`min-w-12 justify-center border ${pillOption(on)} ${
+                        on ? 'border-brand-600' : 'border-gray-200'
                       }`}
                     >
                       {d.short}
@@ -181,7 +180,7 @@ export function RulesPanel({ rules, timezone }: { rules: RuleSettings; timezone:
           </div>
         </fieldset>
 
-        <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+        <div className="border-t border-gray-100 pt-4">
           <div className="flex items-center justify-between gap-4">
             <div>
               <p id="auto-reassign-label" className="text-sm font-semibold text-gray-900">

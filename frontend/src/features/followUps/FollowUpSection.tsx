@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ClockIcon } from '../../components/icons';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
+import { Panel } from '../../components/ui/Panel';
 import { Dialog } from '../../components/ui/Dialog';
 import { TextAreaField } from '../../components/ui/TextAreaField';
 import { TextField } from '../../components/ui/TextField';
@@ -120,13 +121,14 @@ export function FollowUpSection({ leadId, isOpenLead }: { leadId: string; isOpen
   };
 
   return (
-    <section className="space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-panel md:p-5">
-      <h2 className="text-base font-semibold text-gray-900">Follow-up</h2>
-      {error && <Alert tone="error">{error}</Alert>}
+    <Panel title="Follow-up">
+      {error && (
+        <div className="mb-3">
+          <Alert tone="error">{error}</Alert>
+        </div>
+      )}
       {current ? (
-        <div
-          className={`flex items-start gap-3 rounded-xl p-3 ${current.overdue ? 'bg-red-50 ring-1 ring-red-200' : 'bg-gray-50'}`}
-        >
+        <div className="flex items-start gap-3">
           <ClockIcon
             className={`mt-0.5 size-5 shrink-0 ${current.overdue ? 'text-red-600' : 'text-gray-500'}`}
           />
@@ -183,6 +185,6 @@ export function FollowUpSection({ leadId, isOpenLead }: { leadId: string; isOpen
           }}
         />
       )}
-    </section>
+    </Panel>
   );
 }

@@ -116,7 +116,7 @@ export function NotificationsPage() {
   };
 
   return (
-    <section aria-labelledby="notifications-title" className="space-y-5">
+    <section aria-labelledby="notifications-title" className="space-y-6">
       <PageHeader
         title={<span id="notifications-title">Notifications</span>}
         description={

@@ -244,7 +244,7 @@ export function AdminLeadsPage() {
     filters.source && !sources.includes(filters.source) ? [...sources, filters.source] : sources;
 
   return (
-    <section className="space-y-5">
+    <section className="space-y-6">
       <PageHeader
         title="Leads"
         description={
@@ -288,7 +288,7 @@ export function AdminLeadsPage() {
         {VIEW_HINT[view] && <p className="text-sm text-gray-600">{VIEW_HINT[view]}</p>}
       </div>
 
-      <Panel bodyClassName="p-3 md:p-4" as="div">
+      <Panel as="div">
         <div className="flex gap-2">
           <div className="relative flex-1">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-gray-500" />

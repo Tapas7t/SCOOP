@@ -1,6 +1,5 @@
 import { Link } from 'react-router';
 import { CheckCircleIcon } from '../../components/icons';
-import { Panel } from '../../components/ui/Panel';
 import type { ReportSummary } from './api';
 
 const ITEMS = [
@@ -27,30 +26,39 @@ const ITEMS = [
   },
 ] as const;
 
-/** Leads to act on now (not limited to the date range), each a link to the filtered list. */
+/**
+ * Leads to act on now (not limited to the date range). One panel: title on the left, then the
+ * three counts as plain columns split by hairlines (like the summary strip), each a link to the
+ * filtered list. Stacks to rows on phones.
+ */
 export function AttentionPanel({ attention }: { attention: ReportSummary['attention'] }) {
   const total = attention.overdue + attention.stale + attention.needsAssignment;
   return (
-    <Panel title="Needs attention" description="Right now, across all dates.">
+    <section
+      aria-labelledby="attention-title"
+      className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-panel lg:flex"
+    >
+      <div className="px-6 pt-6 lg:w-64 lg:shrink-0 lg:pb-6">
+        <h2 id="attention-title" className="text-base font-semibold text-gray-900">
+          Needs attention
+        </h2>
+        <p className="mt-1 text-sm text-gray-500">Right now, across all dates.</p>
+      </div>
       {total === 0 ? (
-        <p className="flex items-center gap-2 text-sm text-gray-600">
+        <p className="flex items-center gap-2 px-6 pt-4 pb-6 text-sm text-gray-600 lg:flex-1 lg:border-l lg:border-gray-100 lg:pt-6">
           <CheckCircleIcon className="size-5 text-status-won" />
           All caught up: every lead is on time and has an agent.
         </p>
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-3">
+        <ul className="mt-4 grid border-t border-gray-100 max-sm:divide-y max-sm:divide-gray-100 sm:grid-cols-3 lg:mt-0 lg:flex-1 lg:border-t-0">
           {ITEMS.map((item) => {
             const count = attention[item.key];
             return (
-              <li key={item.key}>
+              <li key={item.key} className="border-gray-100 sm:not-first:border-l lg:border-l">
                 <Link
                   to={item.href}
                   aria-label={`${String(count)} ${item.label.toLowerCase()}: show these leads`}
-                  className={`group flex h-full items-center gap-3 rounded-lg border p-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
-                    count > 0
-                      ? 'border-gray-200 bg-white hover:border-brand-300 hover:bg-brand-50/40'
-                      : 'border-dashed border-gray-200 bg-gray-50 text-gray-500'
-                  }`}
+                  className="flex h-full items-center gap-3 px-6 py-4 transition-colors duration-150 hover:bg-brand-50/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-600 lg:py-6"
                 >
                   <span
                     className={`text-3xl font-bold tabular-nums ${count > 0 ? 'text-gray-900' : 'text-gray-400'}`}
@@ -58,7 +66,9 @@ export function AttentionPanel({ attention }: { attention: ReportSummary['attent
                     {count.toLocaleString('en-IN')}
                   </span>
                   <span className="min-w-0">
-                    <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-900">
+                    <span
+                      className={`flex items-center gap-1.5 text-sm font-semibold ${count > 0 ? 'text-gray-900' : 'text-gray-500'}`}
+                    >
                       <span aria-hidden="true" className={`size-2 rounded-full ${item.dot}`} />
                       {item.label}
                     </span>
@@ -70,6 +80,6 @@ export function AttentionPanel({ attention }: { attention: ReportSummary['attent
           })}
         </ul>
       )}
-    </Panel>
+    </section>
   );
 }

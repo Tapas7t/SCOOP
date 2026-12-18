@@ -39,7 +39,7 @@ function Header({ member, cap }: { member: TeamMember; cap: number | null }) {
   const [editing, setEditing] = useState(false);
   const [deactivating, setDeactivating] = useState(false);
   return (
-    <SpotlightPanel className="p-4 md:p-6">
+    <SpotlightPanel className="p-6">
       <div className="flex flex-col gap-5 md:flex-row md:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-4">
           <Avatar name={member.name} size="lg" />
@@ -158,7 +158,7 @@ function Stats({
   const currency = state.status === 'authenticated' ? state.user.tenant.currency : 'INR';
   const report = useReportSummary(range, member.id);
   return (
-    <section aria-labelledby="agent-stats" className="space-y-4">
+    <section aria-labelledby="agent-stats" className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="agent-stats" className="text-xl font-semibold text-gray-900">
@@ -179,7 +179,7 @@ function Stats({
           <ReportSkeleton />
         )
       ) : (
-        <div className={`space-y-4 ${report.isPlaceholderData ? 'opacity-60' : ''}`}>
+        <div className={`space-y-6 ${report.isPlaceholderData ? 'opacity-60' : ''}`}>
           <SummaryStrip data={report.data} range={range} currency={currency} agent={member.id} />
           <PipelinePanel data={report.data} range={range} agent={member.id} />
           <Breakdowns data={report.data} range={range} agent={member.id} />
@@ -209,7 +209,7 @@ function TheirLeads({ member }: { member: TeamMember }) {
       bodyClassName=""
     >
       {leads.isPending ? (
-        <div className="p-4">
+        <div className="px-6 pb-6">
           <SkeletonBlock label="Loading their leads" rows={5} />
         </div>
       ) : leads.isError ? (
@@ -232,7 +232,7 @@ function TheirLeads({ member }: { member: TeamMember }) {
             }}
           />
           {data.pagination.totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-sm">
+            <div className="flex items-center justify-between border-t border-gray-100 px-6 py-3 text-sm">
               <Button
                 variant="secondary"
                 size="sm"
@@ -329,7 +329,7 @@ export function AgentPage() {
   const cap = settings.data?.openLeadCap ?? null;
 
   const notOnTeam = (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <Panel>
         <p role="alert" className="py-8 text-center text-sm text-gray-600">
           This person isn't on your team.
@@ -340,7 +340,7 @@ export function AgentPage() {
   if (!/^[0-9a-f]{24}$/i.test(id)) return notOnTeam;
   if (member.isPending) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Panel>
           <SkeletonBlock label="Loading team member" rows={2} />
         </Panel>
@@ -350,7 +350,7 @@ export function AgentPage() {
   }
   if (member.isError) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Panel>
           {toApiError(member.error).status === 404 ? (
             <p role="alert" className="py-8 text-center text-sm text-gray-600">

@@ -151,7 +151,7 @@ function AgentsPanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
             {agents.map((a) => {
               const c = cells(a);
               return (
-                <li key={a.agentId ?? 'unassigned'} className="space-y-2 px-4 py-3">
+                <li key={a.agentId ?? 'unassigned'} className="space-y-2 px-6 py-3">
                   <div className="flex items-center justify-between gap-3">
                     <AgentName agent={a} />
                     {c.conversion}

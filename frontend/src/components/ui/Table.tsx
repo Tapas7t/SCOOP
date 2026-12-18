@@ -18,8 +18,10 @@ export function TableShell({
   );
 }
 
-export const TH = 'px-4 py-2.5 text-xs font-semibold text-gray-500 whitespace-nowrap';
-export const TD = 'px-4 py-3 align-middle';
+// First and last cells sit 24 px in, lining up with panel headers.
+export const TH =
+  'px-4 py-2.5 text-xs font-semibold text-gray-500 whitespace-nowrap first:pl-6 last:pr-6';
+export const TD = 'px-4 py-3 align-middle first:pl-6 last:pr-6';
 
 /** A column header that sorts; `active` says which way it sorts now. */
 export function SortableTh({
