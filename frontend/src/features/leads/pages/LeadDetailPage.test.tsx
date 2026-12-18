@@ -212,4 +212,42 @@ describe('editing and deleting notes', () => {
       within(await noteItem('Old note')).getByRole('button', { name: 'Delete this note' }),
     ).toBeInTheDocument();
   });
+
+  it("uses the business's own name for the amount (SET-6)", async () => {
+    const lead = makeLead({ status: 'contacted' });
+    const { user } = renderPage({
+      ui: <LeadDetailPage listPath="/agent" detailBasePath="/agent/leads" />,
+      path: '/agent/leads/:id',
+      url: `/agent/leads/${lead.id}`,
+      role: 'agent',
+      tenant: { dealValue: { enabled: true, label: 'Course fee' } },
+      handler: (call) => (call.url === `/leads/${lead.id}/activities` ? emptyTimeline : ok(lead)),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Mark won' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark as won' });
+    expect(within(dialog).getByLabelText('Course fee (INR)')).toBeInTheDocument();
+  });
+
+  it('closes as won without an amount when the business turned amounts off', async () => {
+    const lead = makeLead({ status: 'contacted' });
+    const { calls, user } = renderPage({
+      ui: <LeadDetailPage listPath="/agent" detailBasePath="/agent/leads" />,
+      path: '/agent/leads/:id',
+      url: `/agent/leads/${lead.id}`,
+      role: 'agent',
+      tenant: { dealValue: { enabled: false, label: 'Deal value' } },
+      handler: (call) => {
+        if (call.url === `/leads/${lead.id}/activities`) return emptyTimeline;
+        if (call.method === 'POST') return ok({ lead });
+        return ok(lead);
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Mark won' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark as won' });
+    expect(within(dialog).queryByLabelText(/Deal value/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Mark won' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ status: 'won' });
+    });
+  });
 });

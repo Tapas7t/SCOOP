@@ -8,6 +8,14 @@ import { type AuthConfig, REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH } from './aut
 import {
   type AcceptInviteBody,
   acceptInviteBody,
+  type ChangePasswordBody,
+  changePasswordBody,
+  type ResendVerificationBody,
+  resendVerificationBody,
+  type SignupBody,
+  signupBody,
+  type VerifyEmailBody,
+  verifyEmailBody,
   type ForgotPasswordBody,
   forgotPasswordBody,
   type InvitePreviewBody,
@@ -20,6 +28,10 @@ import {
   resetPasswordBody,
 } from './auth.schemas.js';
 import type { AuthService } from './auth.service.js';
+import type { SignupService } from './signup.service.js';
+import { signupRateLimiter } from '../../middleware/security.js';
+import { getSignupMode } from '../platform/platformSettings.model.js';
+import { INDUSTRIES, INDUSTRY_PRESETS } from '../tenants/industries.js';
 
 const FORGOT_PASSWORD_MESSAGE =
   'If an account exists for that email, we have sent a link to reset the password.';
@@ -39,9 +51,20 @@ function readRefreshCookie(req: Request): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-export function createAuthRouter(deps: { auth: AuthService; config: AuthConfig }): Router {
-  const { auth, config } = deps;
+const SIGNUP_MESSAGE =
+  'Check your email: we sent a link to confirm your address. It expires in 24 hours.';
+const RESEND_MESSAGE =
+  'If that email is waiting to be confirmed, we have sent a new link. It expires in 24 hours.';
+
+export function createAuthRouter(deps: {
+  auth: AuthService;
+  signup: SignupService;
+  config: AuthConfig;
+  signupsPerHour?: number | undefined;
+}): Router {
+  const { auth, signup, config } = deps;
   const router = Router();
+  const signupLimit = signupRateLimiter(deps.signupsPerHour);
 
   const setRefreshCookie = (res: Response, token: string) => {
     res.cookie(REFRESH_COOKIE_NAME, token, {
@@ -54,8 +77,8 @@ export function createAuthRouter(deps: { auth: AuthService; config: AuthConfig }
   };
 
   router.post('/login', validate({ body: loginBody }), async (req, res) => {
-    const { email, password } = req.body as LoginBody;
-    const result = await auth.login(email, password, requestMeta(req));
+    const { identifier, password } = req.body as LoginBody;
+    const result = await auth.login(identifier, password, requestMeta(req));
     setRefreshCookie(res, result.refreshToken);
     res.status(200).json({
       success: true,
@@ -124,8 +147,65 @@ export function createAuthRouter(deps: { auth: AuthService; config: AuthConfig }
     });
   });
 
+  // ── Business signup (AUTH-10) ──────────────────────────────────────────
+  // What the signup page needs before the form: whether signups are open, and the industries.
+  router.get('/signup-options', async (_req, res) => {
+    const mode = await getSignupMode();
+    res.status(200).json({
+      success: true,
+      data: {
+        open: mode !== 'closed',
+        needsApproval: mode === 'approval',
+        industries: INDUSTRIES.map((value) => ({
+          value,
+          label: INDUSTRY_PRESETS[value].label,
+          dealValueLabel: INDUSTRY_PRESETS[value].dealValueLabel,
+        })),
+      },
+    });
+  });
+
+  router.post('/signup', signupLimit, validate({ body: signupBody }), async (req, res) => {
+    await signup.signup(req.body as SignupBody);
+    res.status(202).json({ success: true, data: { message: SIGNUP_MESSAGE } });
+  });
+
+  router.post('/verify-email', validate({ body: verifyEmailBody }), async (req, res) => {
+    const { token } = req.body as VerifyEmailBody;
+    res.status(200).json({ success: true, data: await signup.verifyEmail(token) });
+  });
+
+  router.post(
+    '/resend-verification',
+    signupLimit,
+    validate({ body: resendVerificationBody }),
+    (req, res) => {
+      const { email } = req.body as ResendVerificationBody;
+      // Not awaited: the response must not depend on (or take longer for) a real signup.
+      signup.resendVerification(email).catch((error: unknown) => {
+        logger.error('Resend verification failed', {
+          requestId: req.id,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+      });
+      res.status(200).json({ success: true, data: { message: RESEND_MESSAGE } });
+    },
+  );
+
   // ── Signed-in routes ───────────────────────────────────────────────────
   const signedIn = [requireAuth(config.accessTokenSecret), tenantContext()];
+
+  // TEAM-6: also the one thing a member with a temporary password can do (tenantContext).
+  router.post(
+    '/change-password',
+    ...signedIn,
+    validate({ body: changePasswordBody }),
+    async (req, res) => {
+      const { currentPassword, newPassword } = req.body as ChangePasswordBody;
+      await auth.changePassword(getAuth(req), currentPassword, newPassword, requestMeta(req).ip);
+      res.status(200).json({ success: true, data: { message: 'Password changed' } });
+    },
+  );
 
   router.get('/sessions', ...signedIn, async (req, res) => {
     const sessions = await auth.listSessions(getAuth(req));

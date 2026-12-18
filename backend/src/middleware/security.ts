@@ -37,9 +37,21 @@ export function authRateLimiter(limit = 10) {
   return perMinuteLimiter(limit);
 }
 
+/**
+ * Business signup and its resend-link route (PRD AUTH-10): 5 per hour per IP, on top of the
+ * auth limit. Every request counts: the responses are the same whether anything happened.
+ */
+export function signupRateLimiter(limit = 5) {
+  return windowLimiter(limit, 3_600_000);
+}
+
 function perMinuteLimiter(limit: number) {
+  return windowLimiter(limit, 60_000);
+}
+
+function windowLimiter(limit: number, windowMs: number) {
   return rateLimit({
-    windowMs: 60_000,
+    windowMs,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,

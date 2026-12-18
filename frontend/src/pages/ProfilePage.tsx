@@ -21,6 +21,7 @@ import { Spinner } from '../components/ui/Spinner';
 import { Switch } from '../components/ui/Switch';
 import { TextField } from '../components/ui/TextField';
 import { useToast } from '../components/ui/toastContext';
+import { ChangePasswordForm } from '../features/auth/ChangePasswordForm';
 import { useAuth } from '../features/auth/authContext';
 import type { CurrentUser } from '../features/auth/types';
 import {
@@ -181,7 +182,7 @@ function Identity({ user }: { user: CurrentUser }) {
             )}
           </div>
           <p className="mt-1 truncate text-sm text-gray-600">
-            {user.email} · {user.tenant.name}
+            {user.email ?? user.phone} · {user.tenant.name}
           </p>
         </div>
       </div>
@@ -198,7 +199,11 @@ function Details({ user }: { user: CurrentUser }) {
       value: user.phone ?? <span className="text-gray-500">Not added</span>,
       icon: <PhoneIcon />,
     },
-    { label: 'Email', value: user.email, icon: <MailIcon /> },
+    {
+      label: 'Email',
+      value: user.email ?? <span className="text-gray-500">Not added</span>,
+      icon: <MailIcon />,
+    },
     { label: 'Business', value: user.tenant.name, icon: <BuildingIcon /> },
     { label: 'Time zone', value: user.tenant.timezone, icon: <ClockIcon /> },
   ];
@@ -391,13 +396,16 @@ function Security({ user }: { user: CurrentUser }) {
   );
 }
 
-function PasswordRow({ email }: { email: string }) {
+function PasswordRow({ email }: { email: string | null }) {
+  const toast = useToast();
+  const [changing, setChanging] = useState(false);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const send = async () => {
     setSending(true);
     setError(null);
+    if (email === null) return;
     try {
       setSent(await emailMeResetLink(email));
     } catch (err) {
@@ -413,13 +421,43 @@ function PasswordRow({ email }: { email: string }) {
           <KeyIcon className="mt-0.5 size-5 shrink-0 text-gray-400" />
           <div>
             <p className="text-sm font-semibold text-gray-900">Password</p>
-            <p className="text-sm text-gray-600">We'll email you a link to set a new one.</p>
+            <p className="text-sm text-gray-600">
+              Change it here, or get an email link if you've forgotten it.
+            </p>
           </div>
         </div>
-        <Button variant="secondary" size="sm" loading={sending} onClick={() => void send()}>
-          Email me a reset link
-        </Button>
+        {!changing && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setChanging(true);
+              }}
+            >
+              Change password
+            </Button>
+            {email !== null && (
+              <Button variant="ghost" size="sm" loading={sending} onClick={() => void send()}>
+                Email me a reset link
+              </Button>
+            )}
+          </div>
+        )}
       </div>
+      {changing && (
+        <div className="mt-4 max-w-sm">
+          <ChangePasswordForm
+            onCancel={() => {
+              setChanging(false);
+            }}
+            onDone={() => {
+              setChanging(false);
+              toast({ title: 'Password changed. Other devices are signed out.' });
+            }}
+          />
+        </div>
+      )}
       {sent && (
         <div className="mt-3">
           <Alert tone="success">{sent}</Alert>

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { hashPassword } from '../modules/auth/password.js';
 import { Session } from '../modules/auth/session.model.js';
 import { FollowUp } from '../modules/followUps/followUp.model.js';
 import { Import } from '../modules/imports/import.model.js';
@@ -249,6 +250,20 @@ const CASES: Case[] = [
     expect: 'denied',
   },
   {
+    // TEAM-6: the new member lands in the caller's business (A's phone is not reused).
+    method: 'POST',
+    route: '/team/members',
+    url: () => '/team/members',
+    body: () => ({
+      name: 'B temp member',
+      phone: '+919700000077',
+      role: 'agent',
+      temporaryPassword: 'temp-pass-b1',
+    }),
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
     method: 'POST',
     route: '/team/invites',
     url: () => '/team/invites',
@@ -309,6 +324,15 @@ const CASES: Case[] = [
   // The signed-in user's own records
   { method: 'GET', route: '/users/me', url: () => '/users/me', who: 'agentB', expect: 'own' },
   {
+    // Changes only the caller's own password (agent B has one, set in beforeAll).
+    method: 'POST',
+    route: '/auth/change-password',
+    url: () => '/auth/change-password',
+    body: () => ({ currentPassword: 'agent-b-pass-1', newPassword: 'agent-b-pass-2' }),
+    who: 'agentB',
+    expect: 'own',
+  },
+  {
     method: 'PATCH',
     route: '/users/me',
     url: () => '/users/me',
@@ -364,10 +388,18 @@ const NOT_TENANT_SCOPED: Record<string, string> = {
   'POST /auth/accept-invite': 'public, token in body (auth.test.ts)',
   'POST /auth/forgot-password': 'public (auth.test.ts)',
   'POST /auth/reset-password': 'public, token in body (auth.test.ts)',
+  'GET /auth/signup-options': 'public, no business data (signup.test.ts)',
+  'POST /auth/signup': 'public; creates a new business (signup.test.ts)',
+  'POST /auth/verify-email': 'public, token in body (signup.test.ts)',
+  'POST /auth/resend-verification': 'public, generic answer (signup.test.ts)',
   'POST /platform/auth/login': 'platform owner, separate secret (platform.test.ts)',
   'GET /platform/tenants': 'platform owner only; tenant tokens are refused (platform.test.ts)',
   'POST /platform/tenants': 'platform owner only (platform.test.ts)',
   'PATCH /platform/tenants/:id': 'platform owner only (platform.test.ts)',
+  'POST /platform/tenants/:id/approve': 'platform owner only (signup.test.ts)',
+  'POST /platform/tenants/:id/reject': 'platform owner only (signup.test.ts)',
+  'GET /platform/settings': 'platform owner only (signup.test.ts)',
+  'PATCH /platform/settings': 'platform owner only (signup.test.ts)',
 };
 
 const who = (w: Who) => (w === 'adminB' ? adminB : agentB);
@@ -380,6 +412,8 @@ beforeAll(async () => {
   agentA = await makeMember(tenantA, 'agent@isolation-a.example', 'agent');
   adminB = await makeMember(tenantB, 'admin@isolation-b.example', 'admin');
   agentB = await makeMember(tenantB, 'agent@isolation-b.example', 'agent');
+  agentB.user.passwordHash = await hashPassword('agent-b-pass-1');
+  await inTenant(tenantB, () => agentB.user.save());
 
   await inTenant(tenantA, async () => {
     const lead = await Lead.create({

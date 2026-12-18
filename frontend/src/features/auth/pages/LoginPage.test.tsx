@@ -12,6 +12,7 @@ function renderLogin(login: AuthContextValue['login']) {
     <MemoryRouter initialEntries={['/login']}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/signup/waiting" element={<p>Waiting page</p>} />
       </Routes>
     </MemoryRouter>,
     authValue({ status: 'anonymous', user: null }, { login }),
@@ -21,10 +22,10 @@ function renderLogin(login: AuthContextValue['login']) {
 
 async function fillAndSubmit(
   user: ReturnType<typeof userEvent.setup>,
-  email: string,
+  identifier: string,
   password: string,
 ) {
-  if (email) await user.type(screen.getByLabelText('Email'), email);
+  if (identifier) await user.type(screen.getByLabelText('Email or phone number'), identifier);
   if (password) await user.type(screen.getByLabelText('Password'), password);
   await user.click(screen.getByRole('button', { name: 'Log in' }));
 }
@@ -35,13 +36,13 @@ describe('LoginPage', () => {
     const user = renderLogin(login);
 
     await fillAndSubmit(user, '', '');
-    expect(await screen.findByText('Enter your email')).toBeInTheDocument();
+    expect(await screen.findByText('Enter your email or phone number')).toBeInTheDocument();
     expect(screen.getByText('Enter your password')).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Email'), 'not-an-email');
+    await user.type(screen.getByLabelText('Email or phone number'), 'not-an-email');
     await user.click(screen.getByRole('button', { name: 'Log in' }));
-    expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument();
-    expect(screen.getByLabelText('Email')).toHaveAttribute('aria-invalid', 'true');
+    expect(await screen.findByText('Enter a valid email or phone number')).toBeInTheDocument();
+    expect(screen.getByLabelText('Email or phone number')).toHaveAttribute('aria-invalid', 'true');
 
     expect(login).not.toHaveBeenCalled();
   });
@@ -61,7 +62,9 @@ describe('LoginPage', () => {
       .mockRejectedValue(apiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password'));
     const user = renderLogin(login);
     await fillAndSubmit(user, 'a@b.example', 'wrong-password');
-    expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect email or password.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Incorrect email, phone number or password.',
+    );
   });
 
   it('shows a clear message for ACCOUNT_LOCKED', async () => {
@@ -74,14 +77,60 @@ describe('LoginPage', () => {
   });
 
   it('puts VALIDATION_ERROR field messages from the API under the fields', async () => {
-    const login = vi
-      .fn<AuthContextValue['login']>()
-      .mockRejectedValue(
-        apiError(400, 'VALIDATION_ERROR', 'Invalid request', { email: ['Email is not allowed'] }),
-      );
+    const login = vi.fn<AuthContextValue['login']>().mockRejectedValue(
+      apiError(400, 'VALIDATION_ERROR', 'Invalid request', {
+        identifier: ['Email is not allowed'],
+      }),
+    );
     const user = renderLogin(login);
     await fillAndSubmit(user, 'a@b.example', 'password');
     expect(await screen.findByText('Email is not allowed')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('logs in with a phone number as typed', async () => {
+    const login = vi.fn<AuthContextValue['login']>().mockRejectedValue(new Error('stop'));
+    const user = renderLogin(login);
+    await fillAndSubmit(user, ' 98111 22233 ', 'scoop-dev-password');
+    await waitFor(() => {
+      expect(login).toHaveBeenCalledWith('98111 22233', 'scoop-dev-password');
+    });
+  });
+
+  it('links to business signup, never to the platform login', () => {
+    renderLogin(vi.fn<AuthContextValue['login']>());
+    expect(screen.getByRole('link', { name: 'Create a business account' })).toHaveAttribute(
+      'href',
+      '/signup',
+    );
+    expect(document.querySelector('a[href^="/platform"]')).toBeNull();
+  });
+
+  it('sends a signed-up owner to the waiting screen while the business is pending', async () => {
+    const login = vi
+      .fn<AuthContextValue['login']>()
+      .mockRejectedValue(apiError(403, 'TENANT_PENDING', 'Waiting for approval'));
+    const user = renderLogin(login);
+    await fillAndSubmit(user, 'owner@new-biz.example', 'owner-pass-1');
+    expect(await screen.findByText('Waiting page')).toBeInTheDocument();
+  });
+
+  it('asks an owner to confirm their email first and offers a new link', async () => {
+    const login = vi
+      .fn<AuthContextValue['login']>()
+      .mockRejectedValue(apiError(403, 'EMAIL_NOT_VERIFIED', 'Confirm your email first'));
+    const user = renderLogin(login);
+    await fillAndSubmit(user, 'owner@new-biz.example', 'owner-pass-1');
+    expect(await screen.findByText(/Confirm your email first/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send me a new link' })).toBeInTheDocument();
+  });
+
+  it('explains a rejected business', async () => {
+    const login = vi
+      .fn<AuthContextValue['login']>()
+      .mockRejectedValue(apiError(403, 'TENANT_REJECTED', 'Not approved'));
+    const user = renderLogin(login);
+    await fillAndSubmit(user, 'owner@new-biz.example', 'owner-pass-1');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/wasn't approved/);
   });
 });

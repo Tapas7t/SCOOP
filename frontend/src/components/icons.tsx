@@ -7,6 +7,7 @@ import {
   Activity,
   ArrowLeft,
   Ban,
+  Briefcase,
   Bell,
   Building2,
   CalendarCheck,
@@ -23,16 +24,19 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  GraduationCap,
   Funnel,
   Hourglass,
   House,
   Inbox,
   KeyRound,
+  Landmark,
   ListChecks,
   LogOut,
   type LucideIcon,
   type LucideProps,
   Mail,
+  MailCheck,
   Menu,
   Monitor,
   MessageCircle,
@@ -51,6 +55,7 @@ import {
   StickyNote,
   Trash2,
   TriangleAlert,
+  Umbrella,
   Trophy,
   Upload,
   User,
@@ -129,3 +134,11 @@ export const CheckCircleIcon = icon(CircleCheck, 'CheckCircleIcon');
 export const LostIcon = icon(CircleX, 'LostIcon');
 export const WonIcon = icon(Trophy, 'WonIcon');
 export const WarningIcon = icon(TriangleAlert, 'WarningIcon');
+
+// Signup: industries and the email / approval steps
+export const RealEstateIcon = icon(Building2, 'RealEstateIcon');
+export const EducationIcon = icon(GraduationCap, 'EducationIcon');
+export const InsuranceIcon = icon(Umbrella, 'InsuranceIcon');
+export const FinanceIcon = icon(Landmark, 'FinanceIcon');
+export const BriefcaseIcon = icon(Briefcase, 'BriefcaseIcon');
+export const MailCheckIcon = icon(MailCheck, 'MailCheckIcon');

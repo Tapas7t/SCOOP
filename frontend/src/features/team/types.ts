@@ -3,13 +3,16 @@ import type { UserRole } from '../auth/types';
 export interface TeamMember {
   id: string;
   name: string;
-  email: string;
+  /** Null for members created with a temporary password and no email (TEAM-6). */
+  email: string | null;
   phone: string | null;
   role: UserRole;
   status: 'invited' | 'active' | 'deactivated';
   availability: 'available' | 'away';
   leadCap: number | null;
   openLeads: number;
+  /** Created with a temporary password and hasn't logged in to change it yet. */
+  mustChangePassword?: boolean;
   createdAt: string;
 }
 

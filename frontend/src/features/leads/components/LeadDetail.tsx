@@ -1,4 +1,5 @@
 // The lead's full detail (WORK-2): shared by the agent's lead page and the admin's lead drawer.
+import { useDealValue } from '../../auth/useDealValue';
 import { type ReactNode, useState } from 'react';
 import {
   ChatIcon,
@@ -58,6 +59,7 @@ export function LeadTitle({
   currency: string;
   as?: 'h1' | 'h2';
 }) {
+  const dealValue = useDealValue();
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -71,7 +73,9 @@ export function LeadTitle({
       </div>
       {lead.status === 'won' && (
         <p className="text-sm font-medium text-status-won-text">
-          Won · {formatMoney(lead.wonValue, currency)}
+          {dealValue.enabled && lead.wonValue !== null
+            ? `Won · ${dealValue.label} ${formatMoney(lead.wonValue, currency)}`
+            : 'Won'}
         </p>
       )}
       {lead.status === 'lost' && <p className="text-sm text-gray-600">Lost · {lead.lostReason}</p>}

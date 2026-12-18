@@ -1,7 +1,10 @@
 // Tenant (a business). Platform-level: NOT tenant-scoped (PRD §5 collections table).
 import { type HydratedDocument, type InferSchemaType, model, Schema } from 'mongoose';
+import { INDUSTRIES } from './industries.js';
 
-export const TENANT_STATUSES = ['active', 'suspended', 'deleted'] as const;
+// pending: signed up, waiting for the platform owner (or for email verification); rejected: the
+// owner said no. Neither can log in (PRD AUTH-10).
+export const TENANT_STATUSES = ['pending', 'active', 'suspended', 'rejected', 'deleted'] as const;
 export type TenantStatus = (typeof TENANT_STATUSES)[number];
 
 // PRD SET-2 defaults.
@@ -49,11 +52,33 @@ const tenantSchema = new Schema(
     },
     country: { type: String, default: 'IN', match: /^[A-Z]{2}$/ },
     currency: { type: String, default: 'INR', match: /^[A-Z]{3}$/ },
+    // Chosen at signup; sets the presets below (PRD SET-5).
+    industry: { type: String, enum: INDUSTRIES, default: 'other' },
+
+    // Self-serve signup (PRD AUTH-10). Absent for businesses the platform owner created.
+    signup: {
+      type: new Schema(
+        {
+          ownerUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+          emailVerifiedAt: { type: Date, default: null },
+          decidedAt: { type: Date, default: null },
+          rejectionReason: { type: String, default: null, maxlength: 500 },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
 
     // Settings stub (PRD §4.10). Filled out in the settings / distribution / SLA steps.
     settings: {
       leadSources: { type: [String], default: [] },
       lostReasons: { type: [String], default: () => [...DEFAULT_LOST_REASONS] },
+      // The amount recorded when a lead is Won (PRD SET-6). Off: Won asks for no amount and
+      // the dashboard, reports and exports hide amounts.
+      dealValue: {
+        enabled: { type: Boolean, default: true },
+        label: { type: String, trim: true, maxlength: 40, default: 'Deal value' },
+      },
       // Default open-lead cap per agent; null = no cap. User.leadCap overrides it (PRD DIST-2).
       openLeadCap: { type: Number, min: 0, default: null },
       // Response-time rules (PRD SLA-1..SLA-5).

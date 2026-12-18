@@ -1,7 +1,14 @@
 // Platform owner endpoints (backend/src/modules/platform/platform.routes.ts).
 import { PLATFORM_LOGIN_PATH, platformClient } from '../../lib/api/platformClient';
 import type { ApiSuccess, Paginated, TokenResponse } from '../../lib/api/types';
-import type { CreateTenantInput, CreateTenantResult, PlatformAdmin, TenantListItem } from './types';
+import type {
+  CreateTenantInput,
+  CreateTenantResult,
+  PlatformAdmin,
+  SignupMode,
+  TenantListItem,
+  TenantStatus,
+} from './types';
 
 export async function platformLogin(
   email: string,
@@ -18,6 +25,7 @@ export async function platformLogin(
 export async function listTenants(params: {
   page: number;
   limit: number;
+  status?: TenantStatus;
 }): Promise<Paginated<TenantListItem>> {
   const res = await platformClient.get<Paginated<TenantListItem>>('/platform/tenants', { params });
   return res.data;
@@ -35,6 +43,39 @@ export async function updateTenantStatus(
   const res = await platformClient.patch<ApiSuccess<{ sessionsRevoked: number }>>(
     `/platform/tenants/${encodeURIComponent(id)}`,
     { status },
+  );
+  return res.data.data;
+}
+
+/** AUTH-10: approve a signed-up business. The owner is emailed. */
+export async function approveTenant(id: string): Promise<{ emailSent: boolean }> {
+  const res = await platformClient.post<ApiSuccess<{ emailSent: boolean }>>(
+    `/platform/tenants/${encodeURIComponent(id)}/approve`,
+  );
+  return res.data.data;
+}
+
+/** AUTH-10: reject a pending signup; the optional reason goes in the email to the owner. */
+export async function rejectTenant(id: string, reason: string): Promise<{ emailSent: boolean }> {
+  const res = await platformClient.post<ApiSuccess<{ emailSent: boolean }>>(
+    `/platform/tenants/${encodeURIComponent(id)}/reject`,
+    reason ? { reason } : {},
+  );
+  return res.data.data;
+}
+
+export async function getPlatformSettings(): Promise<{ signupMode: SignupMode }> {
+  const res =
+    await platformClient.get<ApiSuccess<{ signupMode: SignupMode }>>('/platform/settings');
+  return res.data.data;
+}
+
+export async function updateSignupMode(
+  signupMode: SignupMode,
+): Promise<{ signupMode: SignupMode }> {
+  const res = await platformClient.patch<ApiSuccess<{ signupMode: SignupMode }>>(
+    '/platform/settings',
+    { signupMode },
   );
   return res.data.data;
 }

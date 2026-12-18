@@ -3,6 +3,7 @@ import { Router } from 'express';
 import type { AuthConfig } from '../modules/auth/auth.config.js';
 import { createAuthRouter } from '../modules/auth/auth.routes.js';
 import type { AuthService } from '../modules/auth/auth.service.js';
+import type { SignupService } from '../modules/auth/signup.service.js';
 import { createPlatformRouter } from '../modules/platform/platform.routes.js';
 import type { PlatformService } from '../modules/platform/platform.service.js';
 import { createLeadsRouter } from '../modules/leads/leads.routes.js';
@@ -23,6 +24,8 @@ import type { ReportsService } from '../modules/reports/reports.service.js';
 export interface V1Deps {
   config: AuthConfig;
   auth: AuthService;
+  signup: SignupService;
+  signupsPerHour?: number | undefined;
   platform: PlatformService;
   team: TeamService;
   leads: LeadsService;
@@ -37,7 +40,15 @@ export interface V1Deps {
 
 export function createV1Router(deps: V1Deps): Router {
   const router = Router();
-  router.use('/auth', createAuthRouter({ auth: deps.auth, config: deps.config }));
+  router.use(
+    '/auth',
+    createAuthRouter({
+      auth: deps.auth,
+      signup: deps.signup,
+      config: deps.config,
+      signupsPerHour: deps.signupsPerHour,
+    }),
+  );
   const accessTokenSecret = deps.config.accessTokenSecret;
   router.use('/users', createUsersRouter({ accessTokenSecret, team: deps.team }));
   router.use('/team', createTeamRouter({ team: deps.team, accessTokenSecret }));

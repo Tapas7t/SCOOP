@@ -7,7 +7,7 @@ import type { InternalAxiosRequestConfig } from 'axios';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { AuthContext } from '../features/auth/authContext';
-import type { UserRole } from '../features/auth/types';
+import type { TenantSummary, UserRole } from '../features/auth/types';
 import { client } from '../lib/api/client';
 import { type FakeReply, fakeAdapter } from './axiosMock';
 import { authValue, makeUser } from './renderWithAuth';
@@ -29,12 +29,15 @@ export function renderPage({
   url,
   role = 'admin',
   handler,
+  tenant,
 }: {
   ui: ReactNode;
   path: string;
   url: string;
   role?: UserRole;
   handler: (call: RecordedCall) => FakeReply;
+  /** Overrides for the signed-in user's business (e.g. dealValue). */
+  tenant?: Partial<TenantSummary>;
 }) {
   const calls: RecordedCall[] = [];
   client.defaults.adapter = fakeAdapter((config: InternalAxiosRequestConfig) => {
@@ -50,7 +53,11 @@ export function renderPage({
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const auth = authValue({ status: 'authenticated', user: makeUser(role) });
+  const base = makeUser(role);
+  const auth = authValue({
+    status: 'authenticated',
+    user: { ...base, tenant: { ...base.tenant, ...tenant } },
+  });
   render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={auth}>

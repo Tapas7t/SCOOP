@@ -74,3 +74,19 @@ export async function migrateRuleSettings(): Promise<number> {
   );
   return legacy + hours.modifiedCount;
 }
+
+export interface DealValueSettings {
+  enabled: boolean;
+  label: string;
+}
+
+/** SET-6, with defaults for businesses created before it existed (on, "Deal value"). */
+export function dealValueOf(tenant: {
+  settings?: { dealValue?: { enabled?: boolean | null; label?: string | null } | null } | null;
+}): DealValueSettings {
+  const stored = tenant.settings?.dealValue;
+  return {
+    enabled: stored?.enabled ?? true,
+    label: stored?.label?.trim() ? stored.label.trim() : 'Deal value',
+  };
+}

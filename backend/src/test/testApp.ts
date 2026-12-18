@@ -38,6 +38,7 @@ export function createTestApp(overrides: Partial<AppConfig> = {}) {
       authPerMinute: 1_000,
       importsPerHour: 1_000,
       exportsPerHour: 1_000,
+      signupsPerHour: 1_000,
     },
     imports: {
       maxBytes: 10 * 1024 * 1024,

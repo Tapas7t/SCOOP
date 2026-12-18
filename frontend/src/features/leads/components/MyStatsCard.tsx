@@ -3,6 +3,7 @@
 import { Link } from 'react-router';
 import { formatMoney } from '../../../lib/format';
 import { useAuth } from '../../auth/authContext';
+import { useDealValue } from '../../auth/useDealValue';
 import { useMyStats } from '../../dashboard/api';
 import { CallIcon, FollowUpIcon, WonIcon } from '../../../components/icons';
 
@@ -10,6 +11,7 @@ export function MyStatsCard() {
   const stats = useMyStats();
   const { state } = useAuth();
   const currency = state.status === 'authenticated' ? state.user.tenant.currency : 'INR';
+  const dealValue = useDealValue();
   // Quietly absent while loading or if it fails: the lead list below is what matters.
   if (!stats.data) {
     return stats.isPending ? (
@@ -31,7 +33,10 @@ export function MyStatsCard() {
       value: s.wonThisMonth,
       to: null,
       icon: WonIcon,
-      note: s.wonValueThisMonth > 0 ? formatMoney(s.wonValueThisMonth, currency) : undefined,
+      note:
+        dealValue.enabled && s.wonValueThisMonth > 0
+          ? formatMoney(s.wonValueThisMonth, currency)
+          : undefined,
     },
   ];
   return (

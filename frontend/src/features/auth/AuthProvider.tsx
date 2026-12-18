@@ -45,8 +45,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
-  const login = useCallback(async (email: string, password: string) => {
-    const tokens = await authApi.login(email, password);
+  const login = useCallback(async (identifier: string, password: string) => {
+    const tokens = await authApi.login(identifier, password);
     tenantTokenStore.set(tokens.accessToken);
     const user = await authApi.fetchCurrentUser();
     setNotice(null);

@@ -4,12 +4,14 @@
 // with ' so spreadsheet apps treat them as text, not formulas.
 import type { Response } from 'express';
 import { csvLine } from '../imports/csvFile.js';
+import { dealValueOf } from '../settings/rules.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { Lead } from './lead.model.js';
 import type { ExportLeadsQuery } from './leads.schemas.js';
 import { type Actor, leadListFilter, SORTS } from './leads.service.js';
 
+/** 'Won value' is replaced by the business's own name for it, or dropped when off (SET-6). */
 const HEADER = [
   'Name',
   'Phone',
@@ -47,7 +49,13 @@ export async function exportLeadsCsv(
   actor: Actor & { tenantId: string },
   res: Response,
 ): Promise<{ count: number; fileName: string }> {
-  const tenant = await Tenant.findById(actor.tenantId).select('timezone currency').orFail();
+  const tenant = await Tenant.findById(actor.tenantId)
+    .select('timezone currency settings.dealValue')
+    .orFail();
+  const dealValue = dealValueOf(tenant);
+  const VALUE_COLUMN = HEADER.indexOf('Won value');
+  const withValue = <T>(cells: T[]): T[] =>
+    dealValue.enabled ? cells : cells.filter((_cell, i) => i !== VALUE_COLUMN);
   const at = localTime(tenant.timezone);
   const filter = await leadListFilter(query, actor);
   const agents = new Map((await User.find({}).select('name')).map((u) => [u.id, u.name] as const));
@@ -60,30 +68,32 @@ export async function exportLeadsCsv(
   res.setHeader('Cache-Control', 'no-store');
   // Byte-order mark: Excel then reads the file as UTF-8 (names in Hindi, ₹, etc.).
   res.write('﻿');
-  res.write(csvLine(HEADER));
+  res.write(csvLine(withValue(HEADER.map((h, i) => (i === VALUE_COLUMN ? dealValue.label : h)))));
 
   let count = 0;
   const sort = SORTS[query.sort] as Record<string, 1 | -1>;
   const cursor = Lead.find(filter).sort(sort).lean().cursor({ batchSize: 500 });
   for await (const lead of cursor) {
-    const line = csvLine([
-      lead.name,
-      lead.phoneE164 ?? '',
-      lead.email ?? '',
-      lead.city ?? '',
-      lead.source ?? '',
-      lead.status,
-      lead.assignedTo ? (agents.get(lead.assignedTo.toString()) ?? '') : 'Unassigned',
-      lead.lostReason ?? '',
-      lead.status === 'won' && typeof lead.wonValue === 'number'
-        ? (lead.wonValue / 100).toFixed(2)
-        : '',
-      lead.doNotCall ? 'Yes' : 'No',
-      at(lead.createdAt),
-      at(lead.lastActivityAt),
-      at(lead.nextFollowUpAt),
-      at(lead.closedAt),
-    ]);
+    const line = csvLine(
+      withValue([
+        lead.name,
+        lead.phoneE164 ?? '',
+        lead.email ?? '',
+        lead.city ?? '',
+        lead.source ?? '',
+        lead.status,
+        lead.assignedTo ? (agents.get(lead.assignedTo.toString()) ?? '') : 'Unassigned',
+        lead.lostReason ?? '',
+        lead.status === 'won' && typeof lead.wonValue === 'number'
+          ? (lead.wonValue / 100).toFixed(2)
+          : '',
+        lead.doNotCall ? 'Yes' : 'No',
+        at(lead.createdAt),
+        at(lead.lastActivityAt),
+        at(lead.nextFollowUpAt),
+        at(lead.closedAt),
+      ]),
+    );
     count += 1;
     // Respect back-pressure from slow clients.
     if (!res.write(line)) await new Promise((resolve) => res.once('drain', resolve));

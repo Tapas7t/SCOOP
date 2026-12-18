@@ -78,10 +78,10 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "auth", "login"]
             },
-            "description": "Email + password login (PRD AUTH-2). Returns a 15-minute access token and sets the HttpOnly `scoop_rt` refresh cookie (path /api/v1/auth). Errors: 401 INVALID_CREDENTIALS (generic), 423 ACCOUNT_LOCKED after 5 failures (15 min), 403 TENANT_SUSPENDED, 400 VALIDATION_ERROR. Demo users come from `npm run db:seed`.",
+            "description": "Log in with an email OR a phone number + password (PRD AUTH-2, AUTH-11). Send `identifier` (email, or a phone: +91 is assumed when there is no +code); the older `email` field still works. Returns a 15-minute access token and sets the HttpOnly `scoop_rt` refresh cookie (path /api/v1/auth). `data.user.mustChangePassword: true` means a temporary password: every route except GET /users/me and POST /auth/change-password answers 403 PASSWORD_CHANGE_REQUIRED until it is changed. Errors: 401 INVALID_CREDENTIALS (generic: same for unknown email/phone or wrong password), 423 ACCOUNT_LOCKED after 5 failures (15 min), 403 TENANT_SUSPENDED. Only after a correct password: 403 EMAIL_NOT_VERIFIED / TENANT_PENDING / TENANT_REJECTED for a business that signed up. Demo users come from `npm run db:seed`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "raw": "{\n  \"identifier\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -413,6 +413,194 @@
               }
             }
           ]
+        },
+        {
+          "name": "Change my password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/change-password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "change-password"]
+            },
+            "description": "Signed-in user changes their own password (PRD TEAM-6). Required first for a member created with a temporary password. Signs out every other device. Errors: 400 VALIDATION_ERROR on `currentPassword` (wrong) or `newPassword` (too short, or the same as now).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"temp-pass-123\",\n  \"newPassword\": \"my-own-password-1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Signup options",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/signup-options",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "signup-options"]
+            },
+            "description": "Public (PRD AUTH-10). Whether business signups are open (`open`), whether they wait for approval (`needsApproval`), and the industries with their deal value label.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sign up a business",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/signup",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "signup"]
+            },
+            "description": "Public (PRD AUTH-10). Creates a PENDING business and its owner (an admin) and emails a verification link (24 h, single use; logged to the backend console without SMTP). Always 202 with the same message, also when the email or phone is taken (that person gets an email instead) or the hidden `website` honeypot is filled. Industry: real_estate | education | insurance | finance | other (pre-fills lead sources, lost reasons, deal value label). 5 per hour per IP. Errors: 400 VALIDATION_ERROR, 403 SIGNUP_CLOSED, 429.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"businessName\": \"Bright Future Academy\",\n  \"industry\": \"education\",\n  \"name\": \"Priya Sharma\",\n  \"email\": \"priya@brightfuture.example\",\n  \"phone\": \"98100 12345\",\n  \"password\": \"choose-a-password\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 202\", () => pm.response.to.have.status(202));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/verify-email",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "verify-email"]
+            },
+            "description": "Public (PRD AUTH-10). Opens the link from the signup email (`#token=` part). Single use. Returns `status`: 'pending' (waiting for the platform owner) or 'active' (signupMode open). Errors: 400 INVALID_REQUEST for a used, expired or unknown link.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{verifyToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resend verification email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/resend-verification",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "resend-verification"]
+            },
+            "description": "Public (PRD AUTH-10). Sends a new link if that email signed up and hasn't confirmed yet. Always 200 with the same message. 5 per hour per IP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"priya@brightfuture.example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
         }
       ]
     },
@@ -518,10 +706,10 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "platform", "tenants"]
             },
-            "description": "Creates a business and its first admin (status invited) and sends the invite (PRD AUTH-1). timezone is optional (default Asia/Kolkata). Errors: 409 CONFLICT if the admin email is already used, 400 VALIDATION_ERROR. Audit-logged.",
+            "description": "Creates a business and its first admin (status invited) and sends the invite (PRD AUTH-1). timezone is optional (default Asia/Kolkata). Errors: 409 CONFLICT if the admin email is already used, 400 VALIDATION_ERROR. Audit-logged. Optional `industry` (default other) pre-fills lead sources, lost reasons and the deal value label.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Demo Business\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"adminEmail\": \"admin@demo-business.example\",\n  \"adminName\": \"Demo Admin\"\n}",
+              "raw": "{\n  \"name\": \"Demo Business\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"adminEmail\": \"admin@demo-business.example\",\n  \"adminName\": \"Demo Admin\",\n  \"industry\": \"real_estate\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -617,6 +805,194 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"active\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List pending signups",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/tenants?status=pending",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "tenants?status=pending"]
+            },
+            "description": "The approval queue (PRD AUTH-10): businesses that signed up. Each row has `industry` and `signup` { emailVerified, decidedAt, rejectionReason, owner { name, email, phone } }.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve signup",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/tenants/{{tenantId}}/approve",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "tenants", "{{tenantId}}", "approve"]
+            },
+            "description": "Approves a pending (or earlier rejected) signup: the business becomes active and the owner is emailed. Audit-logged. Errors: 409 CONFLICT if it isn't waiting for approval or the owner hasn't confirmed their email; 404 unknown id. PATCH status can't be used on pending/rejected businesses.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject signup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/tenants/{{tenantId}}/reject",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "tenants", "{{tenantId}}", "reject"]
+            },
+            "description": "Rejects a pending signup; `reason` is optional and goes in the email to the owner (not in the audit log). Their login then answers 403 TENANT_REJECTED. Errors: 409 CONFLICT if it isn't pending.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"We could not verify the business details.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get platform settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "settings"]
+            },
+            "description": "Platform-wide settings: `signupMode` approval (default) | open | closed.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set signup mode",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "settings"]
+            },
+            "description": "approval: new businesses wait for you. open: active as soon as the owner confirms their email. closed: POST /auth/signup answers 403 SIGNUP_CLOSED. Audit-logged.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signupMode\": \"approval\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -813,6 +1189,52 @@
                   "pm.test(\"Status 200 or 201\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
                   "if (pm.response.code < 300) pm.collectionVariables.set(\"memberId\", pm.response.json().data.member.id);"
                 ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add member with temporary password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/team/members",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "team", "members"]
+            },
+            "description": "Admins only (PRD TEAM-6). Creates an ACTIVE member with a temporary password you hand over; they log in with their phone (or email) and must set their own password first (`mustChangePassword`). Phone required, email optional; both unique across Scoop. Errors: 409 CONFLICT with `fields.phone` / `fields.email`, 400 VALIDATION_ERROR.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Sunil Kumar\",\n  \"phone\": \"97300 12345\",\n  \"email\": \"\",\n  \"role\": \"agent\",\n  \"temporaryPassword\": \"temp-pass-123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 201\", () => pm.response.to.have.status(201));"]
               }
             }
           ]
@@ -2606,7 +3028,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "settings"]
             },
-            "description": "SET-1 / SET-2, admins only. Any subset of: `name` (2–120), `timezone` (IANA, e.g. Asia/Kolkata; dates, reports and rules follow it), `country` (ISO 2-letter, default for phone numbers without +code), `currency` (ISO 4217), `leadSources` (≤ 50, each 1–60 chars, no duplicates ignoring case), `lostReasons` (1–30). Changing a list never rewrites existing leads. Only changed fields are audited (`settings.update`, before / after).",
+            "description": "SET-1 / SET-2, admins only. Any subset of: `name` (2–120), `timezone` (IANA, e.g. Asia/Kolkata; dates, reports and rules follow it), `country` (ISO 2-letter, default for phone numbers without +code), `currency` (ISO 4217), `leadSources` (≤ 50, each 1–60 chars, no duplicates ignoring case), `lostReasons` (1–30). Changing a list never rewrites existing leads. Only changed fields are audited (`settings.update`, before / after). `dealValue` { enabled, label } (SET-6): the name of the amount asked for on Won (e.g. Course fee); `enabled: false` hides amounts everywhere and Won asks for none.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2846,6 +3268,10 @@
     },
     {
       "key": "platformMfaCode",
+      "value": ""
+    },
+    {
+      "key": "verifyToken",
       "value": ""
     }
   ]

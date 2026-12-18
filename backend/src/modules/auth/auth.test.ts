@@ -153,7 +153,7 @@ describe('POST /auth/login', () => {
       expect(res.status).toBe(401);
       expect(res.body).toEqual({
         success: false,
-        error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
+        error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email, phone or password' },
       });
     }
   });
@@ -181,12 +181,12 @@ describe('POST /auth/login', () => {
   });
 
   it('rejects malformed input with VALIDATION_ERROR fields', async () => {
-    const res = await request(app).post('/api/v1/auth/login').send({ email: 'not-an-email' });
+    const res = await request(app).post('/api/v1/auth/login').send({ identifier: '' });
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({
       error: {
         code: 'VALIDATION_ERROR',
-        fields: { email: anyArray, password: anyArray },
+        fields: { identifier: anyArray, password: anyArray },
       },
     });
   });

@@ -10,6 +10,10 @@ import {
   listTenantsQuery,
   type PlatformLoginBody,
   platformLoginBody,
+  type RejectTenantBody,
+  rejectTenantBody,
+  type UpdatePlatformSettingsBody,
+  updatePlatformSettingsBody,
   type TenantIdParams,
   tenantIdParams,
   type UpdateTenantBody,
@@ -69,6 +73,43 @@ export function createPlatformRouter(deps: {
       res.status(200).json({ success: true, data: result });
     },
   );
+
+  // AUTH-10: the approval queue (GET /tenants?status=pending lists it).
+  router.post('/tenants/:id/approve', validate({ params: tenantIdParams }), async (req, res) => {
+    const { id } = req.params as TenantIdParams;
+    const result = await platform.approveTenant(id, getPlatformAdminId(req), requestMeta(req).ip);
+    res.status(200).json({ success: true, data: result });
+  });
+
+  router.post(
+    '/tenants/:id/reject',
+    validate({ params: tenantIdParams, body: rejectTenantBody }),
+    async (req, res) => {
+      const { id } = req.params as TenantIdParams;
+      const { reason } = req.body as RejectTenantBody;
+      const result = await platform.rejectTenant(
+        id,
+        reason,
+        getPlatformAdminId(req),
+        requestMeta(req).ip,
+      );
+      res.status(200).json({ success: true, data: result });
+    },
+  );
+
+  router.get('/settings', async (_req, res) => {
+    res.status(200).json({ success: true, data: await platform.getSettings() });
+  });
+
+  router.patch('/settings', validate({ body: updatePlatformSettingsBody }), async (req, res) => {
+    const { signupMode } = req.body as UpdatePlatformSettingsBody;
+    const result = await platform.updateSettings(
+      signupMode,
+      getPlatformAdminId(req),
+      requestMeta(req).ip,
+    );
+    res.status(200).json({ success: true, data: result });
+  });
 
   return router;
 }

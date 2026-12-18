@@ -84,6 +84,22 @@ export function useInviteMember() {
   );
 }
 
+export interface CreateMemberInput {
+  name: string;
+  phone: string;
+  email?: string;
+  role: UserRole;
+  temporaryPassword: string;
+}
+
+/** TEAM-6: an active member with a temporary password (no invite email). */
+export function useCreateMember() {
+  return useTeamMutation(
+    async (input: CreateMemberInput) =>
+      (await client.post<ApiSuccess<TeamMember>>('/team/members', input)).data.data,
+  );
+}
+
 export function useUpdateMember() {
   return useTeamMutation(
     async ({ id, ...input }: UpdateMemberInput & { id: string }) =>

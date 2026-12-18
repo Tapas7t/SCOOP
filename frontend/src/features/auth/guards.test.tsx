@@ -17,6 +17,9 @@ function renderAt(path: string, state: AuthState) {
       <Routes>
         <Route path="/login" element={<LoginProbe />} />
         <Route element={<RequireAuth />}>
+          <Route path="/change-password" element={<p>change password page</p>} />
+        </Route>
+        <Route element={<RequireAuth />}>
           <Route element={<RequireRole roles={['admin']} />}>
             <Route path="/admin/*" element={<p>admin area</p>} />
           </Route>
@@ -54,5 +57,11 @@ describe('route guards', () => {
   it('sends an admin who opens /agent to /admin', () => {
     renderAt('/agent', { status: 'authenticated', user: makeUser('admin') });
     expect(screen.getByText('admin area')).toBeInTheDocument();
+  });
+
+  it('holds a user on a temporary password at /change-password (TEAM-6)', () => {
+    const user = { ...makeUser('agent'), mustChangePassword: true };
+    renderAt('/agent', { status: 'authenticated', user });
+    expect(screen.getByText('change password page')).toBeInTheDocument();
   });
 });

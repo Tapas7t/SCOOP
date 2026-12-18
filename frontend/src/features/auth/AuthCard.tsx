@@ -8,16 +8,21 @@ export function AuthCard({
   subtitle,
   children,
   footer,
+  wide = false,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   footer?: ReactNode;
+  /** Wider card for longer forms (business signup). */
+  wide?: boolean;
 }) {
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center auth-backdrop px-4 py-10">
       <Logo variant="stacked" height={104} className="mb-8" />
-      <div className="w-full max-w-sm rounded-xl border border-gray-200 bg-white p-6 shadow-panel sm:p-8">
+      <div
+        className={`w-full ${wide ? 'max-w-xl' : 'max-w-sm'} rounded-xl border border-gray-200 bg-white p-6 shadow-panel sm:p-8`}
+      >
         <h1 className="text-2xl font-bold tracking-tight">
           <ShinyText text={title} color="#161c2e" shineColor="#2240ae" trigger="view" speed={1.6} />
         </h1>

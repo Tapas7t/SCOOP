@@ -13,6 +13,10 @@ export function RequireAuth({ children }: { children?: ReactNode }) {
   if (state.status === 'anonymous') {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
+  // TEAM-6: a temporary password must be replaced before anything else.
+  if (state.user.mustChangePassword === true && location.pathname !== '/change-password') {
+    return <Navigate to="/change-password" replace />;
+  }
   return children ?? <Outlet />;
 }
 

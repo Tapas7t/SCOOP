@@ -63,13 +63,15 @@ function Header({ member, cap }: { member: TeamMember; cap: number | null }) {
               )}
             </div>
             <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-600">
-              <a
-                href={`mailto:${member.email}`}
-                className="inline-flex items-center gap-1.5 hover:text-brand-700"
-              >
-                <MailIcon className="size-4" />
-                {member.email}
-              </a>
+              {member.email && (
+                <a
+                  href={`mailto:${member.email}`}
+                  className="inline-flex items-center gap-1.5 hover:text-brand-700"
+                >
+                  <MailIcon className="size-4" />
+                  {member.email}
+                </a>
+              )}
               {member.phone && (
                 <a
                   href={`tel:${member.phone}`}

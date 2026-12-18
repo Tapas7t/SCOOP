@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { emailSchema, nameSchema, objectIdSchema } from '../auth/auth.schemas.js';
+import { emailSchema, nameSchema, objectIdSchema, passwordSchema } from '../auth/auth.schemas.js';
 import { AVAILABILITY, USER_ROLES, USER_STATUSES } from '../users/user.roles.js';
 
 export const paginationQuery = {
@@ -24,6 +24,25 @@ export type InviteBody = z.output<typeof inviteBody>;
 
 /** Free text here; normalised to E.164 with the business's country in the service. */
 export const phoneInput = z.string().trim().max(32).nullable();
+
+/**
+ * TEAM-6: an admin creates a member with a temporary password (for people without email, or
+ * to skip the invite step). Phone is required: it's how they log in when there's no email.
+ */
+export const createMemberBody = z
+  .object({
+    name: nameSchema,
+    phone: z
+      .string({ error: 'Phone is required' })
+      .trim()
+      .min(1, 'Phone is required')
+      .max(32, 'Must be a valid phone number'),
+    email: z.preprocess((v) => (v === '' || v === null ? undefined : v), emailSchema.optional()),
+    role: z.enum(USER_ROLES, { error: "Must be 'admin' or 'agent'" }),
+    temporaryPassword: passwordSchema,
+  })
+  .strict();
+export type CreateMemberBody = z.output<typeof createMemberBody>;
 
 export const updateMemberBody = z
   .object({

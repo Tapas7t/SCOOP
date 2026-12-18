@@ -6,6 +6,7 @@ import { Tabs } from '../../components/ui/Tabs';
 import { LeadCapCard } from '../team/LeadCapCard';
 import { useSettings } from './api';
 import { DangerZone } from './DangerZone';
+import { DealValuePanel } from './DealValuePanel';
 import { GeneralPanel } from './GeneralPanel';
 import { ListsPanel } from './ListsPanel';
 import { RulesPanel } from './RulesPanel';
@@ -49,7 +50,10 @@ export function SettingsPage() {
             <SkeletonBlock label="Loading settings" rows={6} />
           )
         ) : tab === 'general' ? (
-          <GeneralPanel settings={data} />
+          <div className="space-y-6">
+            <GeneralPanel settings={data} />
+            <DealValuePanel settings={data} />
+          </div>
         ) : tab === 'lists' ? (
           <ListsPanel settings={data} />
         ) : tab === 'rules' ? (

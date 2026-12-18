@@ -11,3 +11,4 @@ Work deliberately left out of a phase, with the reason. Pick items up in a later
 | Undo an import within 24 h (IMP-8, P1) | P1. | Only if none of its leads has been worked. |
 | Import files in object storage | Dev and single-server deployments use local disk (`IMPORT_UPLOAD_DIR`). | Needed before running more than one API instance. |
 | Weighted distribution (DIST-6, P1) | P1. | |
+| Phone/WhatsApp OTP login | Needs an SMS provider (e.g. MSG91 or Twilio) and TRAI DLT registration (sender ID and message templates) before any SMS can reach Indian numbers. | Phone numbers are already stored in E.164 and unique across Scoop (AUTH-11), so OTP can be added on top of the phone login. Rate-limit OTP sends per phone and per IP; codes hashed, 5-minute expiry, single use. |

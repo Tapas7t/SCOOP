@@ -13,6 +13,7 @@ import { formatRangeShort, matchPreset, PRESETS, presetRange } from '../../lib/d
 import { formatMoney } from '../../lib/format';
 import { STATUS_CLASS, STATUS_LABEL, STATUS_ORDER } from '../../lib/status';
 import type { LeadStatus } from '../leads/types';
+import { useDealValue } from '../auth/useDealValue';
 import type { ReportSummary } from './api';
 import { type Drill, leadsHref, type Range } from './drillDown';
 
@@ -116,6 +117,7 @@ export function SummaryStrip({
   agent?: string;
 }) {
   const t = data.totals;
+  const dealValue = useDealValue();
   const href = (drill: Drill) => leadsHref(range, { ...drill, ...(agent ? { agent } : {}) });
   const whole = (v: number) => num(Math.round(v));
   // Whole rupees while counting; the exact amount (paise included) at the end.
@@ -146,14 +148,19 @@ export function SummaryStrip({
       to: href({ status: 'won', closed: true }),
       accent: true,
     },
-    {
-      label: 'Won value',
-      value: t.wonValue,
-      format: money,
-      hint: 'closed in the period',
-      to: href({ status: 'won', closed: true }),
-      accent: true,
-    },
+    // SET-6: the business's own name for the amount, or no amount at all.
+    ...(dealValue.enabled
+      ? [
+          {
+            label: dealValue.label,
+            value: t.wonValue,
+            format: money,
+            hint: 'won in the period',
+            to: href({ status: 'won', closed: true }),
+            accent: true,
+          },
+        ]
+      : []),
     {
       label: 'Lost',
       value: t.lost,
@@ -176,7 +183,9 @@ export function SummaryStrip({
             Columns follow the panel's own width (container query), not the window's: beside the
             sidebar a 1280px window leaves ~100px per cell in six columns, too narrow for ₹6,50,000. */}
         <div className="@container">
-          <dl className="-mr-px -mb-px grid grid-cols-2 @lg:grid-cols-3 @5xl:grid-cols-6">
+          <dl
+            className={`-mr-px -mb-px grid grid-cols-2 @lg:grid-cols-3 ${items.length === 6 ? '@5xl:grid-cols-6' : '@5xl:grid-cols-5'}`}
+          >
             {items.map((item) => {
               const final = item.value === null ? '—' : item.format(item.value);
               return (

@@ -10,6 +10,7 @@ import { mongoSanitize } from './middleware/sanitize.js';
 import { apiRateLimiter, authRateLimiter, corsOptions } from './middleware/security.js';
 import type { AuthConfig } from './modules/auth/auth.config.js';
 import { createAuthService } from './modules/auth/auth.service.js';
+import { createSignupService } from './modules/auth/signup.service.js';
 import { createFollowUpsService } from './modules/followUps/followUps.service.js';
 import { createImportsService, type ImportsConfig } from './modules/imports/imports.service.js';
 import { createLeadsService } from './modules/leads/leads.service.js';
@@ -39,6 +40,7 @@ export interface AppConfig {
     authPerMinute?: number;
     importsPerHour?: number;
     exportsPerHour?: number;
+    signupsPerHour?: number;
   };
 }
 
@@ -76,6 +78,7 @@ export function createApp(config: AppConfig): Express {
 
   // 7. Versioned API. Per route: requireAuth → tenantContext → roleGuard → validate → controller
   const auth = createAuthService({ config: config.auth, mailer: config.mailer });
+  const signup = createSignupService({ config: config.auth, mailer: config.mailer });
   const platform = createPlatformService({ config: config.auth, mailer: config.mailer, auth });
   const team = createTeamService({ auth });
   const leads = createLeadsService();
@@ -88,6 +91,8 @@ export function createApp(config: AppConfig): Express {
     createV1Router({
       config: config.auth,
       auth,
+      signup,
+      signupsPerHour: config.rateLimits?.signupsPerHour,
       platform,
       team,
       leads,

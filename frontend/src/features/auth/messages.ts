@@ -4,7 +4,9 @@ import type { ApiError } from '../../lib/api/errors';
 export function loginErrorMessage(error: ApiError): string {
   switch (error.code) {
     case 'INVALID_CREDENTIALS':
-      return 'Incorrect email or password.';
+      return 'Incorrect email, phone number or password.';
+    case 'TENANT_REJECTED':
+      return "This business wasn't approved. Check your email for the details, or reply to it if you think it's a mistake.";
     case 'ACCOUNT_LOCKED':
       return 'Too many failed attempts. For your security this account is locked for 15 minutes. Try again later, or reset your password.';
     case 'TENANT_SUSPENDED':

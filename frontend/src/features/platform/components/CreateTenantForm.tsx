@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { TextField } from '../../../components/ui/TextField';
+import { SelectField } from '../../../components/ui/SelectField';
+import { INDUSTRIES, INDUSTRY_LABELS } from '../../auth/industries';
 import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
 import { emailField } from '../../auth/schemas';
@@ -36,10 +38,11 @@ const createTenantSchema = z.object({
     .min(1, "Enter the admin's name")
     .max(100, 'Use at most 100 characters'),
   adminEmail: emailField,
+  industry: z.enum(['real_estate', 'education', 'insurance', 'finance', 'other']),
 });
 type CreateTenantValues = z.input<typeof createTenantSchema>;
 
-const FIELDS = ['name', 'timezone', 'adminName', 'adminEmail'] as const;
+const FIELDS = ['name', 'timezone', 'adminName', 'adminEmail', 'industry'] as const;
 
 export function CreateTenantForm() {
   const createTenant = useCreateTenant();
@@ -53,7 +56,13 @@ export function CreateTenantForm() {
     formState: { errors, isSubmitting },
   } = useForm<CreateTenantValues>({
     resolver: zodResolver(createTenantSchema),
-    defaultValues: { name: '', timezone: 'Asia/Kolkata', adminName: '', adminEmail: '' },
+    defaultValues: {
+      name: '',
+      timezone: 'Asia/Kolkata',
+      adminName: '',
+      adminEmail: '',
+      industry: 'other',
+    },
   });
 
   const onSubmit = handleSubmit(async (values) => {
@@ -65,6 +74,7 @@ export function CreateTenantForm() {
         timezone: values.timezone.trim(),
         adminName: values.adminName.trim(),
         adminEmail: values.adminEmail.trim(),
+        industry: values.industry,
       });
       setResult(
         created.inviteEmailSent
@@ -104,6 +114,18 @@ export function CreateTenantForm() {
         {result && <Alert tone={result.tone}>{result.text}</Alert>}
         {formError && <Alert tone="error">{formError}</Alert>}
         <TextField label="Business name" error={errors.name?.message} {...register('name')} />
+        <SelectField
+          label="Industry"
+          hint="Sets up lead sources, lost reasons and the deal value name."
+          error={errors.industry?.message}
+          {...register('industry')}
+        >
+          {INDUSTRIES.map((value) => (
+            <option key={value} value={value}>
+              {INDUSTRY_LABELS[value]}
+            </option>
+          ))}
+        </SelectField>
         <TextField
           label="Time zone"
           hint="IANA name, e.g. Asia/Kolkata"

@@ -153,4 +153,23 @@ describe('SettingsPage tabs', () => {
       });
     });
   });
+
+  it('renames the deal value and turns it off (SET-6)', async () => {
+    const { calls, user, auth } = setup('/admin/settings');
+    const name = await screen.findByLabelText('Name for the amount');
+    expect(name).toHaveValue('Deal value');
+    await user.click(screen.getByRole('button', { name: 'Course fee' }));
+    expect(name).toHaveValue('Course fee');
+    const panel = name.closest('section') ?? document.body;
+    await user.click(within(panel).getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+        dealValue: { enabled: true, label: 'Course fee' },
+      });
+    });
+    expect(auth.reloadUser).toHaveBeenCalled();
+
+    await user.click(screen.getByRole('switch', { name: /Ask for an amount/ }));
+    expect(screen.queryByLabelText('Name for the amount')).not.toBeInTheDocument();
+  });
 });

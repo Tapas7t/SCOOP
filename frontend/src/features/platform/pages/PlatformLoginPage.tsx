@@ -10,10 +10,12 @@ import { applyServerFieldErrors } from '../../../lib/forms';
 import { AuthCard } from '../../auth/AuthCard';
 import { loginErrorMessage } from '../../auth/messages';
 import { z } from 'zod';
-import { loginSchema } from '../../auth/schemas';
+import { emailField } from '../../auth/schemas';
 import { usePlatformAuth } from '../platformAuthContext';
 
-const platformLoginSchema = loginSchema.extend({
+const platformLoginSchema = z.object({
+  email: emailField,
+  password: z.string().min(1, 'Enter your password'),
   code: z
     .string()
     .trim()

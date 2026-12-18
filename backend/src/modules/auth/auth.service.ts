@@ -9,7 +9,9 @@ import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { durationToMs } from '../../utils/duration.js';
 import { logger } from '../../utils/logger.js';
+import { recordUserAudit } from '../audit/audit.service.js';
 import { Tenant } from '../tenants/tenant.model.js';
+import { toE164 } from '../../utils/phone.js';
 import { User, type UserDocument } from '../users/user.model.js';
 import type { UserRole } from '../users/user.roles.js';
 import { type AuthDeps, LOCKOUT_MS, MAX_FAILED_LOGINS } from './auth.config.js';
@@ -51,15 +53,41 @@ export interface SessionView {
 
 // Generic messages: never say whether an email exists or which check failed.
 const invalidCredentials = () =>
-  new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+  new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email, phone or password');
 const accountLocked = () =>
   new AppError(423, 'ACCOUNT_LOCKED', 'Too many failed login attempts. Try again in 15 minutes.');
 const refreshInvalid = () =>
   new AppError(401, 'REFRESH_TOKEN_INVALID', 'Session expired. Please log in again.');
 const tenantSuspended = () =>
   new AppError(403, 'TENANT_SUSPENDED', 'This business account is suspended. Contact support.');
+const tenantPending = () =>
+  new AppError(
+    403,
+    'TENANT_PENDING',
+    'Your business is waiting for approval. We will email you when it is approved.',
+  );
+const tenantRejected = () =>
+  new AppError(
+    403,
+    'TENANT_REJECTED',
+    "This business wasn't approved. Check your email for details.",
+  );
+const emailNotVerified = () =>
+  new AppError(
+    403,
+    'EMAIL_NOT_VERIFIED',
+    'Confirm your email first: open the link we sent you when you signed up.',
+  );
 const linkInvalid = () =>
   new AppError(400, 'INVALID_REQUEST', 'This link is invalid or has expired');
+
+/** Email (has an @) or phone number → the query that finds its user; null when it's neither. */
+export function loginLookup(identifier: string): { email: string } | { phone: string } | null {
+  const value = identifier.trim();
+  if (value.includes('@')) return { email: value.toLowerCase() };
+  const phone = toE164(value, 'IN');
+  return phone === null ? null : { phone };
+}
 
 function contextFor(user: { _id: Types.ObjectId; tenantId: Types.ObjectId; role: UserRole }) {
   return {
@@ -126,14 +154,22 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     });
   }
 
+  /**
+   * AUTH-2 / AUTH-11: log in with an email or a phone number. A phone without a +code is read
+   * as Indian (+91); others type their +code. One generic error whichever part is wrong.
+   */
   async function login(
-    email: string,
+    identifier: string,
     password: string,
     meta: RequestMeta,
   ): Promise<IssuedTokens & { user: UserDocument }> {
-    const user = await withoutTenantScope('login: find user by email', () =>
-      User.findOne({ email }).select('+passwordHash'),
-    );
+    const lookup = loginLookup(identifier);
+    const user =
+      lookup === null
+        ? null
+        : await withoutTenantScope('login: find user by email or phone', () =>
+            User.findOne(lookup).select('+passwordHash'),
+          );
     if (!user) {
       await verifyPassword(password, null); // same work as a real check
       throw invalidCredentials();
@@ -150,6 +186,10 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     const tenant = await Tenant.findById(user.tenantId);
     if (!tenant || tenant.status === 'deleted') throw invalidCredentials();
     if (tenant.status === 'suspended') throw tenantSuspended();
+    // Signed-up owners (AUTH-10): the password was right, so say what they're waiting for.
+    if (tenant.status === 'pending')
+      throw user.emailVerified ? tenantPending() : emailNotVerified();
+    if (tenant.status === 'rejected') throw tenantRejected();
 
     await runWithTenant(contextFor(user), () =>
       User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockUntil: null } }),
@@ -264,11 +304,13 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     invitedBy: Types.ObjectId | null;
   }): Promise<{ emailSent: boolean }> {
     const { user } = input;
+    const email = user.email;
+    if (!email) throw new Error('sendInvite: an invited user always has an email');
     const token = generateToken();
     await Invite.deleteMany({ userId: user._id });
     await Invite.create({
       userId: user._id,
-      email: user.email,
+      email,
       role: user.role,
       invitedBy: input.invitedBy,
       tokenHash: hashToken(token),
@@ -277,7 +319,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     try {
       await mailer.send(
         inviteEmail({
-          to: user.email,
+          to: email,
           inviteeName: user.name,
           tenantName: input.tenantName,
           link: `${config.clientUrl}/accept-invite#token=${token}`,
@@ -313,7 +355,12 @@ export function createAuthService({ config, mailer }: AuthDeps) {
       User.findOne({ _id: invite.userId, status: 'invited' }).select('name email'),
     );
     if (!user) throw linkInvalid();
-    return { name: user.name, email: user.email, role: invite.role, businessName: tenant.name };
+    return {
+      name: user.name,
+      email: user.email ?? '',
+      role: invite.role,
+      businessName: tenant.name,
+    };
   }
 
   async function acceptInvite(token: string, name: string, password: string): Promise<void> {
@@ -365,7 +412,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     });
     await mailer.send(
       passwordResetEmail({
-        to: user.email,
+        to: email,
         name: user.name,
         link: `${config.clientUrl}/reset-password#token=${token}`,
         expiresInMinutes: PASSWORD_RESET_TTL_MINUTES,
@@ -387,7 +434,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     await runWithTenant(systemContext(reset.tenantId, reset.userId), async () => {
       const user = await User.findOneAndUpdate(
         { _id: reset.userId, status: 'active' },
-        { $set: { passwordHash, failedLogins: 0, lockUntil: null } },
+        { $set: { passwordHash, failedLogins: 0, lockUntil: null, mustChangePassword: false } },
       );
       if (!user) throw linkInvalid();
       await Promise.all([
@@ -397,8 +444,44 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     });
   }
 
+  /**
+   * The signed-in user changes their password (TEAM-6: required after a temporary password).
+   * Runs in the request's tenant context. Signs out every other device.
+   */
+  async function changePassword(
+    auth: AuthContext,
+    currentPassword: string,
+    newPassword: string,
+    ip: string | null,
+  ): Promise<void> {
+    const user = await User.findById(auth.userId).select('+passwordHash').orFail();
+    if (!(await verifyPassword(currentPassword, user.passwordHash))) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Validation failed', {
+        currentPassword: ['This is not your current password'],
+      });
+    }
+    if (await verifyPassword(newPassword, user.passwordHash)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Validation failed', {
+        newPassword: ['Choose a password different from the current one'],
+      });
+    }
+    const wasTemporary = user.mustChangePassword;
+    user.passwordHash = await hashPassword(newPassword);
+    user.mustChangePassword = false;
+    await user.save();
+    await Session.deleteMany({ userId: user._id, _id: { $ne: auth.sessionId } });
+    await recordUserAudit({
+      actorId: auth.userId,
+      action: 'user.password_change',
+      target: { type: 'user', id: user._id },
+      meta: { wasTemporary },
+      ip,
+    });
+  }
+
   return {
     login,
+    changePassword,
     refresh,
     logout,
     listSessions,

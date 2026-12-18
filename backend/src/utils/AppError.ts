@@ -30,6 +30,14 @@ export const ERROR_CODES = [
   'MFA_SETUP_REQUIRED',
   // Auth: wrong email or password (one generic code, so emails can't be enumerated)
   'INVALID_CREDENTIALS',
+  // Self-serve signup (AUTH-10). Only returned after a correct password, so they reveal nothing
+  // to someone who doesn't know it.
+  'EMAIL_NOT_VERIFIED',
+  'TENANT_PENDING',
+  'TENANT_REJECTED',
+  'SIGNUP_CLOSED',
+  // TEAM-6: a member created with a temporary password must set their own first
+  'PASSWORD_CHANGE_REQUIRED',
   // Skeleton (transport level)
   'PAYLOAD_TOO_LARGE',
   'SERVICE_UNAVAILABLE',

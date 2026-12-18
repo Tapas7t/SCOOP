@@ -1,5 +1,16 @@
 // Mirrors backend/src/modules/platform (platform.service.ts responses).
-export type TenantStatus = 'active' | 'suspended' | 'deleted';
+import type { Industry } from '../auth/types';
+export type TenantStatus = 'pending' | 'active' | 'suspended' | 'rejected' | 'deleted';
+
+export type SignupMode = 'approval' | 'open' | 'closed';
+
+/** Self-serve signup details (PRD AUTH-10); null for businesses created here. */
+export interface TenantSignup {
+  emailVerified: boolean;
+  decidedAt: string | null;
+  rejectionReason: string | null;
+  owner: { name: string; email: string | null; phone: string | null } | null;
+}
 
 export interface PlatformAdmin {
   _id: string;
@@ -25,9 +36,11 @@ export interface TenantListItem {
   timezone: string;
   country: string;
   currency: string;
+  industry?: Industry;
   usage: { agents: number; leads: number; lastActiveAt: string | null };
   createdAt: string;
   userCounts: UserCounts;
+  signup?: TenantSignup | null;
 }
 
 export interface CreateTenantInput {
@@ -35,6 +48,7 @@ export interface CreateTenantInput {
   timezone: string;
   adminName: string;
   adminEmail: string;
+  industry: Industry;
 }
 
 export interface CreateTenantResult {

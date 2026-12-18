@@ -19,6 +19,7 @@ import type { TeamService } from '../team/team.service.js';
 import { AppError } from '../../utils/AppError.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from './user.model.js';
+import { dealValueOf } from '../settings/rules.js';
 
 const emailPrefsBody = z
   .object({ followUpReminders: z.boolean().optional(), dailyDigest: z.boolean().optional() })
@@ -42,7 +43,9 @@ export function createUsersRouter(deps: { accessTokenSecret: string; team: TeamS
     const auth = getAuth(req);
     const [user, tenant] = await Promise.all([
       User.findById(auth.userId),
-      Tenant.findById(auth.tenantId).select('name slug timezone country currency settings'),
+      Tenant.findById(auth.tenantId).select(
+        'name slug timezone country currency industry settings',
+      ),
     ]);
     if (user?.status !== 'active' || !tenant) {
       throw new AppError(404, 'NOT_FOUND', 'Resource not found');
@@ -62,6 +65,9 @@ export function createUsersRouter(deps: { accessTokenSecret: string; team: TeamS
           // Lists the lead screens need (PRD SET-2).
           lostReasons: tenant.settings?.lostReasons ?? [],
           leadSources: tenant.settings?.leadSources ?? [],
+          industry: tenant.industry,
+          // SET-6: whether Won asks for an amount, and what it's called.
+          dealValue: dealValueOf(tenant),
         },
       },
     });

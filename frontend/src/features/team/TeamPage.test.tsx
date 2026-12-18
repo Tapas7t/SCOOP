@@ -100,4 +100,67 @@ describe('TeamPage', () => {
       await within(dialog).findByText('A business needs at least one active admin'),
     ).toBeInTheDocument();
   });
+
+  it('adds a member with a temporary password and shows what to hand over', async () => {
+    const { calls, user } = renderPage({
+      ui: <TeamPage />,
+      path: '/admin/team',
+      url: '/admin/team',
+      handler: (call) => {
+        if (call.method === 'POST' && call.url === '/team/members') {
+          return {
+            status: 201,
+            data: {
+              success: true,
+              data: member({
+                id: 'm9',
+                name: 'Sunil Kumar',
+                email: null,
+                phone: '+919730012345',
+                mustChangePassword: true,
+              }),
+            },
+          };
+        }
+        return list(team);
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Add member' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a team member' });
+    await user.click(within(dialog).getByRole('button', { name: 'Temporary password' }));
+    await user.type(within(dialog).getByLabelText('Name'), 'Sunil Kumar');
+    await user.type(within(dialog).getByLabelText('Mobile number'), '97300 12345');
+    await user.click(within(dialog).getByRole('button', { name: 'Add member' }));
+    expect(await within(dialog).findByText('Use at least 8 characters')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Generate' }));
+    const password = within(dialog).getByLabelText<HTMLInputElement>('Temporary password').value;
+    expect(password).toMatch(/^[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$/);
+    await user.click(within(dialog).getByRole('button', { name: 'Add member' }));
+
+    await waitFor(() => {
+      expect(calls.find((c) => c.url === '/team/members')?.body).toEqual({
+        name: 'Sunil Kumar',
+        phone: '97300 12345',
+        role: 'agent',
+        temporaryPassword: password,
+      });
+    });
+    expect(await within(dialog).findByText(password)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Sunil Kumar is added/)).toBeInTheDocument();
+  });
+
+  it('marks members who still have a temporary password and copes with no email', async () => {
+    renderPage({
+      ui: <TeamPage />,
+      path: '/admin/team',
+      url: '/admin/team',
+      handler: () =>
+        list([
+          ...team,
+          member({ id: 'm9', name: 'Sunil Kumar', email: null, mustChangePassword: true }),
+        ]),
+    });
+    expect(await screen.findByText('Temporary password')).toBeInTheDocument();
+  });
 });

@@ -1,5 +1,6 @@
-// User: tenant-scoped. One user belongs to exactly one tenant in v1 (PRD §2), so email
-// is unique platform-wide; login looks it up with withoutTenantScope().
+// User: tenant-scoped. One user belongs to exactly one tenant in v1 (PRD §2), so email and
+// phone are each unique platform-wide; login looks either up with withoutTenantScope().
+// Email is optional for members an admin creates with a temporary password (TEAM-6).
 import { type HydratedDocument, type InferSchemaType, model, Schema, type Types } from 'mongoose';
 import { tenantScope } from '../../db/plugins/tenantScope.js';
 import { AVAILABILITY, USER_ROLES, USER_STATUSES } from './user.roles.js';
@@ -10,17 +11,22 @@ const PRIVATE_FIELDS = ['passwordHash', 'failedLogins', 'lockUntil', '__v'] as c
 const userSchema = new Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 100 },
-    // E.164 (normalised with the tenant's default country), or null.
+    // E.164 (normalised with the tenant's default country), or null. Unique when set.
     phone: { type: String, default: null, match: /^\+[1-9]\d{6,14}$/ },
+    // Unique when set (see the indexes below).
     email: {
       type: String,
-      required: true,
+      default: null,
       lowercase: true,
       trim: true,
       maxlength: 254,
-      unique: true,
       match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
     },
+    // False only for a business owner who signed up and hasn't opened the link yet (AUTH-10).
+    emailVerified: { type: Boolean, default: true },
+    // Set when an admin creates the user with a temporary password (TEAM-6): they must choose
+    // their own before anything else.
+    mustChangePassword: { type: Boolean, default: false },
     // Not required: invited users have no password yet, Google users may never have one.
     passwordHash: { type: String, select: false },
     role: { type: String, enum: USER_ROLES, required: true },
@@ -51,6 +57,17 @@ userSchema.plugin(tenantScope);
 
 // Every compound index starts with tenantId (PRD §5 rule 3).
 userSchema.index({ tenantId: 1, role: 1, status: 1 });
+// Platform-wide uniqueness, for login by email or phone. Partial, so any number of users can
+// have no email or no phone. (Older databases have a plain unique email_1 index:
+// `npm run db:migrate-user-indexes` replaces it.)
+userSchema.index(
+  { email: 1 },
+  { unique: true, name: 'email_unique', partialFilterExpression: { email: { $type: 'string' } } },
+);
+userSchema.index(
+  { phone: 1 },
+  { unique: true, name: 'phone_unique', partialFilterExpression: { phone: { $type: 'string' } } },
+);
 
 // tenantId is added by the tenantScope plugin, so it isn't in the inferred type.
 export type UserAttrs = InferSchemaType<typeof userSchema> & { tenantId: Types.ObjectId };

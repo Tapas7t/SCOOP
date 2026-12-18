@@ -21,6 +21,7 @@
     "db:seed": "tsx scripts/seed.ts",
     "db:backfill-closed-at": "tsx scripts/backfill-closed-at.ts",
     "db:backfill-last-note": "tsx scripts/backfill-last-note.ts",
+    "db:migrate-user-indexes": "tsx scripts/migrate-user-indexes.ts",
     "rules:run": "tsx scripts/run-rules.ts",
     "perf:check": "tsx scripts/perf-check.ts",
     "platform:create-admin": "tsx scripts/create-platform-admin.ts",

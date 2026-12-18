@@ -19,6 +19,8 @@ export interface BusinessSettings {
   lostReasons: string[];
   openLeadCap: number | null;
   rules: RuleSettings;
+  /** SET-6; missing only in older test fixtures. */
+  dealValue?: { enabled: boolean; label: string };
 }
 
 export interface SettingsUpdate {
@@ -30,6 +32,7 @@ export interface SettingsUpdate {
   lostReasons?: string[];
   openLeadCap?: number | null;
   rules?: Partial<RuleSettings>;
+  dealValue?: { enabled?: boolean; label?: string };
 }
 
 const key = ['settings'] as const;

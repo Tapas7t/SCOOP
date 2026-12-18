@@ -30,6 +30,22 @@ const ForgotPasswordPage = lazy(() =>
     default: m.ForgotPasswordPage,
   })),
 );
+const SignupPage = lazy(() =>
+  import('./features/auth/pages/SignupPage').then((m) => ({ default: m.SignupPage })),
+);
+const VerifyEmailPage = lazy(() =>
+  import('./features/auth/pages/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })),
+);
+const WaitingApprovalPage = lazy(() =>
+  import('./features/auth/pages/WaitingApprovalPage').then((m) => ({
+    default: m.WaitingApprovalPage,
+  })),
+);
+const ChangePasswordPage = lazy(() =>
+  import('./features/auth/pages/ChangePasswordPage').then((m) => ({
+    default: m.ChangePasswordPage,
+  })),
+);
 const TenantsPage = lazy(() =>
   import('./features/platform/pages/TenantsPage').then((m) => ({ default: m.TenantsPage })),
 );
@@ -107,9 +123,15 @@ export function AppRoutes() {
         </Route>
         <Route path="/accept-invite" element={<AcceptInvitePage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        {/* Business signup (AUTH-10) */}
+        <Route path="/signup" element={<SignupPage />} />
+        <Route path="/signup/waiting" element={<WaitingApprovalPage />} />
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
 
         {/* Business admins */}
         <Route element={<RequireAuth />}>
+          {/* TEAM-6: first login with a temporary password */}
+          <Route path="/change-password" element={<ChangePasswordPage />} />
           <Route element={<RequireRole roles={['admin']} />}>
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<DashboardPage />} />

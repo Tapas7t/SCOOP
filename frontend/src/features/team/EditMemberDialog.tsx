@@ -82,7 +82,7 @@ export function EditMemberDialog({ member, onClose }: { member: TeamMember; onCl
       open
       onClose={onClose}
       title={`Edit ${member.name}`}
-      description={member.email}
+      description={member.email ?? member.phone ?? undefined}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>

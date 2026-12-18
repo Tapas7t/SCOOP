@@ -11,6 +11,21 @@ export interface TenantSummary {
   /** Business lists (PRD SET-2): lost reasons for closing leads, known lead sources. */
   lostReasons: string[];
   leadSources: string[];
+  industry?: Industry;
+  /** PRD SET-6: whether Won asks for an amount, and what the amount is called. */
+  dealValue?: DealValueSettings;
+}
+
+export type Industry = 'real_estate' | 'education' | 'insurance' | 'finance' | 'other';
+
+export interface DealValueSettings {
+  enabled: boolean;
+  label: string;
+}
+
+/** Older sessions (and test fixtures) may not carry dealValue: on, "Deal value". */
+export function dealValueOf(tenant: Pick<TenantSummary, 'dealValue'> | undefined) {
+  return tenant?.dealValue ?? { enabled: true, label: 'Deal value' };
 }
 
 export interface EmailPrefs {
@@ -22,9 +37,12 @@ export interface CurrentUser {
   _id: string;
   tenantId: string;
   name: string;
-  email: string;
+  /** Null for members an admin created with a temporary password and no email (TEAM-6). */
+  email: string | null;
   phone: string | null;
   role: UserRole;
+  /** Temporary password: must set their own before anything else (TEAM-6). */
+  mustChangePassword?: boolean;
   status: 'invited' | 'active' | 'deactivated';
   availability: 'available' | 'away';
   leadCap: number | null;

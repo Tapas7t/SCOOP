@@ -61,7 +61,7 @@ export async function sendFollowUpEmails(deps: EmailJobDeps, now: Date = new Dat
           }).select('name'),
           User.findOne({ _id: followUp.agentId, status: 'active' }).select('name email emailPrefs'),
         ]);
-        if (!lead || !agent || agent.emailPrefs?.followUpReminders === false) continue;
+        if (!lead || !agent?.email || agent.emailPrefs?.followUpReminders === false) continue;
         try {
           await deps.mailer.send(
             followUpReminderEmail({

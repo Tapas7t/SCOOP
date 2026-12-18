@@ -158,7 +158,7 @@ export function AccountMenu({
             <Avatar name={user.name} size="md" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-gray-900">{user.name}</p>
-              <p className="truncate text-xs text-gray-500">{user.email}</p>
+              <p className="truncate text-xs text-gray-500">{user.email ?? user.phone}</p>
             </div>
             <Badge tone={user.role === 'admin' ? 'blue' : 'slate'}>{roleLabel}</Badge>
           </div>

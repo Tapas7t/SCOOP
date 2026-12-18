@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, Navigate, useLocation } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { FullPageSpinner } from '../../../components/ui/Spinner';
@@ -9,6 +9,7 @@ import { TextField } from '../../../components/ui/TextField';
 import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
 import { AuthCard } from '../AuthCard';
+import { resendVerification } from '../api';
 import { useAuth } from '../authContext';
 import { loginErrorMessage } from '../messages';
 import { type LoginValues, loginSchema } from '../schemas';
@@ -23,7 +24,12 @@ export function LoginPage() {
   const { state, notice, login } = useAuth();
   const location = useLocation();
   const { from, message } = (location.state ?? {}) as LocationState;
+  const navigate = useNavigate();
   const [formError, setFormError] = useState<string | null>(null);
+  /** EMAIL_NOT_VERIFIED: the signed-up owner's email, so they can ask for a new link. */
+  const [unverified, setUnverified] = useState<string | null>(null);
+  const [resent, setResent] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const {
     register,
     handleSubmit,
@@ -41,28 +47,55 @@ export function LoginPage() {
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
+    setUnverified(null);
+    setResent(null);
+    const identifier = values.identifier.trim();
     try {
-      await login(values.email.trim(), values.password);
+      await login(identifier, values.password);
     } catch (error) {
       const apiError = toApiError(error);
       if (
         apiError.code === 'VALIDATION_ERROR' &&
-        applyServerFieldErrors(apiError.fields, setError, ['email', 'password'])
+        applyServerFieldErrors(apiError.fields, setError, ['identifier', 'password'])
       ) {
+        return;
+      }
+      // A signed-up owner whose business isn't open yet (AUTH-10).
+      if (apiError.code === 'TENANT_PENDING') {
+        void navigate('/signup/waiting', { state: { verified: true } });
+        return;
+      }
+      if (apiError.code === 'EMAIL_NOT_VERIFIED') {
+        setUnverified(identifier.includes('@') ? identifier : '');
         return;
       }
       setFormError(loginErrorMessage(apiError));
     }
   });
 
+  const resend = async () => {
+    if (!unverified) return;
+    setResending(true);
+    try {
+      setResent(await resendVerification(unverified));
+    } catch (error) {
+      setFormError(loginErrorMessage(toApiError(error)));
+    } finally {
+      setResending(false);
+    }
+  };
+
   return (
     <AuthCard
       title="Log in to Scoop"
-      subtitle="Use the email your business invited you with."
+      subtitle="Use your email or phone number."
       footer={
-        <Link to="/platform/login" className="hover:text-gray-900">
-          Platform owner? Log in here
-        </Link>
+        <p>
+          New to Scoop?{' '}
+          <Link to="/signup" className="font-semibold text-brand-600 hover:text-brand-700">
+            Create a business account
+          </Link>
+        </p>
       }
     >
       <form onSubmit={(event) => void onSubmit(event)} noValidate className="space-y-4">
@@ -70,13 +103,33 @@ export function LoginPage() {
           <Alert tone="info">{message ?? notice}</Alert>
         )}
         {formError && <Alert tone="error">{formError}</Alert>}
+        {unverified !== null && (
+          <Alert tone="warning">
+            <p>Confirm your email first: open the link we sent you when you signed up.</p>
+            {resent ? (
+              <p className="mt-2">{resent}</p>
+            ) : (
+              unverified !== '' && (
+                <button
+                  type="button"
+                  onClick={() => void resend()}
+                  disabled={resending}
+                  className="mt-2 font-semibold underline underline-offset-2 hover:no-underline disabled:opacity-60"
+                >
+                  {resending ? 'Sending…' : 'Send me a new link'}
+                </button>
+              )
+            )}
+          </Alert>
+        )}
         <TextField
-          label="Email"
-          type="email"
-          autoComplete="email"
-          inputMode="email"
-          error={errors.email?.message}
-          {...register('email')}
+          label="Email or phone number"
+          type="text"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          error={errors.identifier?.message}
+          {...register('identifier')}
         />
         <TextField
           label="Password"

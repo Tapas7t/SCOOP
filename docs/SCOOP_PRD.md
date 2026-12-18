@@ -122,6 +122,8 @@ v1 = Phases 0–2 of the roadmap. Each requirement has an ID for tickets and tes
 | AUTH-7 | Account lockout: 5 failed logins → 15 min lock. | P0 |
 | AUTH-8 | Users can see and revoke their active sessions. | P1 |
 | AUTH-9 | Suspended business: all its users are logged out and blocked with `TENANT_SUSPENDED`. | P0 |
+| AUTH-10 | Public business signup at `/signup` (business name, industry, owner name, email, phone, password). The business starts `pending`; the owner is its admin. Email verification link (24 h, single use). The platform owner approves or rejects (optional reason) from a pending list; the owner is emailed either way. Platform setting `signupMode`: approval (default), open (active once verified) or closed. Honeypot field, 5 signups per hour per IP, and the same response whether or not the email or phone is taken. Moved into v1 from Phase 4. | P0 |
+| AUTH-11 | Log in with email **or** phone number + password. Phones are normalised to E.164 (+91 when no code is typed); same generic error and lockout either way. Phone and email are each unique across Scoop. OTP login by SMS/WhatsApp is in the backlog. | P0 |
 
 ### 4.2 Team management
 
@@ -132,6 +134,7 @@ v1 = Phases 0–2 of the roadmap. Each requirement has an ID for tickets and tes
 | TEAM-3 | Agent availability toggle (Available / Away); Away agents receive no new leads. Admin can set it for anyone. | P0 |
 | TEAM-4 | Admin cannot deactivate or demote themselves if they are the last admin (`CANNOT_SELF_DEMOTE`). | P0 |
 | TEAM-5 | Anyone can change their own name and phone on My profile (`PATCH /users/me`). Email and role stay with admins. Audited with field names only. | P1 |
+| TEAM-6 | Team → Add member offers two ways: invite link (TEAM-1) or create with a temporary password (name, phone required, email optional, role). The member must set their own password on first login before anything else. Audited without the password. | P0 |
 
 ### 4.3 Lead import
 
@@ -219,6 +222,8 @@ v1 = Phases 0–2 of the roadmap. Each requirement has an ID for tickets and tes
 | SET-2 | Editable lists: lead sources, lost reasons (defaults: Price, No response, Wrong number, Not interested, Chose competitor, Other). | P0 |
 | SET-3 | Distribution, cap, response-time and stale-rule settings. | P0 |
 | SET-4 | Delete business: admin types the business name to confirm; data is soft-deleted, then purged after 30 days. | P0 |
+| SET-5 | Industry presets: the industry picked at signup (Real estate, Education, Insurance, Finance, Other) pre-fills lead sources, lost reasons and the deal value label. All editable afterwards. | P1 |
+| SET-6 | Deal value: `settings.dealValue { enabled, label }`. The label (Deal value, Course fee, Premium, Loan amount…) is used wherever the amount shows. Turned off: Won asks for no amount, and the dashboard, reports and exports hide amounts. | P1 |
 
 ## 5. Multi-tenancy and data model
 
@@ -407,7 +412,7 @@ Pricing and billing are not on the roadmap; Scoop stays free until a decision is
 - **Phase 1 · Core MVP:** team management (TEAM-*), import with mapping and error report (IMP-*), round-robin distribution with caps (DIST-*), agent workspace with Call / WhatsApp and quick logging (WORK-*), follow-ups (FUP-1 to FUP-3), activity timeline (ACT-\*), basic dashboard (REP-1).
 - **Phase 2 · No lead slips:** response-time and stale rules with auto-reassign (SLA-*), in-app and email notifications, Socket.io live updates, Won / Lost reporting, per-agent, source and lost-reason reports (REP-2 to REP-4), settings (SET-*).
 - **Phase 3 · Pilot:** production deploy (Mumbai region), Atlas backups and a tested restore, Sentry and logging, Terms of Service, Privacy Policy and data processing agreement reviewed by a lawyer, 2–3 businesses onboarded by hand, weekly feedback and fixes.
-- **Phase 4 · Self-serve:** public signup with email verification, guided onboarding (invite team, first import), in-app help, marketing page, abuse limits for free signups.
+- **Phase 4 · Self-serve:** guided onboarding (public signup with approval moved into v1, AUTH-10) (invite team, first import), in-app help, marketing page, abuse limits for free signups.
 - **Phase 5 · Growth backlog:** website-form webhook / API key, Facebook and Google lead-ad sync, Manager role, custom fields and statuses, weighted and rule-based assignment, browser push, bulk actions, Hindi UI, pricing if ever needed.
 
 ## 11. Risks, open questions and build instructions
@@ -422,7 +427,7 @@ Pricing and billing are not on the roadmap; Scoop stays free until a decision is
 | Agents don't log activity, so reports and rules are wrong | High | One-tap logging after Call / WhatsApp; auto New → Contacted; stale rules make gaps visible. |
 | Scope creep before anyone uses it | Medium | v1 frozen to Phases 0–2; new ideas go to the Phase 5 backlog. |
 | Legal exposure from storing personal data | Medium | Lawyer review of terms and privacy policy before the pilot; do-not-call and deletion built in. |
-| Free tier attracts abuse (spam imports) | Medium | Platform owner creates tenants manually until Phase 4; import rate limits. |
+| Free tier attracts abuse (spam imports) | Medium | New signups wait for the platform owner's approval by default (AUTH-10); signup and import rate limits. |
 
 ### Open questions
 

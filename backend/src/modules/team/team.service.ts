@@ -17,7 +17,9 @@ import { OPEN_STATUSES } from '../leads/lead.rules.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { notifyAdmins } from '../notifications/notifications.service.js';
 import { User, type UserDocument } from '../users/user.model.js';
+import { hashPassword } from '../auth/password.js';
 import type {
+  CreateMemberBody,
   DeactivateBody,
   InviteBody,
   ListTeamQuery,
@@ -28,14 +30,35 @@ import type {
 export interface TeamMember {
   id: string;
   name: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   role: string;
   status: string;
   availability: string;
   leadCap: number | null;
   openLeads: number;
+  /** Created with a temporary password and hasn't set their own yet (TEAM-6). */
+  mustChangePassword: boolean;
   createdAt: Date;
+}
+
+const phoneTaken = () =>
+  new AppError(409, 'CONFLICT', 'This phone number is already used by another account', {
+    phone: ['This phone number is already used by another account'],
+  });
+const emailTaken = () =>
+  new AppError(409, 'CONFLICT', 'A user with this email already exists', {
+    email: ['A user with this email already exists'],
+  });
+
+/** Saves, turning a duplicate phone (unique across Scoop) into a 409 on the phone field. */
+async function savePhoneChecked(user: UserDocument): Promise<void> {
+  try {
+    await user.save();
+  } catch (error) {
+    if (isDuplicateKey(error)) throw phoneTaken();
+    throw error;
+  }
 }
 
 const lastAdmin = () =>
@@ -81,13 +104,14 @@ function memberView(user: UserDocument, openLeads: number): TeamMember {
   return {
     id: user.id,
     name: user.name,
-    email: user.email,
+    email: user.email ?? null,
     phone: user.phone ?? null,
     role: user.role,
     status: user.status,
     availability: user.availability,
     leadCap: user.leadCap ?? null,
     openLeads,
+    mustChangePassword: user.mustChangePassword,
     createdAt: user.createdAt,
   };
 }
@@ -250,7 +274,7 @@ export function createTeamService(deps: { auth: AuthService }) {
     }
 
     if (changed.length > 0) {
-      await user.save();
+      await savePhoneChecked(user);
       // A new role must not ride on an old refresh token.
       if (changed.includes('role')) await Session.deleteMany({ userId: user._id });
       await recordUserAudit({
@@ -408,7 +432,7 @@ export function createTeamService(deps: { auth: AuthService }) {
       }
     }
     if (changed.length > 0) {
-      await user.save();
+      await savePhoneChecked(user);
       await recordUserAudit({
         actorId: actor.userId,
         action: 'user.profile_update',
@@ -420,11 +444,65 @@ export function createTeamService(deps: { auth: AuthService }) {
     return { name: user.name, phone: user.phone ?? null };
   }
 
+  /**
+   * TEAM-6: creates an active member with a temporary password the admin hands over. They log
+   * in with their phone (or email) and must set their own password first. Phone and email are
+   * each unique across Scoop.
+   */
+  async function createWithPassword(
+    input: CreateMemberBody,
+    actor: AuthContext,
+    ip: string | null,
+  ) {
+    const tenant = await currentTenant();
+    const phone = normalisePhoneField(input.phone, tenant.country, 'phone');
+    if (phone === null) throw phoneTaken(); // unreachable: the schema requires a phone
+    const email = input.email ?? null;
+    const [phoneUsed, emailUsed] = await withoutTenantScope(
+      'team create member: check phone and email are free',
+      () =>
+        Promise.all([
+          User.exists({ phone }),
+          email ? User.exists({ email }) : Promise.resolve(null),
+        ]),
+    );
+    if (phoneUsed) throw phoneTaken();
+    if (emailUsed) throw emailTaken();
+
+    let user: UserDocument;
+    try {
+      user = await User.create({
+        name: input.name,
+        phone,
+        email,
+        role: input.role,
+        status: 'active',
+        passwordHash: await hashPassword(input.temporaryPassword),
+        mustChangePassword: true,
+      });
+    } catch (error) {
+      if (isDuplicateKey(error)) {
+        const keys = (error as { keyPattern?: Record<string, unknown> }).keyPattern ?? {};
+        throw 'email' in keys ? emailTaken() : phoneTaken();
+      }
+      throw error;
+    }
+    await recordUserAudit({
+      actorId: actor.userId,
+      action: 'user.create_with_password',
+      target: { type: 'user', id: user._id },
+      meta: { role: user.role, hasEmail: email !== null },
+      ip,
+    });
+    return memberView(user, 0);
+  }
+
   return {
     list,
     get,
     recentActivity,
     invite,
+    createWithPassword,
     update,
     deactivate,
     setOwnAvailability,

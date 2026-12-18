@@ -8,9 +8,13 @@ import { TextField } from '../../../components/ui/TextField';
 import { toApiError } from '../../../lib/api/errors';
 import { parseMoneyToPaise } from '../../../lib/format';
 import { useAuth } from '../../auth/authContext';
+import { useDealValue } from '../../auth/useDealValue';
 import { useChangeStatus } from '../api';
 
-/** WORK-6: Won needs a deal value, Lost needs a reason from the business's list. */
+/**
+ * WORK-6: Won needs the business's amount (SET-6: named by it, or not asked at all when off),
+ * Lost needs a reason from the business's list.
+ */
 export function CloseLeadDialog({
   leadId,
   outcome,
@@ -23,6 +27,8 @@ export function CloseLeadDialog({
   const { state } = useAuth();
   const tenant = state.status === 'authenticated' ? state.user.tenant : null;
   const reasons = tenant?.lostReasons ?? [];
+  const dealValue = useDealValue();
+  const askAmount = outcome === 'won' && dealValue.enabled;
   const change = useChangeStatus();
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
@@ -41,14 +47,14 @@ export function CloseLeadDialog({
     if (outcome === null) return;
     setError(null);
     let wonValue: number | undefined;
-    if (outcome === 'won') {
+    if (askAmount) {
       const paise = parseMoneyToPaise(amount);
       if (paise === null) {
-        setError('Enter the deal value, e.g. 25000 or 25000.50.');
+        setError(`Enter the ${dealValue.label.toLowerCase()}, e.g. 25000 or 25000.50.`);
         return;
       }
       wonValue = paise;
-    } else if (reason === '') {
+    } else if (outcome === 'lost' && reason === '') {
       setError('Choose why the lead was lost.');
       return;
     }
@@ -56,7 +62,11 @@ export function CloseLeadDialog({
       await change.mutateAsync({
         id: leadId,
         status: outcome,
-        ...(outcome === 'lost' ? { lostReason: reason } : { wonValue }),
+        ...(outcome === 'lost'
+          ? { lostReason: reason }
+          : wonValue === undefined
+            ? {}
+            : { wonValue }),
         ...(note.trim() ? { note: note.trim() } : {}),
       });
       close();
@@ -88,15 +98,17 @@ export function CloseLeadDialog({
       <div className="space-y-4">
         {error && <Alert tone="error">{error}</Alert>}
         {outcome === 'won' ? (
-          <TextField
-            label={`Deal value (${tenant?.currency ?? 'INR'})`}
-            inputMode="decimal"
-            placeholder="25000"
-            value={amount}
-            onChange={(e) => {
-              setAmount(e.target.value);
-            }}
-          />
+          askAmount && (
+            <TextField
+              label={`${dealValue.label} (${tenant?.currency ?? 'INR'})`}
+              inputMode="decimal"
+              placeholder="25000"
+              value={amount}
+              onChange={(e) => {
+                setAmount(e.target.value);
+              }}
+            />
+          )
         ) : (
           <SelectField
             label="Lost reason"

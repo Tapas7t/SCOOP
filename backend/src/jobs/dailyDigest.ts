@@ -93,7 +93,8 @@ async function digestForTenant(
         detail: l.flags?.overdue ? 'Not contacted yet (Overdue)' : 'No recent activity (Stale)',
       })),
     ];
-    if (todayItems.length + overdueItems.length === 0) continue;
+    // Members created with a temporary password may have no email (TEAM-6).
+    if (todayItems.length + overdueItems.length === 0 || !agent.email) continue;
     try {
       await deps.mailer.send(
         dailyDigestEmail({

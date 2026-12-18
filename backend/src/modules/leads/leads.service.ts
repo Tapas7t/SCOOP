@@ -18,6 +18,7 @@ import {
 } from '../distribution/distribution.service.js';
 import { FollowUp } from '../followUps/followUp.model.js';
 import { cancelPendingFollowUps, moveFollowUps } from '../followUps/followUps.service.js';
+import { dealValueOf } from '../settings/rules.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { Activity, type ActivityDocument } from './activity.model.js';
@@ -452,8 +453,20 @@ export function createLeadsService() {
         throw fieldError('lostReason', "Must be one of the business's lost reasons");
       }
     }
-    if (to === 'won' && input.wonValue === undefined) {
-      throw new AppError(400, 'WON_VALUE_REQUIRED', 'Enter the deal value');
+    // SET-6: with amounts switched off, Won asks for none (and stores none).
+    let wonValue: number | null = null;
+    if (to === 'won') {
+      const dealValue = dealValueOf(await currentTenant());
+      if (dealValue.enabled) {
+        if (input.wonValue === undefined) {
+          throw new AppError(
+            400,
+            'WON_VALUE_REQUIRED',
+            `Enter the ${dealValue.label.toLowerCase()}`,
+          );
+        }
+        wonValue = input.wonValue;
+      }
     }
 
     const now = new Date();
@@ -463,7 +476,7 @@ export function createLeadsService() {
         $set: {
           status: to,
           lostReason,
-          wonValue: to === 'won' ? (input.wonValue ?? null) : null,
+          wonValue,
           closedAt: to === 'won' || to === 'lost' ? now : null,
           lastActivityAt: now,
           ...CLEAR_STALE,
@@ -489,7 +502,7 @@ export function createLeadsService() {
         from,
         to,
         ...(lostReason ? { lostReason } : {}),
-        ...(to === 'won' ? { wonValue: input.wonValue } : {}),
+        ...(wonValue !== null ? { wonValue } : {}),
         ...(input.note ? { note: input.note } : {}),
         ...(isReopen(from, to) ? { reopened: true } : {}),
       },

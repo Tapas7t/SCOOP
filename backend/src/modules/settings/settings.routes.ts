@@ -16,7 +16,7 @@ import { logger } from '../../utils/logger.js';
 import { REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH } from '../auth/auth.config.js';
 import { Session } from '../auth/session.model.js';
 import { HHMM, isTimeZone, Tenant, type TenantDocument } from '../tenants/tenant.model.js';
-import { rulesOf } from './rules.js';
+import { dealValueOf, rulesOf } from './rules.js';
 
 const hhmm = z.string().regex(HHMM, { error: 'Use 24-hour time, e.g. 09:30' });
 const rulesBody = z
@@ -79,6 +79,20 @@ const updateSettingsBody = z
     /** Default open-lead cap per agent; null = no cap. User.leadCap overrides it. */
     openLeadCap: z.number().int().min(0).max(10_000).nullable().optional(),
     rules: rulesBody.optional(),
+    /** SET-6: the amount recorded on Won leads; off = no amounts anywhere. */
+    dealValue: z
+      .object({
+        enabled: z.boolean().optional(),
+        label: z
+          .string()
+          .trim()
+          .min(1, { error: 'Enter a name, e.g. Deal value' })
+          .max(40, { error: 'At most 40 characters' })
+          .optional(),
+      })
+      .strict()
+      .refine((d) => Object.keys(d).length > 0, { error: 'Nothing to update' })
+      .optional(),
   })
   .strict()
   .refine((b) => Object.keys(b).length > 0, { error: 'Nothing to update' });
@@ -98,6 +112,7 @@ function auditable(tenant: TenantDocument) {
     lostReasons: [...(tenant.settings?.lostReasons ?? [])],
     openLeadCap: tenant.settings?.openLeadCap ?? null,
     rules: rulesOf(tenant.settings),
+    dealValue: dealValueOf(tenant),
   };
 }
 
@@ -111,6 +126,8 @@ function settingsView(tenant: TenantDocument) {
     lostReasons: tenant.settings?.lostReasons ?? [],
     openLeadCap: tenant.settings?.openLeadCap ?? null,
     rules: rulesOf(tenant.settings),
+    industry: tenant.industry,
+    dealValue: dealValueOf(tenant),
   };
 }
 
@@ -135,6 +152,12 @@ export function createSettingsRouter(deps: { accessTokenSecret: string }): Route
     if (body.leadSources !== undefined) tenant.set('settings.leadSources', body.leadSources);
     if (body.lostReasons !== undefined) tenant.set('settings.lostReasons', body.lostReasons);
     if (body.openLeadCap !== undefined) tenant.set('settings.openLeadCap', body.openLeadCap);
+    if (body.dealValue?.enabled !== undefined) {
+      tenant.set('settings.dealValue.enabled', body.dealValue.enabled);
+    }
+    if (body.dealValue?.label !== undefined) {
+      tenant.set('settings.dealValue.label', body.dealValue.label);
+    }
     if (body.rules) {
       // Merge onto the current values (also upgrades a legacy boolean autoReassign).
       const next = rulesOf(tenant.settings);

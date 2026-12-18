@@ -12,7 +12,7 @@ import { useAuth } from '../auth/authContext';
 import { useTeam } from './api';
 import { DeactivateDialog } from './DeactivateDialog';
 import { EditMemberDialog } from './EditMemberDialog';
-import { InviteDialog } from './InviteDialog';
+import { AddMemberDialog } from './AddMemberDialog';
 import { LeadCapCard } from './LeadCapCard';
 import type { TeamMember } from './types';
 import { EditIcon, UserOffIcon, UserPlusIcon } from '../../components/icons';
@@ -32,7 +32,7 @@ export function TeamPage() {
     <section className="space-y-6">
       <PageHeader
         title="Team"
-        description="Invite agents and admins, and manage access."
+        description="Add agents and admins, and manage access."
         actions={
           <Button
             onClick={() => {
@@ -40,7 +40,7 @@ export function TeamPage() {
             }}
           >
             <UserPlusIcon className="size-4" />
-            Invite member
+            Add member
           </Button>
         }
       />
@@ -84,7 +84,7 @@ export function TeamPage() {
                             {member.name}
                           </Link>
                           {member.id === myId && <span className="text-gray-500"> (you)</span>}
-                          <p className="truncate text-gray-500">{member.email}</p>
+                          {member.email && <p className="truncate text-gray-500">{member.email}</p>}
                           {member.phone && (
                             <p className="text-gray-500 tabular-nums">
                               {formatPhone(member.phone)}
@@ -106,6 +106,9 @@ export function TeamPage() {
                         </Badge>
                         {member.status === 'active' && member.availability === 'away' && (
                           <Badge tone="amber">Away</Badge>
+                        )}
+                        {member.status === 'active' && member.mustChangePassword && (
+                          <Badge tone="slate">Temporary password</Badge>
                         )}
                       </div>
                     </td>
@@ -157,7 +160,7 @@ export function TeamPage() {
         </>
       )}
 
-      <InviteDialog
+      <AddMemberDialog
         open={inviteOpen}
         onClose={() => {
           setInviteOpen(false);

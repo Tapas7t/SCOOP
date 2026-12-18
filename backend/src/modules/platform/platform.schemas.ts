@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { emailSchema, nameSchema, objectIdSchema, passwordSchema } from '../auth/auth.schemas.js';
+import { INDUSTRIES } from '../tenants/industries.js';
 import { isTimeZone, TENANT_STATUSES } from '../tenants/tenant.model.js';
+import { SIGNUP_MODES } from './platformSettings.model.js';
 
 export const platformLoginBody = z.object({
   email: emailSchema,
@@ -31,6 +33,8 @@ export const createTenantBody = z.object({
     .default('Asia/Kolkata'),
   adminEmail: emailSchema,
   adminName: nameSchema,
+  /** Pre-fills lead sources, lost reasons and the deal value label (SET-5). */
+  industry: z.enum(INDUSTRIES).default('other'),
 });
 export type CreateTenantBody = z.output<typeof createTenantBody>;
 
@@ -45,6 +49,21 @@ export const listTenantsQuery = z.object({
   status: z.enum(TENANT_STATUSES).optional(),
 });
 export type ListTenantsQuery = z.output<typeof listTenantsQuery>;
+
+export const rejectTenantBody = z
+  .object({
+    /** Optional; sent to the owner in the email. */
+    reason: z.string().trim().max(500, 'At most 500 characters').optional(),
+  })
+  .strict();
+export type RejectTenantBody = z.output<typeof rejectTenantBody>;
+
+export const updatePlatformSettingsBody = z
+  .object({
+    signupMode: z.enum(SIGNUP_MODES, { error: "Must be 'approval', 'open' or 'closed'" }),
+  })
+  .strict();
+export type UpdatePlatformSettingsBody = z.output<typeof updatePlatformSettingsBody>;
 
 export const tenantIdParams = z.object({ id: objectIdSchema });
 export type TenantIdParams = z.output<typeof tenantIdParams>;

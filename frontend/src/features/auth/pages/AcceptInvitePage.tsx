@@ -121,7 +121,11 @@ export function AcceptInvitePage() {
   if (token === null) return <InvalidLink />;
   if (state.status === 'authenticated') {
     return (
-      <SignedInAsSomeoneElse name={state.user.name} email={state.user.email} onContinue={logout} />
+      <SignedInAsSomeoneElse
+        name={state.user.name}
+        email={state.user.email ?? state.user.phone ?? ''}
+        onContinue={logout}
+      />
     );
   }
   if (preview.isPending) {

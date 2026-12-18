@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { INDUSTRIES } from '../tenants/industries.js';
 
 const MAX_PASSWORD_BYTES = 72; // bcrypt ignores everything after 72 bytes
 
@@ -35,8 +36,61 @@ export const nameSchema = z
 
 export const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Must be a valid id');
 
-export const loginBody = z.object({ email: emailSchema, password: loginPasswordSchema });
+/**
+ * AUTH-11: `identifier` is an email or a phone number. `email` is still accepted (older
+ * clients and the Postman collection).
+ */
+export const loginBody = z
+  .object({
+    identifier: z.string().trim().min(1, 'Enter your email or phone number').max(254).optional(),
+    email: z.string().trim().min(1).max(254).optional(),
+    password: loginPasswordSchema,
+  })
+  .refine((b) => (b.identifier ?? b.email) !== undefined, {
+    error: 'Enter your email or phone number',
+    path: ['identifier'],
+  })
+  .transform(({ identifier, email, password }) => ({
+    identifier: identifier ?? email ?? '',
+    password,
+  }));
 export type LoginBody = z.output<typeof loginBody>;
+
+/** AUTH-10: public business signup. `website` is a honeypot: people never see or fill it. */
+export const signupBody = z
+  .object({
+    businessName: z
+      .string({ error: 'Business name is required' })
+      .trim()
+      .min(2, 'Must be at least 2 characters')
+      .max(120, 'Must be at most 120 characters'),
+    industry: z.enum(INDUSTRIES, { error: 'Pick an industry' }),
+    name: nameSchema,
+    email: emailSchema,
+    phone: z
+      .string({ error: 'Phone is required' })
+      .trim()
+      .min(1, 'Phone is required')
+      .max(30, 'Must be a valid phone number'),
+    password: passwordSchema,
+    website: z.string().max(500).optional(),
+  })
+  .strict();
+export type SignupBody = z.output<typeof signupBody>;
+
+export const verifyEmailBody = z.object({ token: tokenSchema });
+export type VerifyEmailBody = z.output<typeof verifyEmailBody>;
+
+export const resendVerificationBody = z.object({ email: emailSchema });
+export type ResendVerificationBody = z.output<typeof resendVerificationBody>;
+
+export const changePasswordBody = z
+  .object({
+    currentPassword: loginPasswordSchema,
+    newPassword: passwordSchema,
+  })
+  .strict();
+export type ChangePasswordBody = z.output<typeof changePasswordBody>;
 
 export const acceptInviteBody = z.object({
   token: tokenSchema,

@@ -60,9 +60,10 @@ export function attachRealtime(httpServer: HttpServer, options: RealtimeOptions)
       }
       const user = await runWithTenant(
         { tenantId: claims.tenantId, userId: claims.sub, role: claims.role },
-        () => User.findById(claims.sub).select('status').lean(),
+        () => User.findById(claims.sub).select('status mustChangePassword').lean(),
       );
-      if (user?.status !== 'active') {
+      // A temporary password (TEAM-6) gets no live updates until it is changed.
+      if (user?.status !== 'active' || user.mustChangePassword) {
         next(refuse('TOKEN_INVALID'));
         return;
       }

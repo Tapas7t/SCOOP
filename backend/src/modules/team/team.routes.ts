@@ -6,6 +6,8 @@ import { tenantContext } from '../../middleware/tenantContext.js';
 import { validate } from '../../middleware/validate.js';
 import { type IdParams, idParams } from '../auth/auth.schemas.js';
 import {
+  type CreateMemberBody,
+  createMemberBody,
   type DeactivateBody,
   deactivateBody,
   type InviteBody,
@@ -47,6 +49,15 @@ export function createTeamRouter(deps: { team: TeamService; accessTokenSecret: s
   router.post('/invites', validate({ body: inviteBody }), async (req, res) => {
     const result = await team.invite(req.body as InviteBody, getAuth(req), requestMeta(req).ip);
     res.status(result.resent ? 200 : 201).json({ success: true, data: result });
+  });
+
+  router.post('/members', validate({ body: createMemberBody }), async (req, res) => {
+    const member = await team.createWithPassword(
+      req.body as CreateMemberBody,
+      getAuth(req),
+      requestMeta(req).ip,
+    );
+    res.status(201).json({ success: true, data: member });
   });
 
   router.patch('/:id', validate({ params: idParams, body: updateMemberBody }), async (req, res) => {

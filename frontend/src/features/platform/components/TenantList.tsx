@@ -4,13 +4,15 @@ import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Spinner } from '../../../components/ui/Spinner';
 import { toApiError } from '../../../lib/api/errors';
-import { useTenants, useUpdateTenantStatus } from '../queries';
+import { useApproveTenant, useTenants, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
 import { BanIcon, CheckCircleIcon } from '../../../components/icons';
 
-const STATUS_TONE: Record<TenantStatus, 'green' | 'amber' | 'red'> = {
+const STATUS_TONE: Record<TenantStatus, 'green' | 'amber' | 'red' | 'slate'> = {
+  pending: 'amber',
   active: 'green',
   suspended: 'amber',
+  rejected: 'slate',
   deleted: 'red',
 };
 
@@ -22,7 +24,9 @@ function StatusAction({ tenant }: { tenant: TenantListItem }) {
   const suspend = tenant.status === 'active';
   const error = update.error ? toApiError(update.error).message : null;
 
-  if (tenant.status === 'deleted') return null;
+  // Signups waiting for a decision are handled in the approval queue above.
+  if (tenant.status === 'deleted' || tenant.status === 'pending') return null;
+  if (tenant.status === 'rejected') return <ApproveRejected tenant={tenant} />;
   if (suspend && !confirming) {
     return (
       <Button
@@ -66,6 +70,28 @@ function StatusAction({ tenant }: { tenant: TenantListItem }) {
       >
         {suspend ? <BanIcon className="size-4" /> : <CheckCircleIcon className="size-4" />}
         {suspend ? 'Confirm suspend' : 'Activate'}
+      </Button>
+    </div>
+  );
+}
+
+/** A business rejected earlier can still be approved. */
+function ApproveRejected({ tenant }: { tenant: TenantListItem }) {
+  const approve = useApproveTenant();
+  const error = approve.error ? toApiError(approve.error).message : null;
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {error && <span className="text-sm text-red-600">{error}</span>}
+      <Button
+        variant="secondary"
+        loading={approve.isPending}
+        aria-label={`Approve ${tenant.name}`}
+        onClick={() => {
+          approve.mutate(tenant.id);
+        }}
+      >
+        <CheckCircleIcon className="size-4" />
+        Approve
       </Button>
     </div>
   );

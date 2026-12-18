@@ -19,6 +19,10 @@ import { signPlatformAccessToken } from '../auth/tokens.js';
 import { Tenant, type TenantDocument, type TenantStatus } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { PlatformAdmin, type PlatformAdminDocument } from './platformAdmin.model.js';
+import { getSignupMode, setSignupMode, type SignupMode } from './platformSettings.model.js';
+import { EmailVerification } from '../auth/emailVerification.model.js';
+import { signupDecisionEmail } from '../../services/emailTemplates.js';
+import { INDUSTRY_PRESETS } from '../tenants/industries.js';
 import type { CreateTenantBody, ListTenantsQuery } from './platform.schemas.js';
 
 const DAY_MS = 86_400_000;
@@ -51,6 +55,7 @@ export function tenantSummary(tenant: TenantDocument) {
     timezone: tenant.timezone,
     country: tenant.country,
     currency: tenant.currency,
+    industry: tenant.industry,
     usage: tenant.usage,
     createdAt: tenant.createdAt,
     updatedAt: tenant.updatedAt,
@@ -69,7 +74,7 @@ export function slugify(name: string): string {
   return slug.length > 0 ? slug : 'business';
 }
 
-async function uniqueSlug(name: string): Promise<string> {
+export async function uniqueSlug(name: string): Promise<string> {
   const base = slugify(name);
   for (let n = 1; n <= 20; n += 1) {
     const candidate = n === 1 ? base : `${base}-${String(n)}`;
@@ -231,6 +236,28 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
       ]),
     );
 
+    // Self-serve signups: who signed up, for the approval queue (AUTH-10).
+    const ownerIds = tenants.flatMap((t) => (t.signup?.ownerUserId ? [t.signup.ownerUserId] : []));
+    const owners =
+      ownerIds.length === 0
+        ? []
+        : await withoutTenantScope('platform: signup owners', () =>
+            User.find({ _id: { $in: ownerIds } }).select('name email phone emailVerified'),
+          );
+    const ownerById = new Map(owners.map((o) => [o.id, o]));
+    const signupOf = (t: TenantDocument) => {
+      if (!t.signup) return null;
+      const owner = ownerById.get(t.signup.ownerUserId.toString());
+      return {
+        emailVerified: t.signup.emailVerifiedAt !== null && t.signup.emailVerifiedAt !== undefined,
+        decidedAt: t.signup.decidedAt ?? null,
+        rejectionReason: t.signup.rejectionReason ?? null,
+        owner: owner
+          ? { name: owner.name, email: owner.email ?? null, phone: owner.phone ?? null }
+          : null,
+      };
+    };
+
     const counts = new Map<string, UserCounts>();
     for (const row of rows) {
       const key = row._id.tenantId.toString();
@@ -254,6 +281,7 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     return {
       data: tenants.map((t) => ({
         ...tenantSummary(t),
+        signup: signupOf(t),
         userCounts: counts.get(t.id) ?? {
           total: 0,
           admins: 0,
@@ -279,10 +307,17 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     );
     if (emailTaken) throw new AppError(409, 'CONFLICT', 'A user with this email already exists');
 
+    const preset = INDUSTRY_PRESETS[input.industry];
     const tenant = await Tenant.create({
       name: input.name,
       slug: await uniqueSlug(input.name),
       timezone: input.timezone,
+      industry: input.industry,
+      settings: {
+        leadSources: preset.leadSources,
+        lostReasons: preset.lostReasons,
+        dealValue: { enabled: true, label: preset.dealValueLabel },
+      },
     });
 
     let created;
@@ -349,6 +384,13 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     const tenant = await Tenant.findById(tenantId);
     if (!tenant) throw notFound();
     const previousStatus = tenant.status;
+    if (previousStatus === 'pending' || previousStatus === 'rejected') {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        'This business signed up and is waiting for a decision. Approve or reject it instead.',
+      );
+    }
     if (previousStatus === 'deleted') {
       const deletedAt = tenant.deletedAt?.getTime() ?? 0;
       const restorable = status === 'active' && Date.now() - deletedAt < PURGE_AFTER_DAYS * DAY_MS;
@@ -382,5 +424,135 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     return { tenant: tenantSummary(tenant), sessionsRevoked };
   }
 
-  return { login, listTenants, createTenant, updateTenantStatus };
+  /** The signup's owner, for the decision email. Null for businesses the owner created. */
+  async function signupOwner(tenant: TenantDocument) {
+    const ownerId = tenant.signup?.ownerUserId;
+    if (!ownerId) return null;
+    return runWithTenant(systemContext(tenant._id), () =>
+      User.findById(ownerId).select('name email'),
+    );
+  }
+
+  async function sendDecision(
+    tenant: TenantDocument,
+    approved: boolean,
+    reason: string | null,
+  ): Promise<boolean> {
+    const owner = await signupOwner(tenant);
+    if (!owner?.email) return false;
+    try {
+      await deps.mailer.send(
+        signupDecisionEmail({
+          to: owner.email,
+          name: owner.name,
+          businessName: tenant.name,
+          approved,
+          reason,
+          loginLink: `${config.clientUrl}/login`,
+        }),
+      );
+      return true;
+    } catch (error) {
+      logger.error('Signup decision email failed', {
+        tenantId: tenant.id,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+      return false;
+    }
+  }
+
+  /**
+   * AUTH-10: approve a business that signed up (or one rejected earlier). The owner must have
+   * confirmed their email first. Emails the owner.
+   */
+  async function approveTenant(tenantId: string, adminId: string, ip: string | null) {
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant?.signup || (tenant.status !== 'pending' && tenant.status !== 'rejected')) {
+      if (!tenant || tenant.status === 'deleted') throw notFound();
+      throw new AppError(409, 'CONFLICT', 'This business is not waiting for approval');
+    }
+    if (!tenant.signup.emailVerifiedAt) {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        "The owner hasn't confirmed their email yet. Approve once they have.",
+      );
+    }
+    const previousStatus = tenant.status;
+    tenant.status = 'active';
+    tenant.set('signup.decidedAt', new Date());
+    tenant.set('signup.rejectionReason', null);
+    await tenant.save();
+    const emailSent = await sendDecision(tenant, true, null);
+    await recordPlatformAudit({
+      adminId,
+      action: 'tenant.approve',
+      tenantId: tenant._id,
+      target: { type: 'tenant', id: tenant._id },
+      meta: { previousStatus, emailSent },
+      ip,
+    });
+    return { tenant: tenantSummary(tenant), emailSent };
+  }
+
+  /** AUTH-10: reject a pending signup, with an optional reason for the owner. */
+  async function rejectTenant(
+    tenantId: string,
+    reason: string | undefined,
+    adminId: string,
+    ip: string | null,
+  ) {
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant || tenant.status === 'deleted') throw notFound();
+    if (!tenant.signup || tenant.status !== 'pending') {
+      throw new AppError(409, 'CONFLICT', 'This business is not waiting for approval');
+    }
+    const cleanReason = reason && reason.length > 0 ? reason : null;
+    tenant.status = 'rejected';
+    tenant.set('signup.decidedAt', new Date());
+    tenant.set('signup.rejectionReason', cleanReason);
+    await tenant.save();
+    await runWithTenant(systemContext(tenant._id), () =>
+      Promise.all([Session.deleteMany({}), EmailVerification.deleteMany({})]),
+    );
+    const emailSent = await sendDecision(tenant, false, cleanReason);
+    await recordPlatformAudit({
+      adminId,
+      action: 'tenant.reject',
+      tenantId: tenant._id,
+      target: { type: 'tenant', id: tenant._id },
+      // The reason itself is free text: kept on the tenant, not copied into the log.
+      meta: { hasReason: cleanReason !== null, emailSent },
+      ip,
+    });
+    return { tenant: tenantSummary(tenant), emailSent };
+  }
+
+  async function getSettings() {
+    return { signupMode: await getSignupMode() };
+  }
+
+  async function updateSettings(mode: SignupMode, adminId: string, ip: string | null) {
+    const previous = await getSignupMode();
+    const signupMode = await setSignupMode(mode);
+    await recordPlatformAudit({
+      adminId,
+      action: 'platform.settings_update',
+      tenantId: null,
+      meta: { signupMode: { from: previous, to: signupMode } },
+      ip,
+    });
+    return { signupMode };
+  }
+
+  return {
+    login,
+    listTenants,
+    createTenant,
+    updateTenantStatus,
+    approveTenant,
+    rejectTenant,
+    getSettings,
+    updateSettings,
+  };
 }

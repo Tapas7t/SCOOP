@@ -2,14 +2,66 @@
 import { client } from '../../lib/api/client';
 import { refreshClient } from '../../lib/api/refreshClient';
 import type { ApiSuccess, TokenResponse } from '../../lib/api/types';
-import type { CurrentUser } from './types';
+import type { CurrentUser, Industry } from './types';
 
-export async function login(email: string, password: string): Promise<TokenResponse> {
+/** `identifier` is an email or a phone number (AUTH-11). */
+export async function login(identifier: string, password: string): Promise<TokenResponse> {
   const res = await refreshClient.post<ApiSuccess<TokenResponse>>('/auth/login', {
-    email,
+    identifier,
     password,
   });
   return res.data.data;
+}
+
+export interface SignupOptions {
+  open: boolean;
+  needsApproval: boolean;
+  industries: { value: Industry; label: string; dealValueLabel: string }[];
+}
+
+export async function fetchSignupOptions(): Promise<SignupOptions> {
+  const res = await refreshClient.get<ApiSuccess<SignupOptions>>('/auth/signup-options');
+  return res.data.data;
+}
+
+export interface SignupInput {
+  businessName: string;
+  industry: Industry;
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  /** Honeypot: people never see or fill it. */
+  website: string;
+}
+
+export async function signup(input: SignupInput): Promise<string> {
+  const res = await refreshClient.post<ApiSuccess<{ message: string }>>('/auth/signup', input);
+  return res.data.data.message;
+}
+
+export async function verifyEmail(token: string): Promise<{ status: 'pending' | 'active' }> {
+  const res = await refreshClient.post<ApiSuccess<{ status: 'pending' | 'active' }>>(
+    '/auth/verify-email',
+    { token },
+  );
+  return res.data.data;
+}
+
+export async function resendVerification(email: string): Promise<string> {
+  const res = await refreshClient.post<ApiSuccess<{ message: string }>>(
+    '/auth/resend-verification',
+    { email },
+  );
+  return res.data.data.message;
+}
+
+/** Signed in: uses the access token, so it goes through `client`. */
+export async function changePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  await client.post('/auth/change-password', input);
 }
 
 export async function fetchCurrentUser(): Promise<CurrentUser> {

@@ -148,3 +148,85 @@ ${sections
     html,
   };
 }
+
+/** AUTH-10: the link a business owner opens after signing up. */
+export function verifyEmailEmail(input: {
+  to: string;
+  name: string;
+  businessName: string;
+  link: string;
+  expiresInHours: number;
+}): MailMessage {
+  const lines = [
+    `Hi ${input.name},`,
+    `Thanks for signing ${input.businessName} up for Scoop.`,
+    `Confirm your email with the link below. It works once and expires in ${String(input.expiresInHours)} hours.`,
+    "If you didn't sign up, ignore this email.",
+  ];
+  return {
+    to: input.to,
+    subject: 'Confirm your email for Scoop',
+    text: `${lines.join('\n\n')}\n\n${input.link}\n`,
+    html: layout(lines, input.link, 'Confirm email'),
+  };
+}
+
+/**
+ * AUTH-10: someone signed up with an email or phone that already has an account. Sent to the
+ * email they typed, so the signup page itself never says whether an account exists.
+ */
+export function signupExistsEmail(input: {
+  to: string;
+  reason: 'email' | 'phone';
+  loginLink: string;
+}): MailMessage {
+  const lines =
+    input.reason === 'email'
+      ? [
+          'Someone tried to create a Scoop business account with this email address.',
+          'You already have a Scoop account. Log in, or reset your password from the login page if you forgot it.',
+          "If this wasn't you, you can ignore this email.",
+        ]
+      : [
+          'Someone tried to create a Scoop business account with this email address.',
+          "We couldn't create it: that phone number is already used by another Scoop account. Sign up again with a different phone number, or log in.",
+          "If this wasn't you, you can ignore this email.",
+        ];
+  return {
+    to: input.to,
+    subject: 'About your Scoop signup',
+    text: `${lines.join('\n\n')}\n\n${input.loginLink}\n`,
+    html: layout(lines, input.loginLink, 'Go to Scoop'),
+  };
+}
+
+/** AUTH-10: the platform owner approved or rejected a signup. */
+export function signupDecisionEmail(input: {
+  to: string;
+  name: string;
+  businessName: string;
+  approved: boolean;
+  reason: string | null;
+  loginLink: string;
+}): MailMessage {
+  const lines = input.approved
+    ? [
+        `Hi ${input.name},`,
+        `Good news: ${input.businessName} is approved on Scoop.`,
+        'Log in to add your team and import your leads.',
+      ]
+    : [
+        `Hi ${input.name},`,
+        `We couldn't approve ${input.businessName} on Scoop.`,
+        ...(input.reason ? [`Reason: ${input.reason}`] : []),
+        'Reply to this email if you think this is a mistake.',
+      ];
+  return {
+    to: input.to,
+    subject: input.approved
+      ? `${input.businessName} is approved on Scoop`
+      : `About your Scoop signup for ${input.businessName}`,
+    text: `${lines.join('\n\n')}\n\n${input.loginLink}\n`,
+    html: layout(lines, input.loginLink, input.approved ? 'Log in' : 'Go to Scoop'),
+  };
+}

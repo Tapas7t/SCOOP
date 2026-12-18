@@ -10,7 +10,8 @@ export interface AuthContextValue {
   state: AuthState;
   /** A message for the login page, e.g. after the session expired. */
   notice: string | null;
-  login: (email: string, password: string) => Promise<CurrentUser>;
+  /** `identifier`: email or phone number. */
+  login: (identifier: string, password: string) => Promise<CurrentUser>;
   logout: () => Promise<void>;
   /** Re-reads GET /users/me, e.g. after changing availability. */
   reloadUser: () => Promise<void>;
