@@ -9,13 +9,16 @@ import { DangerZone } from './DangerZone';
 import { GeneralPanel } from './GeneralPanel';
 import { ListsPanel } from './ListsPanel';
 import { RulesPanel } from './RulesPanel';
+import { BuildingIcon, ListIcon, ReassignIcon, WarningIcon } from '../../components/icons';
 
 type Tab = 'general' | 'lists' | 'rules' | 'danger';
-const TABS: { id: Tab; label: string; shortLabel?: string }[] = [
-  { id: 'general', label: 'General' },
-  { id: 'lists', label: 'Lists' },
-  { id: 'rules', label: 'Distribution and rules', shortLabel: 'Rules' },
-  { id: 'danger', label: 'Danger zone', shortLabel: 'Delete' },
+type TabDef = Parameters<typeof Tabs<Tab>>[0]['tabs'][number];
+
+const TABS: TabDef[] = [
+  { id: 'general', label: 'General', icon: BuildingIcon },
+  { id: 'lists', label: 'Lists', icon: ListIcon },
+  { id: 'rules', label: 'Distribution and rules', shortLabel: 'Rules', icon: ReassignIcon },
+  { id: 'danger', label: 'Danger zone', shortLabel: 'Delete', icon: WarningIcon },
 ];
 
 /** Business settings (PRD §4.10, SET-1..SET-4), one tab per area; the tab is in the URL. */

@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router';
-import { BellIcon } from '../../components/icons';
+import { BellIcon, ReadAllIcon } from '../../components/icons';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, ErrorState } from '../../components/ui/EmptyState';
@@ -133,6 +133,7 @@ export function NotificationsPage() {
                 markRead.mutate({ all: true });
               }}
             >
+              <ReadAllIcon className="size-4" />
               Mark all read
             </Button>
           )

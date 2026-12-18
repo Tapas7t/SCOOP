@@ -8,6 +8,7 @@ import { toApiError } from '../../lib/api/errors';
 import { useAuth } from '../auth/authContext';
 import { type BusinessSettings, useUpdateSettings } from './api';
 import { countryOptions, currencyOptions, timeZoneOptions, utcOffset } from './options';
+import { SaveIcon } from '../../components/icons';
 
 type Fields = Pick<BusinessSettings, 'name' | 'timezone' | 'country' | 'currency'>;
 
@@ -124,6 +125,7 @@ export function GeneralPanel({ settings }: { settings: BusinessSettings }) {
         </SelectField>
         <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
           <Button type="submit" loading={update.isPending} disabled={changed.length === 0}>
+            <SaveIcon className="size-4" />
             Save details
           </Button>
           {message && (

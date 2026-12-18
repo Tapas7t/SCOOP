@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { formatMoney } from '../../../lib/format';
 import { useAuth } from '../../auth/authContext';
 import { useMyStats } from '../../dashboard/api';
+import { CallIcon, FollowUpIcon, WonIcon } from '../../../components/icons';
 
 export function MyStatsCard() {
   const stats = useMyStats();
@@ -17,17 +18,19 @@ export function MyStatsCard() {
   }
   const s = stats.data;
   const items = [
-    { label: "Today's calls", value: s.callsToday, to: null },
+    { label: "Today's calls", value: s.callsToday, to: null, icon: CallIcon },
     {
       label: 'Follow-ups due',
       value: s.followUpsDue,
       to: '/agent/follow-ups',
       alert: s.followUpsDue > 0,
+      icon: FollowUpIcon,
     },
     {
       label: 'Won this month',
       value: s.wonThisMonth,
       to: null,
+      icon: WonIcon,
       note: s.wonValueThisMonth > 0 ? formatMoney(s.wonValueThisMonth, currency) : undefined,
     },
   ];
@@ -42,7 +45,10 @@ export function MyStatsCard() {
               >
                 {item.value.toLocaleString('en-IN')}
               </span>
-              <span className="mt-0.5 text-xs font-medium text-gray-500">{item.label}</span>
+              <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-gray-500">
+                <item.icon className="size-3.5 shrink-0" />
+                {item.label}
+              </span>
               {item.note && (
                 <span className="truncate text-xs font-semibold text-status-won-text">
                   {item.note}

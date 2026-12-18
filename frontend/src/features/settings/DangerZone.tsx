@@ -8,6 +8,7 @@ import { TextField } from '../../components/ui/TextField';
 import { toApiError } from '../../lib/api/errors';
 import { useAuth } from '../auth/authContext';
 import { useDeleteBusiness } from './api';
+import { TrashIcon } from '../../components/icons';
 
 /** SET-4: delete the business. The admin types its name; data is purged 30 days later. */
 export function DangerZone({ businessName }: { businessName: string }) {
@@ -24,6 +25,7 @@ export function DangerZone({ businessName }: { businessName: string }) {
           setOpen(true);
         }}
       >
+        <TrashIcon className="size-4" />
         Delete business
       </Button>
       {open && (
@@ -76,6 +78,7 @@ function DeleteDialog({ businessName, onClose }: { businessName: string; onClose
             loading={remove.isPending}
             onClick={() => void submit()}
           >
+            <TrashIcon className="size-4" />
             Delete business
           </Button>
         </>

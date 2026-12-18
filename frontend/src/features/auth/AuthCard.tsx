@@ -15,7 +15,7 @@ export function AuthCard({
   footer?: ReactNode;
 }) {
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-gradient-to-b from-brand-50 to-gray-50 px-4 py-10">
+    <main className="flex min-h-dvh flex-col items-center justify-center auth-backdrop px-4 py-10">
       <Logo variant="stacked" height={104} className="mb-8" />
       <div className="w-full max-w-sm rounded-xl border border-gray-200 bg-white p-6 shadow-panel sm:p-8">
         <h1 className="text-2xl font-bold tracking-tight">

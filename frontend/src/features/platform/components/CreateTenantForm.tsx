@@ -9,6 +9,7 @@ import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
 import { emailField } from '../../auth/schemas';
 import { useCreateTenant } from '../queries';
+import { BuildingIcon } from '../../../components/icons';
 
 function isTimeZone(value: string): boolean {
   try {
@@ -124,6 +125,7 @@ export function CreateTenantForm() {
           {...register('adminEmail')}
         />
         <Button type="submit" fullWidth loading={isSubmitting}>
+          <BuildingIcon className="size-4" />
           Create business and send invite
         </Button>
       </form>

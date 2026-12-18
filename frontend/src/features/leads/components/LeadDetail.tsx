@@ -1,6 +1,16 @@
 // The lead's full detail (WORK-2): shared by the agent's lead page and the admin's lead drawer.
 import { type ReactNode, useState } from 'react';
-import { ChatIcon, PhoneIcon } from '../../../components/icons';
+import {
+  ChatIcon,
+  EditIcon,
+  LostIcon,
+  NoteIcon,
+  PhoneIcon,
+  ReassignIcon,
+  TrashIcon,
+  UndoIcon,
+  WonIcon,
+} from '../../../components/icons';
 import { Alert } from '../../../components/ui/Alert';
 import { Avatar } from '../../../components/ui/Avatar';
 import { Badge } from '../../../components/ui/Badge';
@@ -103,6 +113,7 @@ function NoteForm({ leadId }: { leadId: string }) {
           loading={log.isPending}
           onClick={() => void save()}
         >
+          <NoteIcon className="size-4" />
           Add note
         </Button>
       </div>
@@ -144,6 +155,13 @@ function StatusActions({ lead, isAdmin }: { lead: Lead; isAdmin: boolean }) {
             loading={change.isPending && change.variables.status === status}
             onClick={() => void move(status)}
           >
+            {reopen ? (
+              <UndoIcon className="size-4" />
+            ) : status === 'won' ? (
+              <WonIcon className="size-4" />
+            ) : status === 'lost' ? (
+              <LostIcon className="size-4" />
+            ) : null}
             {reopen ? 'Reopen' : `Mark ${STATUS_LABEL[status].toLowerCase()}`}
           </Button>
         ))}
@@ -220,6 +238,7 @@ function Assignment({ lead }: { lead: Lead }) {
             );
           }}
         >
+          <ReassignIcon className="size-4" />
           {lead.assignedTo ? 'Reassign' : 'Assign'}
         </Button>
       </div>
@@ -241,6 +260,7 @@ function DeleteLead({ lead, onDeleted }: { lead: Lead; onDeleted: () => void }) 
           setOpen(true);
         }}
       >
+        <TrashIcon className="size-4" />
         Delete lead
       </Button>
       <ConfirmDialog
@@ -325,6 +345,7 @@ export function LeadDetail({
               setEditing(true);
             }}
           >
+            <EditIcon className="size-4" />
             Edit
           </Button>
         }

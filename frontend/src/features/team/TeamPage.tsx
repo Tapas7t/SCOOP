@@ -15,6 +15,7 @@ import { EditMemberDialog } from './EditMemberDialog';
 import { InviteDialog } from './InviteDialog';
 import { LeadCapCard } from './LeadCapCard';
 import type { TeamMember } from './types';
+import { EditIcon, UserOffIcon, UserPlusIcon } from '../../components/icons';
 
 const STATUS_TONE = { active: 'green', invited: 'amber', deactivated: 'slate' } as const;
 
@@ -38,6 +39,7 @@ export function TeamPage() {
               setInviteOpen(true);
             }}
           >
+            <UserPlusIcon className="size-4" />
             Invite member
           </Button>
         }
@@ -124,6 +126,7 @@ export function TeamPage() {
                             }}
                             aria-label={`Edit ${member.name}`}
                           >
+                            <EditIcon className="size-4" />
                             Edit
                           </Button>
                           <Button
@@ -134,6 +137,7 @@ export function TeamPage() {
                             }}
                             aria-label={`Deactivate ${member.name}`}
                           >
+                            <UserOffIcon className="size-4" />
                             Deactivate
                           </Button>
                         </div>

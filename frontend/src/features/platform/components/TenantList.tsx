@@ -6,6 +6,7 @@ import { Spinner } from '../../../components/ui/Spinner';
 import { toApiError } from '../../../lib/api/errors';
 import { useTenants, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
+import { BanIcon, CheckCircleIcon } from '../../../components/icons';
 
 const STATUS_TONE: Record<TenantStatus, 'green' | 'amber' | 'red'> = {
   active: 'green',
@@ -30,6 +31,7 @@ function StatusAction({ tenant }: { tenant: TenantListItem }) {
           setConfirming(true);
         }}
       >
+        <BanIcon className="size-4" />
         Suspend
       </Button>
     );
@@ -62,6 +64,7 @@ function StatusAction({ tenant }: { tenant: TenantListItem }) {
         }}
         aria-label={`${suspend ? 'Confirm suspend' : 'Activate'} ${tenant.name}`}
       >
+        {suspend ? <BanIcon className="size-4" /> : <CheckCircleIcon className="size-4" />}
         {suspend ? 'Confirm suspend' : 'Activate'}
       </Button>
     </div>

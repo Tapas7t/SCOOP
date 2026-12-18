@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { type ComponentType, useRef } from 'react';
 
 /** Pill tabs with arrow-key movement. The caller renders the panel. */
 export function Tabs<T extends string>({
@@ -8,7 +8,14 @@ export function Tabs<T extends string>({
   label,
 }: {
   /** shortLabel: shown on phones; the full label stays the tab's accessible name. */
-  tabs: { id: T; label: string; shortLabel?: string; count?: number | undefined }[];
+  tabs: {
+    id: T;
+    label: string;
+    shortLabel?: string;
+    count?: number | undefined;
+    /** Decorative; the label stays visible. */
+    icon?: ComponentType<{ className?: string }>;
+  }[];
   value: T;
   onChange: (id: T) => void;
   label: string;
@@ -29,6 +36,7 @@ export function Tabs<T extends string>({
     >
       {tabs.map((t, i) => {
         const selected = t.id === value;
+        const TabIcon = t.icon;
         return (
           <button
             key={t.id}
@@ -53,6 +61,7 @@ export function Tabs<T extends string>({
                 : 'border border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50'
             }`}
           >
+            {TabIcon && <TabIcon className="size-4 shrink-0" />}
             {t.shortLabel ? (
               <>
                 <span className="sm:hidden">{t.shortLabel}</span>

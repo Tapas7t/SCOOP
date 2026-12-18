@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import { Outlet } from 'react-router';
+import { ShieldIcon } from '../../components/icons';
 import { PageSkeleton } from '../../components/ui/Skeleton';
 import { Logo } from '../../components/Logo';
 import { Avatar } from '../../components/ui/Avatar';
@@ -14,7 +15,8 @@ export function PlatformLayout() {
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 md:px-6">
           <div className="flex items-center gap-3">
             <Logo height={26} />
-            <span className="rounded-md bg-brand-900 px-2 py-0.5 text-xs font-semibold text-white">
+            <span className="inline-flex items-center gap-1 rounded-md bg-brand-900 px-2 py-0.5 text-xs font-semibold text-white">
+              <ShieldIcon className="size-3.5" />
               Platform
             </span>
           </div>

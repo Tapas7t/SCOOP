@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
+  ClockIcon,
   CloseIcon,
   DownloadIcon,
   FilterIcon,
   InboxIcon,
   PlusIcon,
   SearchIcon,
+  StaleIcon,
+  UserPlusIcon,
 } from '../../../components/icons';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
@@ -40,11 +43,16 @@ const OPEN = 'new,contacted,qualified';
 
 /** Quick views over the Flag filter: the lists that need someone to act (PRD REP-4). */
 type View = 'all' | 'overdue' | 'stale' | 'needsAssignment';
-const VIEWS: { id: View; label: string; shortLabel?: string }[] = [
-  { id: 'all', label: 'All leads', shortLabel: 'All' },
-  { id: 'overdue', label: 'Overdue' },
-  { id: 'stale', label: 'Stale' },
-  { id: 'needsAssignment', label: 'Needs an agent', shortLabel: 'No agent' },
+const VIEWS: {
+  id: View;
+  label: string;
+  shortLabel?: string;
+  icon: typeof InboxIcon;
+}[] = [
+  { id: 'all', label: 'All leads', shortLabel: 'All', icon: InboxIcon },
+  { id: 'overdue', label: 'Overdue', icon: ClockIcon },
+  { id: 'stale', label: 'Stale', icon: StaleIcon },
+  { id: 'needsAssignment', label: 'Needs an agent', shortLabel: 'No agent', icon: UserPlusIcon },
 ];
 const VIEW_HINT: Partial<Record<View, string>> = {
   overdue: 'Not contacted within the first-contact time. Select leads to reassign them.',
