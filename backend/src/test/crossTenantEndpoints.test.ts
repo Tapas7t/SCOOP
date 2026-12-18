@@ -26,7 +26,7 @@ let adminA: TestUser;
 let agentA: TestUser;
 let adminB: TestUser;
 let agentB: TestUser;
-const ids = { lead: '', followUp: '', importId: '', session: '', notification: '' };
+const ids = { lead: '', followUp: '', importId: '', session: '', notification: '', note: '' };
 /** Strings of business A that must never appear in a response to business B. */
 const secrets: string[] = [];
 
@@ -136,6 +136,21 @@ const CASES: Case[] = [
     method: 'GET',
     route: '/leads/:id/activities',
     url: () => `/leads/${ids.lead}/activities`,
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'PATCH',
+    route: '/leads/:id/activities/:activityId/note',
+    url: () => `/leads/${ids.lead}/activities/${ids.note}/note`,
+    body: () => ({ note: 'Overwritten' }),
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'DELETE',
+    route: '/leads/:id/activities/:activityId/note',
+    url: () => `/leads/${ids.lead}/activities/${ids.note}/note`,
     who: 'adminB',
     expect: 'denied',
   },
@@ -389,8 +404,14 @@ beforeAll(async () => {
       title: 'Secret notification A',
       leadId: lead._id,
     });
-    await Activity.create({ leadId: lead._id, type: 'note', payload: { text: 'Secret note A' } });
+    const note = await Activity.create({
+      leadId: lead._id,
+      actorId: agentA.user._id,
+      type: 'note',
+      payload: { note: 'Secret note A' },
+    });
     Object.assign(ids, {
+      note: note.id,
       lead: lead.id,
       followUp: followUp.id,
       importId: imp.id,
@@ -460,6 +481,9 @@ describe('tenant isolation: another business token on every endpoint', () => {
     });
     expect(String(lead?.assignedTo)).toBe(agentA.id);
     expect(await Activity.collection.countDocuments({ leadId: lead?._id })).toBe(1);
+    // The note is untouched: not edited, not deleted.
+    const noteDoc = await Activity.collection.findOne({ leadId: lead?._id });
+    expect(noteDoc?.payload).toEqual({ note: 'Secret note A' });
     const fu = await FollowUp.collection.findOne({ leadId: lead?._id });
     expect(fu?.status).toBe('pending');
     expect(await FollowUp.collection.countDocuments({ leadId: lead?._id })).toBe(1);

@@ -23,6 +23,27 @@ export type ContactOutcome = (typeof CONTACT_OUTCOMES)[number];
 
 export const NOTE_MAX_LENGTH = 2000; // WORK-7
 
+/** Length of the note preview kept on the lead for the Leads list. */
+export const NOTE_PREVIEW_LENGTH = 140;
+/** How long a note counts as recent: highlighted, and in the "Recent notes" quick view. */
+export const RECENT_NOTE_HOURS = 24;
+
+/** How long the author can still edit or delete their own note. Admins can delete any note. */
+export const NOTE_EDIT_MINUTES = 15;
+
+export function withinNoteEditWindow(createdAt: Date, now: Date = new Date()): boolean {
+  return now.getTime() - createdAt.getTime() < NOTE_EDIT_MINUTES * 60_000;
+}
+
+/** One line of plain text, cut at a word boundary with an ellipsis when too long. */
+export function notePreview(note: string): string {
+  const line = note.replace(/\s+/g, ' ').trim();
+  if (line.length <= NOTE_PREVIEW_LENGTH) return line;
+  const cut = line.slice(0, NOTE_PREVIEW_LENGTH - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > NOTE_PREVIEW_LENGTH * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 /**
  * Allowed moves. New → Contacted → Qualified → Won / Lost; Contacted can close directly.
  * Won / Lost → Contacted is a reopen, admins only.

@@ -21,6 +21,7 @@ export function makeLead(overrides: Partial<Lead> = {}): Lead {
     closedAt: null,
     flags: { overdue: false, stale: false, needsAssignment: false },
     doNotCall: false,
+    lastNote: null,
     createdAt: '2026-12-01T10:00:00.000Z',
     updatedAt: '2026-12-01T10:00:00.000Z',
     ...overrides,

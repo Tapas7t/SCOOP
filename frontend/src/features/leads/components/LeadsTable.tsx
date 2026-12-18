@@ -8,6 +8,7 @@ import { SortableTh, TableShell, TD, TH } from '../../../components/ui/Table';
 import { formatDate, formatPhone, formatRelative } from '../../../lib/format';
 import type { Lead, LeadSort } from '../types';
 import { LeadFlags } from './LeadFlags';
+import { NoteButton } from './NoteButton';
 import { withLead } from '../urlFilters';
 
 /** Column → [ascending sort, descending sort]. */
@@ -106,24 +107,31 @@ export function LeadsTable({
                 }}
               />
             )}
-            <Link to={href(lead.id)} className="block min-w-0 flex-1 rounded-lg">
-              <div className="flex items-start justify-between gap-2">
-                <p className="truncate font-semibold text-gray-900">{lead.name}</p>
-                <StatusBadge status={lead.status} />
-              </div>
-              <p className="truncate text-sm text-gray-500 tabular-nums">
-                {formatPhone(lead.phoneE164) || lead.email}
-              </p>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
-                {showAgent && <Agent lead={lead} />}
-                {lead.nextFollowUpAt && (
-                  <span>
-                    Follow-up <FollowUp at={lead.nextFollowUpAt} />
-                  </span>
-                )}
-                <span>Active {formatRelative(lead.lastActivityAt ?? lead.createdAt)}</span>
-              </div>
-            </Link>
+            <div className="min-w-0 flex-1">
+              <Link to={href(lead.id)} className="block rounded-lg">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="truncate font-semibold text-gray-900">{lead.name}</p>
+                  <StatusBadge status={lead.status} />
+                </div>
+                <p className="truncate text-sm text-gray-500 tabular-nums">
+                  {formatPhone(lead.phoneE164) || lead.email}
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                  {showAgent && <Agent lead={lead} />}
+                  {lead.nextFollowUpAt && (
+                    <span>
+                      Follow-up <FollowUp at={lead.nextFollowUpAt} />
+                    </span>
+                  )}
+                  <span>Active {formatRelative(lead.lastActivityAt ?? lead.createdAt)}</span>
+                </div>
+              </Link>
+              {lead.lastNote && (
+                <div className="mt-2">
+                  <NoteButton note={lead.lastNote} leadHref={href(lead.id)} />
+                </div>
+              )}
+            </div>
           </li>
         ))}
       </ul>
@@ -167,7 +175,9 @@ export function LeadsTable({
             {leads.map((lead) => (
               <tr
                 key={lead.id}
-                className={`group ${selection?.selected.has(lead.id) ? 'bg-brand-50/60' : 'hover:bg-gray-50/70'}`}
+                className={
+                  selection?.selected.has(lead.id) ? 'bg-brand-50/60' : 'hover:bg-gray-50/70'
+                }
               >
                 {selection && (
                   <td className="px-4 py-3">
@@ -183,12 +193,15 @@ export function LeadsTable({
                   </td>
                 )}
                 <td className={TD}>
-                  <Link
-                    to={href(lead.id)}
-                    className="font-semibold text-gray-900 hover:text-brand-700 hover:underline"
-                  >
-                    {lead.name}
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to={href(lead.id)}
+                      className="font-semibold text-gray-900 hover:text-brand-700 hover:underline"
+                    >
+                      {lead.name}
+                    </Link>
+                    <NoteButton note={lead.lastNote} leadHref={href(lead.id)} />
+                  </div>
                   <p className="whitespace-nowrap text-gray-500 tabular-nums">
                     {formatPhone(lead.phoneE164) || lead.email}
                   </p>

@@ -23,8 +23,12 @@ import {
   listActivitiesQuery,
   type ListLeadsQuery,
   listLeadsQuery,
+  type EditNoteBody,
+  editNoteBody,
   type LogActivityBody,
   logActivityBody,
+  type NoteParams,
+  noteParams,
   type UpdateLeadBody,
   updateLeadBody,
 } from './leads.schemas.js';
@@ -164,6 +168,46 @@ export function createLeadsRouter(deps: {
         getAuth(req),
       );
       res.status(200).json({ success: true, ...result });
+    },
+  );
+
+  // Edit a note (its author, first 15 minutes) or delete it (author in that window, or any admin).
+  // Audited with ids only: the note text never goes into the audit log.
+  router.patch(
+    '/:id/activities/:activityId/note',
+    anyRole,
+    validate({ params: noteParams, body: editNoteBody }),
+    async (req, res) => {
+      const { id, activityId } = req.params as NoteParams;
+      const auth = getAuth(req);
+      const result = await leads.editNote(id, activityId, req.body as EditNoteBody, auth);
+      await recordUserAudit({
+        actorId: auth.userId,
+        action: 'lead.note_edit',
+        target: { type: 'lead', id: new Types.ObjectId(id) },
+        meta: { activityId },
+        ip: requestMeta(req).ip,
+      });
+      res.status(200).json({ success: true, data: result });
+    },
+  );
+
+  router.delete(
+    '/:id/activities/:activityId/note',
+    anyRole,
+    validate({ params: noteParams }),
+    async (req, res) => {
+      const { id, activityId } = req.params as NoteParams;
+      const auth = getAuth(req);
+      const result = await leads.deleteNote(id, activityId, auth);
+      await recordUserAudit({
+        actorId: auth.userId,
+        action: 'lead.note_delete',
+        target: { type: 'lead', id: new Types.ObjectId(id) },
+        meta: { activityId },
+        ip: requestMeta(req).ip,
+      });
+      res.status(200).json({ success: true, data: result });
     },
   );
 

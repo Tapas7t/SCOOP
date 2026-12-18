@@ -29,6 +29,8 @@ export interface Lead {
   closedAt: string | null;
   flags: { overdue: boolean; stale: boolean; needsAssignment: boolean };
   doNotCall: boolean;
+  /** Newest note (one-line preview, 140 chars max); the full note is in the history. */
+  lastNote: { text: string; by: PersonRef | null; at: string } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -54,6 +56,8 @@ export interface Activity {
   actor: PersonRef | null;
   fromUser: PersonRef | null;
   toUser: PersonRef | null;
+  /** Set when the note on this entry was deleted (payload.noteDeletedAt says when). */
+  noteDeletedBy: PersonRef | null;
   createdAt: string;
 }
 
@@ -72,6 +76,8 @@ export interface LeadQuery {
   to?: string;
   dateField?: 'createdAt' | 'closedAt';
   reached?: 'contacted' | 'qualified';
+  /** Leads with a note in the last 24 hours. */
+  recentNote?: 'true';
 }
 
 export type LeadSort =
@@ -82,7 +88,8 @@ export type LeadSort =
   | 'recentActivity'
   | 'leastRecentActivity'
   | 'name'
-  | 'nameDesc';
+  | 'nameDesc'
+  | 'latestNote';
 
 export interface LeadInput {
   name?: string;

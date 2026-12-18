@@ -275,6 +275,80 @@ describe('AdminLeadsPage', () => {
     expect(await screen.findByRole('dialog', { name: /Aarav Sharma/ })).toBeInTheDocument();
   });
 
+  it('shows the latest note, highlights recent ones, and lists them in Recent notes', async () => {
+    const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const priya = { id: 'a1', name: 'Priya Agent' };
+    const fresh = makeLead({
+      lastNote: { text: 'Wants a site visit on Sunday', by: priya, at: hourAgo },
+    });
+    const old = makeLead({
+      id: 'lead2',
+      name: 'Kabir Reddy',
+      lastNote: { text: 'Asked for brochure', by: priya, at: lastWeek },
+    });
+    const { calls, user } = renderPage({
+      ui: <AdminLeadsPage />,
+      path: '/admin/leads',
+      url: '/admin/leads',
+      handler: (call) => {
+        if (call.url === '/team') return paginated([agent]);
+        if (call.url === '/leads/lead1') return ok(fresh);
+        if (call.url === '/leads/lead1/activities') return emptyTimeline;
+        if (call.url === '/follow-ups') return paginated([]);
+        return paginated([fresh, old]);
+      },
+    });
+
+    const table = await screen.findByRole('table', { name: 'Leads' });
+    // The list shows a compact button, not the note itself.
+    expect(within(table).queryByText('Wants a site visit on Sunday')).not.toBeInTheDocument();
+    const freshButton = within(table).getByRole('button', { name: /^New note by Priya Agent/ });
+    expect(freshButton).toHaveTextContent('New note');
+    expect(within(table).getByRole('button', { name: /^Note by Priya Agent/ })).toHaveTextContent(
+      /^Note$/,
+    );
+    // Clicking shows the note in a popover; Escape closes it.
+    await user.click(freshButton);
+    const pop = screen.getByRole('dialog', { name: 'Latest note by Priya Agent' });
+    expect(within(pop).getByText('Wants a site visit on Sunday')).toBeInTheDocument();
+    expect(within(pop).getByRole('link', { name: 'Open lead and all notes' })).toHaveAttribute(
+      'href',
+      '/admin/leads?lead=lead1',
+    );
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: 'Latest note by Priya Agent' }),
+    ).not.toBeInTheDocument();
+    expect(freshButton).toHaveFocus();
+
+    // The popover's link opens the lead.
+    await user.click(freshButton);
+    await user.click(screen.getByRole('link', { name: 'Open lead and all notes' }));
+
+    // The drawer pins the latest note for the admin.
+    const drawer = await screen.findByRole('dialog', { name: /Aarav Sharma/ });
+    expect(await within(drawer).findByRole('heading', { name: 'Latest note' })).toBeInTheDocument();
+    expect(within(drawer).getAllByText('Wants a site visit on Sunday').length).toBeGreaterThan(0);
+    await user.click(within(drawer).getByRole('button', { name: 'Close lead details' }));
+
+    await user.click(screen.getByRole('tab', { name: 'Recent notes' }));
+    await waitFor(() => {
+      expect(calls.filter((c) => c.url === '/leads').at(-1)?.params).toMatchObject({
+        recentNote: 'true',
+        sort: 'latestNote',
+      });
+    });
+    expect(screen.getByText('Notes in the last 24 hours')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'All leads' }));
+    await waitFor(() => {
+      const params = calls.filter((c) => c.url === '/leads').at(-1)?.params ?? {};
+      expect(params).not.toHaveProperty('recentNote');
+      expect(params).toMatchObject({ sort: 'newest' });
+    });
+  });
+
   it('opens the date calendar when any part of the date field is clicked', async () => {
     const { user } = renderPage({
       ui: <AdminLeadsPage />,

@@ -169,6 +169,7 @@ v1 = Phases 0–2 of the roadmap. Each requirement has an ID for tickets and tes
 | WORK-5 | Status changes along the lifecycle (section 3); first logged contact moves New → Contacted automatically. | P0 |
 | WORK-6 | Marking Lost requires a lost reason from the business's list; marking Won requires a deal value (INR, editable per business currency). | P0 |
 | WORK-7 | Notes: free text, max 2,000 characters, rendered as plain text. | P0 |
+| WORK-7a | Notes can be edited or deleted by their author in the first 15 minutes; admins can delete any note at any time. The history shows "edited" or "Note deleted by …"; deleted text is removed for good. Each change is audited (ids only). | P1 |
 | WORK-8 | Do-not-call flag hides Call / WhatsApp buttons and excludes the lead from response-time rules. | P0 |
 
 ### 4.6 Follow-ups and reminders
@@ -344,6 +345,7 @@ Socket.io events (server → client): `lead:assigned`, `lead:updated`, `followup
 | 400 | `INVALID_STATUS_TRANSITION` | Transition not allowed by the lifecycle |
 | 403 | `TENANT_SUSPENDED` | Business suspended by platform owner |
 | 409 | `DUPLICATE_LEAD` | Manual create matches an existing phone or email; response includes the existing lead id if the caller may see it |
+| 403 | `NOTE_LOCKED` | Editing or deleting a note that is not yours, or after its first 15 minutes (admins may still delete) |
 | 409 | `NO_ELIGIBLE_AGENT` | Auto-assign requested with no eligible agent |
 | 423 | `ACCOUNT_LOCKED` | Too many failed logins |
 

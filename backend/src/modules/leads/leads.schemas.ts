@@ -48,6 +48,7 @@ export const LEAD_SORTS = [
   'leastRecentActivity',
   'name',
   'nameDesc',
+  'latestNote',
 ] as const;
 
 /** Funnel stages a lead has reached (the dashboard's definitions, for drill-down). */
@@ -70,6 +71,8 @@ const listLeadsObject = z.object({
   to: dateKey.optional(),
   dateField: z.enum(['createdAt', 'closedAt']).default('createdAt'),
   reached: z.enum(LEAD_STAGES).optional(),
+  // "Recent notes" quick view: leads with a note in the last RECENT_NOTE_HOURS.
+  recentNote: z.literal('true').optional(),
 });
 export const listLeadsQuery = refineRange(listLeadsObject);
 export type ListLeadsQuery = z.output<typeof listLeadsQuery>;
@@ -134,6 +137,13 @@ export const logActivityBody = z.discriminatedUnion('type', [
   z.object({ type: z.literal('note'), note: note.min(1, 'Write a note') }),
 ]);
 export type LogActivityBody = z.output<typeof logActivityBody>;
+
+/** /leads/:id/activities/:activityId/note */
+export const noteParams = z.object({ id: objectIdSchema, activityId: objectIdSchema });
+export type NoteParams = z.output<typeof noteParams>;
+
+export const editNoteBody = z.object({ note: note.min(1, 'Write a note') });
+export type EditNoteBody = z.output<typeof editNoteBody>;
 
 export const listActivitiesQuery = z.object({
   cursor: objectIdSchema.optional(),

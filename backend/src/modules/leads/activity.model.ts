@@ -1,4 +1,7 @@
 // Activity (PRD §5, ACT-1): the lead's immutable timeline. Append-only: updates are refused.
+// Two deliberate exceptions go through the raw collection in leads.service, never this model:
+// erasing a lead's personal data, and editing or deleting the text of a note (payload.note).
+// Both keep the entry itself, and note changes are marked in the payload and audited.
 import { type HydratedDocument, type InferSchemaType, model, Schema } from 'mongoose';
 import { tenantScope, type WithTenant } from '../../db/plugins/tenantScope.js';
 

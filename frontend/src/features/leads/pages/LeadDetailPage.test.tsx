@@ -117,3 +117,99 @@ describe('LeadDetailPage', () => {
     expect(await screen.findByText("This lead doesn't exist or isn't yours.")).toBeInTheDocument();
   });
 });
+
+describe('editing and deleting notes', () => {
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const entry = (id: string, actor: { id: string; name: string }, at: string, payload = {}) => ({
+    id,
+    type: 'note' as const,
+    payload,
+    actor,
+    fromUser: null,
+    toUser: null,
+    noteDeletedBy: null,
+    createdAt: at,
+  });
+  const me = { id: 'u1', name: 'Rahul Agent' };
+  const priya = { id: 'u2', name: 'Priya Agent' };
+  const timeline = [
+    entry('n1', me, minutesAgo(2), { note: 'Fresh note' }),
+    entry('n2', me, minutesAgo(30), { note: 'Old note' }),
+    entry('n3', priya, minutesAgo(1), { note: 'Priya wrote this', noteEditedAt: minutesAgo(1) }),
+    {
+      ...entry('n4', priya, minutesAgo(90)),
+      noteDeletedBy: { id: 'u9', name: 'Asha Admin' },
+      payload: { noteDeletedAt: minutesAgo(60) },
+    },
+  ];
+
+  function renderNotes(role: 'admin' | 'agent') {
+    const lead = makeLead();
+    return renderPage({
+      ui: <LeadDetailPage listPath="/agent" detailBasePath="/agent/leads" />,
+      path: '/agent/leads/:id',
+      url: `/agent/leads/${lead.id}`,
+      role,
+      handler: (call) => {
+        if (call.method === 'GET' && call.url === '/leads/lead1') return ok(lead);
+        if (call.method === 'GET' && call.url === '/leads/lead1/activities')
+          return {
+            status: 200,
+            data: { success: true, data: timeline, pagination: { limit: 20, nextCursor: null } },
+          };
+        if (call.url === '/team' || call.url === '/follow-ups') return paginated([]);
+        if (call.url.endsWith('/note')) return ok({ activity: timeline[0], lead });
+        return {
+          status: 404,
+          data: { success: false, error: { code: 'NOT_FOUND', message: 'nf' } },
+        };
+      },
+    });
+  }
+
+  const noteItem = async (text: string) =>
+    (await screen.findByText(text)).closest('li') as HTMLElement;
+
+  it('the author edits and deletes their own note in the first 15 minutes only', async () => {
+    const { calls, user } = renderNotes('agent');
+    const fresh = await noteItem('Fresh note');
+    expect(within(await noteItem('Old note')).queryByRole('button')).not.toBeInTheDocument();
+    const priyas = await noteItem('Priya wrote this');
+    expect(within(priyas).getByText('(edited)')).toBeInTheDocument();
+    expect(within(priyas).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByText(/Note deleted by Asha Admin/)).toBeInTheDocument();
+
+    await user.click(within(fresh).getByRole('button', { name: 'Edit this note' }));
+    const box = within(fresh).getByLabelText('Edit note');
+    await user.clear(box);
+    await user.type(box, 'Fresh note, fixed');
+    await user.click(within(fresh).getByRole('button', { name: 'Save note' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({
+        url: '/leads/lead1/activities/n1/note',
+        body: { note: 'Fresh note, fixed' },
+      });
+    });
+
+    await user.click(within(fresh).getByRole('button', { name: 'Delete this note' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete this note?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete note' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === 'DELETE')?.url).toBe('/leads/lead1/activities/n1/note');
+    });
+  });
+
+  it("admins can delete anyone's note at any time, but not edit it", async () => {
+    const { user } = renderNotes('admin');
+    const priyas = await noteItem('Priya wrote this');
+    expect(
+      within(priyas).queryByRole('button', { name: 'Edit this note' }),
+    ).not.toBeInTheDocument();
+    await user.click(within(priyas).getByRole('button', { name: 'Delete this note' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete this note?' });
+    expect(dialog).toHaveTextContent('The note by Priya Agent is removed for good');
+    expect(
+      within(await noteItem('Old note')).getByRole('button', { name: 'Delete this note' }),
+    ).toBeInTheDocument();
+  });
+});

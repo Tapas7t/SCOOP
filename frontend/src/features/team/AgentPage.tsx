@@ -278,6 +278,7 @@ function RecentActivity({ member }: { member: TeamMember }) {
         actor: { id: member.id, name: member.name },
         fromUser: null,
         toUser: null,
+        noteDeletedBy: null,
         createdAt: a.createdAt,
       },
       currency,

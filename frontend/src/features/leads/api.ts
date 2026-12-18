@@ -135,6 +135,33 @@ export function useLogActivity() {
   );
 }
 
+/** Edit the note on a timeline entry (its author, first 15 minutes). */
+export function useEditNote() {
+  return useLeadMutation(
+    async ({ leadId, activityId, note }: { leadId: string; activityId: string; note: string }) =>
+      (
+        await client.patch<ApiSuccess<{ activity: Activity; lead: Lead }>>(
+          `${path(leadId)}/activities/${activityId}/note`,
+          { note },
+        )
+      ).data.data,
+    (input) => input.leadId,
+  );
+}
+
+/** Delete the note on a timeline entry (its author in the first 15 minutes, or an admin). */
+export function useDeleteNote() {
+  return useLeadMutation(
+    async ({ leadId, activityId }: { leadId: string; activityId: string }) =>
+      (
+        await client.delete<ApiSuccess<{ activity: Activity; lead: Lead }>>(
+          `${path(leadId)}/activities/${activityId}/note`,
+        )
+      ).data.data,
+    (input) => input.leadId,
+  );
+}
+
 export function useAssignLeads() {
   return useLeadMutation(
     async (input: { leadIds: string[]; agentId: string }) =>

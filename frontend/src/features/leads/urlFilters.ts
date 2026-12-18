@@ -15,6 +15,7 @@ export const FILTER_KEYS = [
   'search',
   'reached',
   'flags',
+  'recentNote',
 ] as const;
 
 const SORTS: LeadSort[] = [
@@ -26,6 +27,7 @@ const SORTS: LeadSort[] = [
   'leastRecentActivity',
   'name',
   'nameDesc',
+  'latestNote',
 ];
 
 export interface LeadFilters {
@@ -39,6 +41,7 @@ export interface LeadFilters {
   search: string | null;
   reached: 'contacted' | 'qualified' | null;
   flags: string | null;
+  recentNote: boolean;
   sort: LeadSort;
   page: number;
 }
@@ -64,6 +67,7 @@ export function readFilters(params: URLSearchParams): LeadFilters {
     search: get('search'),
     reached: reached === 'contacted' || reached === 'qualified' ? reached : null,
     flags: get('flags'),
+    recentNote: params.get('recentNote') === 'true',
     sort: sort && SORTS.includes(sort) ? sort : 'newest',
     page: Math.max(1, Number(params.get('page')) || 1),
   };
@@ -79,6 +83,7 @@ export function toLeadQuery(f: LeadFilters, limit = 25): LeadQuery {
   if (f.search) q.search = f.search;
   if (f.flags) q.flags = f.flags;
   if (f.reached) q.reached = f.reached;
+  if (f.recentNote) q.recentNote = 'true';
   if (f.from) q.from = f.from;
   if (f.to) q.to = f.to;
   if (f.from || f.to) q.dateField = f.dateField;

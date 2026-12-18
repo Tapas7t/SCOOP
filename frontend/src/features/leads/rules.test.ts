@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describeActivity } from './describeActivity';
-import { nextStatuses } from './rules';
+import { isRecentNote, nextStatuses } from './rules';
 import type { Activity } from './types';
 
 describe('lead rules (client copy)', () => {
@@ -13,6 +13,15 @@ describe('lead rules (client copy)', () => {
   });
 });
 
+describe('isRecentNote', () => {
+  it('is true for notes from the last 24 hours only', () => {
+    const now = Date.parse('2026-12-18T12:00:00.000Z');
+    expect(isRecentNote('2026-12-18T11:00:00.000Z', now)).toBe(true);
+    expect(isRecentNote('2026-12-17T12:00:01.000Z', now)).toBe(true);
+    expect(isRecentNote('2026-12-17T12:00:00.000Z', now)).toBe(false);
+  });
+});
+
 describe('describeActivity', () => {
   const base: Activity = {
     id: 'a1',
@@ -21,6 +30,7 @@ describe('describeActivity', () => {
     actor: { id: 'u1', name: 'Rahul' },
     fromUser: null,
     toUser: null,
+    noteDeletedBy: null,
     createdAt: '2026-12-01T00:00:00.000Z',
   };
 

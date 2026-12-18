@@ -31,7 +31,7 @@ import {
 import { FollowUpSection } from '../../followUps/FollowUpSection';
 import { useActiveAgents } from '../../team/api';
 import { useAssignLeads, useChangeStatus, useDeleteLead, useLogActivity } from '../api';
-import { nextStatuses, STATUS_LABEL } from '../rules';
+import { isRecentNote, nextStatuses, STATUS_LABEL } from '../rules';
 import type { Lead, LeadStatus } from '../types';
 import { CloseLeadDialog } from './CloseLeadDialog';
 import { LeadFormDialog } from './LeadFormDialog';
@@ -306,7 +306,7 @@ export function LeadDetail({
   const phone = l.phoneE164;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {/* WORK-3 / WORK-8: one-tap contact, hidden when the lead is Do not call */}
       {phone && !l.doNotCall && (
         <div className="grid grid-cols-2 gap-3">
@@ -373,6 +373,8 @@ export function LeadDetail({
         </dl>
       </Panel>
 
+      {isAdmin && l.lastNote && <LatestNote note={l.lastNote} />}
+
       <Panel title="Status">
         <StatusActions lead={l} isAdmin={isAdmin} />
       </Panel>
@@ -412,5 +414,25 @@ export function LeadDetail({
         />
       )}
     </div>
+  );
+}
+
+/** Admins: the newest note, pinned so they see what the agent wrote without scrolling the history. */
+function LatestNote({ note }: { note: NonNullable<Lead['lastNote']> }) {
+  const recent = isRecentNote(note.at);
+  return (
+    <Panel
+      title="Latest note"
+      description={`${note.by?.name ?? 'Someone'}, ${formatDateTime(note.at)}`}
+      actions={recent ? <Badge tone="amber">New</Badge> : undefined}
+    >
+      <p className="flex gap-2 text-sm text-gray-800">
+        <NoteIcon className="mt-0.5 size-4 shrink-0 text-gray-400" />
+        <span className="min-w-0 break-words">{note.text}</span>
+      </p>
+      {note.text.endsWith('…') && (
+        <p className="mt-2 text-xs text-gray-500">The full note is in Notes and activity below.</p>
+      )}
+    </Panel>
   );
 }

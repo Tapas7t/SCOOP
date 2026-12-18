@@ -208,6 +208,10 @@ describe('import processing', () => {
       Activity.find({ leadId: leads[0]?._id }).sort({ _id: 1 }),
     );
     expect(notes.map((a) => a.type)).toEqual(['imported', 'note', 'assigned']);
+    // The Notes column becomes the lead's latest note, shown in the admin Leads list.
+    const noted = leads.find((l) => l.lastNote !== null);
+    expect(noted?.lastNote?.by?.toString()).toBe(adminA.id);
+    expect(noted?.lastNote?.text.length).toBeGreaterThan(0);
     const done = await inTenant(tenantA, () =>
       Notification.find({ userId: adminA.user._id, type: 'import_finished' }),
     );

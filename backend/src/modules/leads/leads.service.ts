@@ -22,8 +22,17 @@ import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { Activity, type ActivityDocument } from './activity.model.js';
 import { Lead, type LeadDocument } from './lead.model.js';
-import { isReopen, OPEN_STATUSES, transitionError } from './lead.rules.js';
+import {
+  isReopen,
+  NOTE_EDIT_MINUTES,
+  notePreview,
+  withinNoteEditWindow,
+  OPEN_STATUSES,
+  RECENT_NOTE_HOURS,
+  transitionError,
+} from './lead.rules.js';
 import type {
+  EditNoteBody,
   AssignLeadsBody,
   ChangeStatusBody,
   CreateLeadBody,
@@ -49,8 +58,15 @@ export const SORTS = {
   leastRecentActivity: { _noActivity: 1, lastActivityAt: 1, createdAt: 1 },
   name: { name: 1, _id: 1 },
   nameDesc: { name: -1, _id: -1 },
+  // Leads without a note sort last (null is the lowest value in a descending sort).
+  latestNote: { 'lastNote.at': -1, _id: -1 },
 } as const;
 const NEEDS_NULL_FLAGS = new Set(['followUp', 'followUpLatest', 'leastRecentActivity']);
+
+/** The lead's note preview, written with the activity that holds the full note. */
+function noteOf(note: string, actor: Actor, at: Date) {
+  return { text: notePreview(note), by: new Types.ObjectId(actor.userId), at };
+}
 
 /** Any activity resets the stale clock (PRD SLA-2); first contact ends "overdue" (SLA-1). */
 const CLEAR_STALE = { 'flags.stale': false, 'flags.staleAt': null } as const;
@@ -121,6 +137,9 @@ export function leadView(lead: LeadDocument, names: Map<string, string>) {
       needsAssignment: lead.flags?.needsAssignment ?? false,
     },
     doNotCall: lead.doNotCall,
+    lastNote: lead.lastNote
+      ? { text: lead.lastNote.text, by: ref(lead.lastNote.by, names), at: lead.lastNote.at }
+      : null,
     createdAt: lead.createdAt,
     updatedAt: lead.updatedAt,
   };
@@ -145,12 +164,14 @@ function activityView(activity: ActivityDocument, names: Map<string, string>) {
     // Agents named in the payload (assignments), resolved for display.
     fromUser: ref(asObjectId(payload.from), names),
     toUser: ref(asObjectId(payload.to ?? payload.assignedTo), names),
+    // Set when the note on this entry was deleted (the text itself is gone).
+    noteDeletedBy: ref(asObjectId(payload.noteDeletedBy), names),
     createdAt: activity.createdAt,
   };
 }
 
 async function viewOne(lead: LeadDocument): Promise<LeadView> {
-  return leadView(lead, await namesOf([lead.assignedTo]));
+  return leadView(lead, await namesOf([lead.assignedTo, lead.lastNote?.by]));
 }
 
 /** An active agent of this business, or a 400 on `field`. */
@@ -208,6 +229,9 @@ export async function leadListFilter(
     filter.lostReason = query.lostReason === NO_VALUE ? null : query.lostReason;
   }
   for (const flag of query.flags ?? []) filter[`flags.${flag}`] = true;
+  if (query.recentNote) {
+    filter['lastNote.at'] = { $gte: new Date(Date.now() - RECENT_NOTE_HOURS * 3_600_000) };
+  }
   if (query.followUpDueBefore) {
     filter.nextFollowUpAt = { $ne: null, $lte: new Date(query.followUpDueBefore) };
     filter.status ??= { $in: [...OPEN_STATUSES] };
@@ -278,7 +302,7 @@ export function createLeadsService() {
       return raw.map((doc) => Lead.hydrate(doc));
     };
     const [total, leads] = await Promise.all([Lead.countDocuments(filter), pageOf()]);
-    const names = await namesOf(leads.map((l) => l.assignedTo));
+    const names = await namesOf(leads.flatMap((l) => [l.assignedTo, l.lastNote?.by]));
     return {
       data: leads.map((lead) => leadView(lead, names)),
       pagination: {
@@ -445,6 +469,7 @@ export function createLeadsService() {
           ...CLEAR_STALE,
           ...(to === 'new' ? {} : CLEAR_OVERDUE),
           ...(lead.firstContactAt ? {} : to === 'contacted' ? { firstContactAt: now } : {}),
+          ...(input.note ? { lastNote: noteOf(input.note, actor, now) } : {}),
         },
       },
       { returnDocument: 'after' },
@@ -490,6 +515,7 @@ export function createLeadsService() {
           ...CLEAR_STALE,
           ...(isContact ? CLEAR_OVERDUE : {}),
           ...(isContact && !lead.firstContactAt ? { firstContactAt: now } : {}),
+          ...(input.note ? { lastNote: noteOf(input.note, actor, now) } : {}),
         },
       },
     );
@@ -536,7 +562,12 @@ export function createLeadsService() {
     const page = activities.slice(0, query.limit);
     const people = page.flatMap((a) => {
       const payload = (a.payload ?? {}) as Record<string, unknown>;
-      return [a.actorId, asObjectId(payload.from), asObjectId(payload.to ?? payload.assignedTo)];
+      return [
+        a.actorId,
+        asObjectId(payload.from),
+        asObjectId(payload.to ?? payload.assignedTo),
+        asObjectId(payload.noteDeletedBy),
+      ];
     });
     const names = await namesOf(people);
     return {
@@ -618,6 +649,7 @@ export function createLeadsService() {
     lead.city = null;
     lead.set('extra', new Map());
     lead.doNotCall = true;
+    lead.lastNote = null;
     await lead.save();
     // The one exception to append-only history (the model refuses updates): clear what the
     // entries say, keep that they happened. Raw collection, so the tenant filter is explicit.
@@ -631,6 +663,92 @@ export function createLeadsService() {
     return viewOne(lead);
   }
 
+  /** The entry holding a note on a lead the actor can open, or 404. */
+  async function findNote(id: string, activityId: string, actor: Actor) {
+    const lead = await findVisible(id, actor);
+    const activity = await Activity.findOne({ _id: activityId, leadId: lead._id });
+    const payload = (activity?.payload ?? {}) as Record<string, unknown>;
+    if (!activity || typeof payload.note !== 'string' || payload.note === '') {
+      throw new AppError(404, 'NOT_FOUND', 'Note not found');
+    }
+    const own = activity.actorId?.equals(actor.userId) === true;
+    return { lead, activity, own, recent: withinNoteEditWindow(activity.createdAt) };
+  }
+
+  /** After a note changes, the lead's preview shows its newest remaining note (or none). */
+  async function refreshLastNote(lead: LeadDocument) {
+    const latest = await Activity.findOne({
+      leadId: lead._id,
+      'payload.note': { $type: 'string', $ne: '' },
+    }).sort({ _id: -1 });
+    const note = (latest?.payload as Record<string, unknown> | undefined)?.note;
+    await Lead.updateOne(
+      { _id: lead._id },
+      {
+        $set: {
+          lastNote:
+            latest && typeof note === 'string'
+              ? { text: notePreview(note), by: latest.actorId, at: latest.createdAt }
+              : null,
+        },
+      },
+      { timestamps: false },
+    );
+  }
+
+  async function noteResult(lead: LeadDocument, activityId: Types.ObjectId) {
+    const activity = await Activity.findById(activityId).orFail();
+    const fresh = await Lead.findById(lead._id).orFail();
+    const payload = (activity.payload ?? {}) as Record<string, unknown>;
+    const names = await namesOf([
+      activity.actorId,
+      asObjectId(payload.noteDeletedBy),
+      fresh.assignedTo,
+      fresh.lastNote?.by,
+    ]);
+    leadsChanged([lead._id]);
+    return { activity: activityView(activity, names), lead: leadView(fresh, names) };
+  }
+
+  const LOCKED = `You can change your own note only in the first ${String(NOTE_EDIT_MINUTES)} minutes`;
+
+  /** The author fixes their note in the first 15 minutes. Marked as edited in the history. */
+  async function editNote(id: string, activityId: string, input: EditNoteBody, actor: Actor) {
+    const { lead, activity, own, recent } = await findNote(id, activityId, actor);
+    if (!own || !recent) throw new AppError(403, 'NOTE_LOCKED', LOCKED);
+    // Raw collection: the model refuses updates (append-only). Tenant filter is explicit.
+    await Activity.collection.updateOne(
+      { _id: activity._id, tenantId: lead.tenantId },
+      { $set: { 'payload.note': input.note, 'payload.noteEditedAt': new Date() } },
+    );
+    await refreshLastNote(lead);
+    return noteResult(lead, activity._id);
+  }
+
+  /**
+   * The author deletes their note in the first 15 minutes; an admin deletes any note at any time
+   * (for example personal or inappropriate text). The text is removed for good; the entry stays
+   * and says who deleted the note and when.
+   */
+  async function deleteNote(id: string, activityId: string, actor: Actor) {
+    const { lead, activity, own, recent } = await findNote(id, activityId, actor);
+    if (actor.role !== 'admin' && !(own && recent)) {
+      throw new AppError(403, 'NOTE_LOCKED', LOCKED);
+    }
+    await Activity.collection.updateOne(
+      { _id: activity._id, tenantId: lead.tenantId },
+      {
+        $unset: { 'payload.note': '', 'payload.noteEditedAt': '' },
+        $set: {
+          'payload.noteDeletedBy': new Types.ObjectId(actor.userId),
+          'payload.noteDeletedAt': new Date(),
+        },
+      },
+    );
+    await refreshLastNote(lead);
+    return noteResult(lead, activity._id);
+  }
+
   return {
     list,
     create,
@@ -641,6 +759,8 @@ export function createLeadsService() {
     changeStatus,
     logActivity,
     listActivities,
+    editNote,
+    deleteNote,
     assign,
   };
 }

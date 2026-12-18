@@ -12,6 +12,8 @@ import {
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
 import { createTestApp } from '../../test/testApp.js';
 import type { TenantDocument } from '../tenants/tenant.model.js';
+import { Types } from 'mongoose';
+import { AuditLog } from '../audit/auditLog.model.js';
 import { Activity } from './activity.model.js';
 import { Lead } from './lead.model.js';
 
@@ -453,6 +455,232 @@ describe('activities', () => {
     await expect(
       inTenant(tenantA, () => Activity.updateOne({ leadId: lead.id }, { type: 'note' })),
     ).rejects.toThrow(/append-only/);
+  });
+});
+
+describe('latest note on the lead', () => {
+  interface NoteLead extends LeadBody {
+    lastNote: { text: string; by: { id: string; name: string } | null; at: string } | null;
+  }
+  const addNote = (as: TestUser, id: string, note: string) =>
+    request(app)
+      .post(`/api/v1/leads/${id}/activities`)
+      .set(as.headers)
+      .send({ type: 'note', note });
+  const listIds = async (as: TestUser, query: string) =>
+    dataOf<NoteLead[]>(await request(app).get(`/api/v1/leads?${query}`).set(as.headers)).map(
+      (l) => l.id,
+    );
+
+  it('keeps a one-line preview with who wrote it, from notes, calls and status changes', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const fresh = await request(app).get(`/api/v1/leads/${lead.id}`).set(adminA.headers);
+    expect(dataOf<NoteLead>(fresh).lastNote).toBeNull();
+
+    await addNote(agentA1, lead.id, '  Wants a\n\n2BHK   near the metro  ');
+    const afterNote = dataOf<NoteLead>(
+      await request(app).get(`/api/v1/leads/${lead.id}`).set(adminA.headers),
+    );
+    expect(afterNote.lastNote).toMatchObject({
+      text: 'Wants a 2BHK near the metro',
+      by: { id: agentA1.id },
+    });
+
+    const call = await request(app)
+      .post(`/api/v1/leads/${lead.id}/activities`)
+      .set(agentA1.headers)
+      .send({ type: 'call', outcome: 'call_back_later', note: 'Call after 6pm' });
+    expect(dataOf<{ lead: NoteLead }>(call).lead.lastNote?.text).toBe('Call after 6pm');
+
+    // A call without a note leaves the last note alone.
+    await request(app)
+      .post(`/api/v1/leads/${lead.id}/activities`)
+      .set(agentA1.headers)
+      .send({ type: 'call', outcome: 'busy' });
+    const status = await setStatus(agentA1, lead.id, { status: 'qualified' });
+    expect(dataOf<NoteLead>(status).lastNote?.text).toBe('Call after 6pm');
+
+    const withNote = await setStatus(agentA1, lead.id, {
+      status: 'lost',
+      lostReason: 'Price',
+      note: 'Budget too low',
+    });
+    expect(dataOf<NoteLead>(withNote).lastNote?.text).toBe('Budget too low');
+  });
+
+  it('cuts a long note at a word with an ellipsis; history keeps the full note', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const long = `${'word '.repeat(60)}end`;
+    const res = await addNote(agentA1, lead.id, long);
+    const preview = dataOf<{ lead: NoteLead }>(res).lead.lastNote?.text ?? '';
+    expect(preview.length).toBeLessThanOrEqual(140);
+    expect(preview.endsWith('word…')).toBe(true);
+    const timeline = await request(app)
+      .get(`/api/v1/leads/${lead.id}/activities`)
+      .set(adminA.headers);
+    expect(dataOf<{ payload: { note?: string } }[]>(timeline)[0]?.payload.note).toBe(long);
+  });
+
+  it('the recentNote filter lists leads noted in the last 24 hours, newest note first', async () => {
+    const older = await createLead(adminA, { assignedTo: agentA1.id });
+    const newer = await createLead(adminA, { assignedTo: agentA2.id });
+    const stale = await createLead(adminA, { assignedTo: agentA1.id });
+    const none = await createLead(adminA, { assignedTo: agentA1.id });
+    await addNote(agentA1, older.id, 'First');
+    await addNote(agentA2, newer.id, 'Second');
+    await addNote(agentA1, stale.id, 'Old news');
+    await inTenant(tenantA, () =>
+      Lead.updateOne(
+        { _id: stale.id },
+        { $set: { 'lastNote.at': new Date(Date.now() - 25 * 3_600_000) } },
+      ),
+    );
+
+    const ids = await listIds(adminA, 'recentNote=true&sort=latestNote&limit=100');
+    expect(ids.indexOf(newer.id)).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf(newer.id)).toBeLessThan(ids.indexOf(older.id));
+    expect(ids).not.toContain(stale.id);
+    expect(ids).not.toContain(none.id);
+
+    // Agents only ever see their own leads, filter or not.
+    const agentIds = await listIds(agentA1, 'recentNote=true&limit=100');
+    expect(agentIds).toContain(older.id);
+    expect(agentIds).not.toContain(newer.id);
+
+    // Other businesses see none of it.
+    expect(await listIds(adminB, 'recentNote=true&limit=100')).toEqual([]);
+
+    const bad = await request(app).get('/api/v1/leads?recentNote=yes').set(adminA.headers);
+    expect(bad.status).toBe(400);
+  });
+
+  it('erasing a lead clears its note preview', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    await addNote(agentA1, lead.id, 'Lives at 12 MG Road');
+    const erased = await request(app).post(`/api/v1/leads/${lead.id}/erase`).set(adminA.headers);
+    expect(erased.status).toBe(200);
+    expect(dataOf<NoteLead>(erased).lastNote).toBeNull();
+  });
+});
+
+describe('editing and deleting notes', () => {
+  interface NoteActivity {
+    id: string;
+    type: string;
+    payload: { note?: string; noteEditedAt?: string; noteDeletedAt?: string };
+    noteDeletedBy: { id: string; name: string } | null;
+  }
+  interface NoteResult {
+    activity: NoteActivity;
+    lead: { lastNote: { text: string } | null };
+  }
+  const addNote = async (as: TestUser, leadId: string, note: string) => {
+    const res = await request(app)
+      .post(`/api/v1/leads/${leadId}/activities`)
+      .set(as.headers)
+      .send({ type: 'note', note });
+    return dataOf<{ activity: NoteActivity }>(res).activity.id;
+  };
+  const noteUrl = (leadId: string, activityId: string) =>
+    `/api/v1/leads/${leadId}/activities/${activityId}/note`;
+  const edit = (as: TestUser, leadId: string, activityId: string, note: string) =>
+    request(app).patch(noteUrl(leadId, activityId)).set(as.headers).send({ note });
+  const remove = (as: TestUser, leadId: string, activityId: string) =>
+    request(app).delete(noteUrl(leadId, activityId)).set(as.headers);
+  /** Moves a note's timestamp into the past (the model itself refuses updates). */
+  const age = (activityId: string, minutes: number) =>
+    Activity.collection.updateOne(
+      { _id: new Types.ObjectId(activityId) },
+      { $set: { createdAt: new Date(Date.now() - minutes * 60_000) } },
+    );
+
+  it('the author edits their note in the first 15 minutes; it is marked edited and audited', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const noteId = await addNote(agentA1, lead.id, 'Wants 2BHK');
+    const res = await edit(agentA1, lead.id, noteId, '  Wants 3BHK  ');
+    expect(res.status).toBe(200);
+    const data = dataOf<NoteResult>(res);
+    expect(data.activity.payload.note).toBe('Wants 3BHK');
+    expect(data.activity.payload.noteEditedAt).toBeDefined();
+    expect(data.lead.lastNote?.text).toBe('Wants 3BHK');
+
+    const audit = await inTenant(tenantA, () =>
+      AuditLog.findOne({ action: 'lead.note_edit', 'meta.activityId': noteId }),
+    );
+    expect(audit?.actorId?.toString()).toBe(agentA1.id);
+    expect(JSON.stringify(audit?.meta)).not.toContain('3BHK'); // ids only
+
+    const empty = await edit(agentA1, lead.id, noteId, '   ');
+    expect(errorOf(empty).code).toBe('VALIDATION_ERROR');
+  });
+
+  it("nobody edits someone else's note or an old one (NOTE_LOCKED), admins included", async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const noteId = await addNote(agentA1, lead.id, 'Original');
+    expect(errorOf(await edit(adminA, lead.id, noteId, 'Changed')).code).toBe('NOTE_LOCKED');
+    await age(noteId, 16);
+    expect(errorOf(await edit(agentA1, lead.id, noteId, 'Late')).code).toBe('NOTE_LOCKED');
+    expect(errorOf(await remove(agentA1, lead.id, noteId)).code).toBe('NOTE_LOCKED');
+  });
+
+  it('the author deletes in the window; admins delete any note any time; the text is gone', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const first = await addNote(agentA1, lead.id, 'First note');
+    const second = await addNote(agentA1, lead.id, 'Second note, personal details');
+    await age(second, 60 * 24 * 3);
+
+    // Admin removes the old note: the preview falls back to the newest remaining note.
+    const byAdmin = await remove(adminA, lead.id, second);
+    expect(byAdmin.status).toBe(200);
+    const data = dataOf<NoteResult>(byAdmin);
+    expect(data.activity.payload.note).toBeUndefined();
+    expect(data.activity.noteDeletedBy).toMatchObject({ id: adminA.id });
+    expect(data.lead.lastNote?.text).toBe('First note');
+    const raw = await Activity.collection.findOne({ _id: new Types.ObjectId(second) });
+    expect(JSON.stringify(raw)).not.toContain('personal details');
+
+    // The author deletes theirs within 15 minutes: no notes left, so no preview.
+    const byAuthor = await remove(agentA1, lead.id, first);
+    expect(dataOf<NoteResult>(byAuthor).lead.lastNote).toBeNull();
+
+    // The entries stay in the history; deleting again is a 404.
+    const timeline = await request(app)
+      .get(`/api/v1/leads/${lead.id}/activities`)
+      .set(adminA.headers);
+    const notes = dataOf<NoteActivity[]>(timeline).filter((a) => a.type === 'note');
+    expect(notes).toHaveLength(2);
+    expect(notes.every((a) => a.noteDeletedBy !== null)).toBe(true);
+    expect((await remove(adminA, lead.id, first)).status).toBe(404);
+    expect(
+      await inTenant(tenantA, () => AuditLog.countDocuments({ action: 'lead.note_delete' })),
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it('removes only the note on a call, keeping the call itself', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const res = await request(app)
+      .post(`/api/v1/leads/${lead.id}/activities`)
+      .set(agentA1.headers)
+      .send({ type: 'call', outcome: 'interested', note: 'Call note' });
+    const callId = dataOf<{ activity: NoteActivity }>(res).activity.id;
+    const removed = dataOf<NoteResult>(await remove(agentA1, lead.id, callId));
+    expect(removed.activity).toMatchObject({ type: 'call', payload: { outcome: 'interested' } });
+    expect(removed.activity.payload.note).toBeUndefined();
+  });
+
+  it('404s for entries without a note, other agents and other businesses', async () => {
+    const lead = await createLead(adminA, { assignedTo: agentA1.id });
+    const noteId = await addNote(agentA1, lead.id, 'Mine');
+    const created = await inTenant(tenantA, () =>
+      Activity.findOne({ leadId: lead.id, type: 'created' }),
+    );
+    expect((await remove(adminA, lead.id, String(created?._id))).status).toBe(404);
+    expect((await remove(agentA2, lead.id, noteId)).status).toBe(404);
+    expect((await remove(adminB, lead.id, noteId)).status).toBe(404);
+    // An id from another lead does not reach this one.
+    const other = await createLead(adminA, { assignedTo: agentA1.id });
+    expect((await remove(agentA1, other.id, noteId)).status).toBe(404);
+    expect((await edit(agentA1, lead.id, 'not-an-id', 'x')).status).toBe(400);
   });
 });
 

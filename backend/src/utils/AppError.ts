@@ -23,6 +23,8 @@ export const ERROR_CODES = [
   'TENANT_SUSPENDED',
   'DUPLICATE_LEAD',
   'NO_ELIGIBLE_AGENT',
+  // Leads: a note can be changed only by its author in the first 15 minutes (admins can delete)
+  'NOTE_LOCKED',
   'ACCOUNT_LOCKED',
   // Platform owner has no authenticator set up yet (PRD §8: TOTP MFA is required)
   'MFA_SETUP_REQUIRED',

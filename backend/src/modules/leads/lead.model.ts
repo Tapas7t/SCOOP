@@ -42,6 +42,19 @@ const leadSchema = new Schema(
       needsAssignment: { type: Boolean, default: false },
     },
     doNotCall: { type: Boolean, default: false },
+    // The newest note on the lead (a plain note, or one added with a call or status change), so
+    // admins see what agents wrote in the Leads list. Trimmed preview; the full note is in history.
+    lastNote: {
+      type: new Schema(
+        {
+          text: { type: String, required: true, maxlength: 160 },
+          by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+          at: { type: Date, required: true },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
 
     importId: { type: Schema.Types.ObjectId, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
@@ -63,6 +76,8 @@ leadSchema.index({ tenantId: 1, closedAt: -1 });
 // Rules job: open, assigned leads per business, and the flagged ones.
 leadSchema.index({ tenantId: 1, isDeleted: 1, status: 1, assignedTo: 1 });
 leadSchema.index({ tenantId: 1, 'flags.overdue': 1, 'flags.stale': 1 });
+// "Recent notes" quick view and its sort.
+leadSchema.index({ tenantId: 1, 'lastNote.at': -1 });
 
 export type LeadAttrs = WithTenant<InferSchemaType<typeof leadSchema>>;
 export type LeadDocument = HydratedDocument<LeadAttrs>;

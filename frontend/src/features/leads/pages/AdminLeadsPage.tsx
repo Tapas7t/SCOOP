@@ -6,6 +6,7 @@ import {
   DownloadIcon,
   FilterIcon,
   InboxIcon,
+  NoteIcon,
   PlusIcon,
   SearchIcon,
   StaleIcon,
@@ -42,7 +43,7 @@ const FLAG_LABEL: Record<string, string> = {
 const OPEN = 'new,contacted,qualified';
 
 /** Quick views over the Flag filter: the lists that need someone to act (PRD REP-4). */
-type View = 'all' | 'overdue' | 'stale' | 'needsAssignment';
+type View = 'all' | 'overdue' | 'stale' | 'needsAssignment' | 'recentNote';
 const VIEWS: {
   id: View;
   label: string;
@@ -53,11 +54,13 @@ const VIEWS: {
   { id: 'overdue', label: 'Overdue', icon: ClockIcon },
   { id: 'stale', label: 'Stale', icon: StaleIcon },
   { id: 'needsAssignment', label: 'Needs an agent', shortLabel: 'No agent', icon: UserPlusIcon },
+  { id: 'recentNote', label: 'Recent notes', shortLabel: 'Notes', icon: NoteIcon },
 ];
 const VIEW_HINT: Partial<Record<View, string>> = {
   overdue: 'Not contacted within the first-contact time. Select leads to reassign them.',
   stale: 'Open leads with no activity for too long. Select leads to reassign them.',
   needsAssignment: 'No active agent could take these. Select leads to assign them.',
+  recentNote: 'Leads with a note in the last 24 hours, newest note first.',
 };
 
 function statusLabel(value: string): string {
@@ -140,7 +143,11 @@ export function AdminLeadsPage() {
     );
   }, [search, urlSearch, setParams]);
 
-  const view: View = VIEWS.some((v) => v.id === filters.flags) ? (filters.flags as View) : 'all';
+  const view: View = filters.recentNote
+    ? 'recentNote'
+    : VIEWS.some((v) => v.id === filters.flags)
+      ? (filters.flags as View)
+      : 'all';
 
   const exportCsv = async () => {
     setMessage(null);
@@ -203,6 +210,13 @@ export function AdminLeadsPage() {
         .map((f) => FLAG_LABEL[f] ?? f)
         .join(', '),
       clear: { flags: null },
+    });
+
+  if (filters.recentNote)
+    chips.push({
+      key: 'recentNote',
+      label: 'Notes in the last 24 hours',
+      clear: { recentNote: null },
     });
 
   const rows = leads.data?.data ?? [];
@@ -282,7 +296,15 @@ export function AdminLeadsPage() {
           tabs={VIEWS}
           value={view}
           onChange={(id) => {
-            update({ flags: id === 'all' ? null : id });
+            if (id === 'recentNote') {
+              update({ flags: null, recentNote: 'true', sort: 'latestNote' });
+            } else {
+              update({
+                flags: id === 'all' ? null : id,
+                recentNote: null,
+                sort: filters.sort === 'latestNote' ? null : filters.sort,
+              });
+            }
           }}
         />
         {VIEW_HINT[view] && <p className="text-sm text-gray-600">{VIEW_HINT[view]}</p>}

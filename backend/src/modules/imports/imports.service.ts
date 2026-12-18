@@ -16,7 +16,7 @@ import type { AuthContext } from '../auth/auth.service.js';
 import { distributeLeads } from '../distribution/distribution.service.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
-import { NOTE_MAX_LENGTH } from '../leads/lead.rules.js';
+import { NOTE_MAX_LENGTH, notePreview } from '../leads/lead.rules.js';
 import { notifyAdmins, notifyUsers } from '../notifications/notifications.service.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
@@ -255,6 +255,8 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
           createdBy: uploader,
           assignedTo: toAgent,
           assignedAt: toAgent ? now : null,
+          // The Notes column shows in the Leads list like any other note.
+          lastNote: c.notes ? { text: notePreview(c.notes), by: uploader, at: now } : null,
         })),
       );
       created.forEach((lead, i) => {
@@ -301,6 +303,7 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
         set.extra = Object.fromEntries([...merged].slice(0, MAX_EXTRA_FIELDS));
         fields.push('extra');
       }
+      if (c.notes) set.lastNote = { text: notePreview(c.notes), by: uploader, at: now };
       // Phone and email are never changed by an import: they identify the lead.
       await Lead.updateOne({ _id: leadId }, { $set: set });
       activities.push({
