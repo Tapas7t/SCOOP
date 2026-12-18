@@ -6,6 +6,7 @@
 import {
   Activity,
   ArrowLeft,
+  ArrowRight,
   Ban,
   Briefcase,
   Bell,
@@ -23,6 +24,8 @@ import {
   Clock,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   GraduationCap,
   Funnel,
@@ -88,6 +91,9 @@ export const CloseIcon = icon(X, 'CloseIcon');
 export const LogoutIcon = icon(LogOut, 'LogoutIcon');
 export const SidebarIcon = icon(PanelLeft, 'SidebarIcon');
 export const ArrowLeftIcon = icon(ArrowLeft, 'ArrowLeftIcon');
+export const ArrowRightIcon = icon(ArrowRight, 'ArrowRightIcon');
+export const EyeIcon = icon(Eye, 'EyeIcon');
+export const EyeOffIcon = icon(EyeOff, 'EyeOffIcon');
 export const ChevronLeftIcon = icon(ChevronLeft, 'ChevronLeftIcon');
 export const ChevronRightIcon = icon(ChevronRight, 'ChevronRightIcon');
 export const ChevronDownIcon = icon(ChevronDown, 'ChevronDownIcon');

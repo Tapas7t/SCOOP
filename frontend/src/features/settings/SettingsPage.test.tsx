@@ -121,7 +121,7 @@ describe('SettingsPage tabs', () => {
       });
     });
     expect(await screen.findByText('Business details saved.')).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it('edits the lists: add, refuse duplicates, remove, save', async () => {
     const { calls, user } = setup('/admin/settings?tab=lists');

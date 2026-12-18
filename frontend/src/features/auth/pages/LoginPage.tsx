@@ -1,3 +1,5 @@
+import { PasswordField } from '../../../components/ui/PasswordField';
+import { ArrowRightIcon } from '../../../components/icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -131,9 +133,8 @@ export function LoginPage() {
           error={errors.identifier?.message}
           {...register('identifier')}
         />
-        <TextField
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="current-password"
           error={errors.password?.message}
           {...register('password')}
@@ -146,8 +147,15 @@ export function LoginPage() {
             Forgot password?
           </Link>
         </div>
-        <Button type="submit" fullWidth loading={isSubmitting}>
+        <Button
+          type="submit"
+          size="lg"
+          fullWidth
+          loading={isSubmitting}
+          className="bg-linear-to-r from-brand-600 to-brand-500 shadow-sm shadow-brand-600/25 hover:from-brand-700 hover:to-brand-600"
+        >
           Log in
+          {!isSubmitting && <ArrowRightIcon className="size-4.5" />}
         </Button>
       </form>
     </AuthCard>
