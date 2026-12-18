@@ -12,13 +12,11 @@ import {
   UsersIcon,
 } from '../components/icons';
 import { Logo } from '../components/Logo';
-import { Avatar } from '../components/ui/Avatar';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useModal } from '../components/ui/useModal';
-import { useAuth } from '../features/auth/authContext';
 import { NotificationBell } from '../features/notifications/NotificationBell';
 import { LiveUpdates } from '../features/realtime/LiveUpdates';
-import { LogoutButton } from './LogoutButton';
+import { AccountMenu } from './AccountMenu';
 import { SectionBack } from './SectionBack';
 import { useSidebarCollapsed } from './sidebarPreference';
 
@@ -76,37 +74,15 @@ function SidebarNav({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-function Account({ collapsed, onLogout }: { collapsed: boolean; onLogout: () => Promise<void> }) {
-  const { state } = useAuth();
-  const user = state.status === 'authenticated' ? state.user : null;
-  if (!user) return null;
+function Account({ collapsed }: { collapsed: boolean }) {
   return (
     <div className="border-t border-gray-200 pt-3">
-      <div className={`flex items-center gap-3 ${collapsed ? 'justify-center' : 'px-1'}`}>
-        <Tooltip label={`${user.name}, ${user.tenant.name}`} show={collapsed}>
-          <span tabIndex={collapsed ? 0 : -1} className="rounded-full">
-            <Avatar name={user.name} size="md" />
-          </span>
-        </Tooltip>
-        {!collapsed && (
-          <div className="min-w-0 text-sm">
-            <p className="truncate font-semibold text-gray-900">{user.name}</p>
-            <p className="truncate text-xs text-gray-500">
-              {user.role === 'admin' ? 'Admin' : 'Agent'} · {user.tenant.name}
-            </p>
-          </div>
-        )}
-      </div>
-      <LogoutButton
-        onLogout={onLogout}
-        compact={collapsed}
-        className={`mt-2 ${collapsed ? 'justify-center' : 'w-full'}`}
-      />
+      <AccountMenu trigger="row" placement={collapsed ? 'right' : 'up'} />
     </div>
   );
 }
 
-function MobileMenu({ onClose, onLogout }: { onClose: () => void; onLogout: () => Promise<void> }) {
+function MobileMenu({ onClose }: { onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   useModal(true, panel, onClose);
   return (
@@ -137,7 +113,7 @@ function MobileMenu({ onClose, onLogout }: { onClose: () => void; onLogout: () =
           </button>
         </div>
         <SidebarNav collapsed={false} />
-        <Account collapsed={false} onLogout={onLogout} />
+        <Account collapsed={false} />
       </div>
     </div>
   );
@@ -145,7 +121,6 @@ function MobileMenu({ onClose, onLogout }: { onClose: () => void; onLogout: () =
 
 /** Admin shell: collapsible sidebar (Ctrl/Cmd+B) on desktop, slide-in menu on phones. */
 export function AdminLayout() {
-  const { logout } = useAuth();
   const { pathname, search } = useLocation();
   const [collapsed, toggle] = useSidebarCollapsed();
   // The phone menu is open for one location only, so navigating closes it.
@@ -204,7 +179,7 @@ export function AdminLayout() {
             )}
           </button>
         </Tooltip>
-        <Account collapsed={collapsed} onLogout={logout} />
+        <Account collapsed={collapsed} />
       </aside>
 
       {/* Phone top bar */}
@@ -230,7 +205,6 @@ export function AdminLayout() {
           onClose={() => {
             setMenuOpenOn(null);
           }}
-          onLogout={logout}
         />
       )}
 

@@ -70,19 +70,47 @@ describe('Admin sidebar', () => {
   });
 });
 
-describe('Log out', () => {
-  it('asks to confirm, and Cancel keeps the session', async () => {
+describe('Account menu and Log out', () => {
+  it('shows who you are, links to your profile sections, and Log out asks first', async () => {
     const { user, auth } = renderAdmin();
     const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
-    expect(within(sidebar).getByText('Asha Admin')).toBeInTheDocument();
+    const trigger = within(sidebar).getByRole('button', { name: 'Account: Asha Admin' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
-    await user.click(within(sidebar).getByRole('button', { name: 'Log out' }));
+    await user.click(trigger);
+    const menu = within(sidebar).getByRole('menu', { name: 'Account' });
+    expect(within(menu).getByText('admin@acme-realty.example')).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'My profile' })).toHaveFocus();
+    expect(within(menu).getByRole('menuitem', { name: 'My profile' })).toHaveAttribute(
+      'href',
+      '/admin/profile',
+    );
+    expect(within(menu).getByRole('menuitem', { name: 'Account & security' })).toHaveAttribute(
+      'href',
+      '/admin/profile#security',
+    );
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Notification preferences' }),
+    ).toHaveAttribute('href', '/admin/profile#notifications');
+    // Settings is already in the sidebar, so the menu doesn't repeat it.
+    expect(within(menu).queryByRole('menuitem', { name: /settings/i })).not.toBeInTheDocument();
+
+    // Arrow keys move through the items; Escape closes and returns to the button.
+    await user.keyboard('{ArrowUp}');
+    expect(within(menu).getByRole('menuitem', { name: 'Log out' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    await user.click(screen.getByRole('menuitem', { name: 'Log out' }));
     const dialog = screen.getByRole('alertdialog', { name: 'Log out of Scoop?' });
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(auth.logout).not.toHaveBeenCalled();
 
-    await user.click(within(sidebar).getByRole('button', { name: 'Log out' }));
+    await user.click(trigger);
+    await user.click(screen.getByRole('menuitem', { name: 'Log out' }));
     await user.click(
       within(screen.getByRole('alertdialog', { name: 'Log out of Scoop?' })).getByRole('button', {
         name: 'Log out',
@@ -91,7 +119,7 @@ describe('Log out', () => {
     expect(auth.logout).toHaveBeenCalledTimes(1);
   });
 
-  it('confirms on the agent layout too', async () => {
+  it('gives agents the same menu', async () => {
     const { user, auth } = renderPage({
       ui: <AgentLayout />,
       path: '/agent',
@@ -100,8 +128,15 @@ describe('Log out', () => {
       handler: noNotifications,
     });
     await user.click(screen.getByRole('button', { name: 'Account: Rahul Agent' }));
-    await user.click(screen.getByRole('button', { name: 'Log out' }));
+    expect(screen.getByRole('menuitem', { name: 'Account & security' })).toHaveAttribute(
+      'href',
+      '/agent/profile#security',
+    );
+    expect(screen.queryByRole('menuitem', { name: 'Workspace settings' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Log out' }));
     const dialog = screen.getByRole('alertdialog', { name: 'Log out of Scoop?' });
+    // On <body>, not inside the blurred top bar, which would pin it to the top of the screen.
+    expect(dialog.closest('header')).toBeNull();
     expect(auth.logout).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Log out' }));
     expect(auth.logout).toHaveBeenCalledTimes(1);

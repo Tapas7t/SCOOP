@@ -15,6 +15,7 @@ const ADMIN_PAGES = [
   '/admin/team/:id',
   '/admin/imports',
   '/admin/settings',
+  '/admin/profile',
 ];
 const AGENT_PAGES = ['/agent', '/agent/follow-ups', '/agent/leads/:id', '/agent/profile'];
 
@@ -27,6 +28,7 @@ const RULES: [string, PageRule][] = [
   ['/admin/team', { parents: ['/admin'] }],
   ['/admin/imports', { parents: ['/admin', '/admin/notifications'] }],
   ['/admin/settings', { parents: ['/admin'] }],
+  ['/admin/profile', { parents: ['/admin'] }],
   ['/admin/notifications', { parents: ADMIN_PAGES }],
   // Agent
   ['/agent/leads/:id', { parents: ['/agent', '/agent/follow-ups', '/agent/notifications'] }],
@@ -42,6 +44,7 @@ const LABELS: [string, string][] = [
   ['/admin/team/:id', 'Agent'],
   ['/admin/imports', 'Imports'],
   ['/admin/settings', 'Settings'],
+  ['/admin/profile', 'Profile'],
   ['/admin/notifications', 'Notifications'],
   ['/agent', 'My leads'],
   ['/agent/follow-ups', 'Follow-ups'],

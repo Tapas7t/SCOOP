@@ -9,7 +9,12 @@ import { Activity } from '../leads/activity.model.js';
 import { Notification } from '../notifications/notification.model.js';
 import { tenantContext } from '../../middleware/tenantContext.js';
 import { validate } from '../../middleware/validate.js';
-import { type AvailabilityBody, availabilityBody } from '../team/team.schemas.js';
+import {
+  type AvailabilityBody,
+  availabilityBody,
+  type UpdateMeBody,
+  updateMeBody,
+} from '../team/team.schemas.js';
 import type { TeamService } from '../team/team.service.js';
 import { AppError } from '../../utils/AppError.js';
 import { Tenant } from '../tenants/tenant.model.js';
@@ -100,6 +105,21 @@ export function createUsersRouter(deps: { accessTokenSecret: string; team: TeamS
       },
     });
   });
+
+  // Your own name and phone (PRD TEAM-5). Email and role are changed by an admin.
+  router.patch(
+    '/me',
+    roleGuard('admin', 'agent'),
+    validate({ body: updateMeBody }),
+    async (req, res) => {
+      const result = await deps.team.updateOwnProfile(
+        getAuth(req),
+        req.body as UpdateMeBody,
+        requestMeta(req).ip,
+      );
+      res.status(200).json({ success: true, data: result });
+    },
+  );
 
   // Email preferences (PRD FUP-3, FUP-4): follow-up reminders and the daily digest.
   router.patch(

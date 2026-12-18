@@ -361,6 +361,44 @@ describe('POST /team/:id/deactivate', () => {
   });
 });
 
+describe('PATCH /users/me', () => {
+  it('lets you change your own name and phone, audited with field names only', async () => {
+    const res = await request(app)
+      .patch('/api/v1/users/me')
+      .set(agentA2.headers)
+      .send({ name: '  Kiran Rao  ', phone: '98111 22233' });
+    expect(res.status).toBe(200);
+    expect(dataOf(res)).toEqual({ name: 'Kiran Rao', phone: '+919811122233' });
+    const saved = await User.collection.findOne({ _id: agentA2.user._id });
+    expect(saved).toMatchObject({ name: 'Kiran Rao', phone: '+919811122233' });
+
+    const audit = await AuditLog.collection.findOne({ action: 'user.profile_update' });
+    expect(audit?.meta).toEqual({ fields: ['name', 'phone'] });
+    expect(JSON.stringify(audit)).not.toContain('98111');
+
+    const cleared = await request(app)
+      .patch('/api/v1/users/me')
+      .set(agentA2.headers)
+      .send({ phone: null });
+    expect(dataOf(cleared)).toEqual({ name: 'Kiran Rao', phone: null });
+  });
+
+  it('refuses email, role, an empty body and a bad phone', async () => {
+    for (const body of [
+      { email: 'new@example.com' },
+      { role: 'admin' },
+      {},
+      { name: '' },
+      { phone: '12' },
+    ]) {
+      const res = await request(app).patch('/api/v1/users/me').set(agentA2.headers).send(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    const user = await User.collection.findOne({ _id: agentA2.user._id });
+    expect(user?.role).toBe('agent');
+  });
+});
+
 describe('PATCH /users/me/availability', () => {
   it('lets a user switch between available and away', async () => {
     const away = await request(app)

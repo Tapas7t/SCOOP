@@ -45,8 +45,8 @@ const AgentLayout = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
-const AgentProfilePage = lazy(() =>
-  import('./pages/AgentProfilePage').then((m) => ({ default: m.AgentProfilePage })),
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
 );
 const DashboardPage = lazy(() =>
   import('./features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
@@ -121,6 +121,7 @@ export function AppRoutes() {
               <Route path="imports" element={<ImportsPage />} />
               <Route path="notifications" element={<NotificationsPage />} />
               <Route path="settings" element={<SettingsPage />} />
+              <Route path="profile" element={<ProfilePage />} />
             </Route>
           </Route>
 
@@ -133,7 +134,7 @@ export function AppRoutes() {
                 path="leads/:id"
                 element={<LeadDetailPage listPath="/agent" detailBasePath="/agent/leads" />}
               />
-              <Route path="profile" element={<AgentProfilePage />} />
+              <Route path="profile" element={<ProfilePage />} />
               <Route path="notifications" element={<NotificationsPage />} />
             </Route>
           </Route>

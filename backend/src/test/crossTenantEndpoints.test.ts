@@ -309,6 +309,14 @@ const CASES: Case[] = [
   // The signed-in user's own records
   { method: 'GET', route: '/users/me', url: () => '/users/me', who: 'agentB', expect: 'own' },
   {
+    method: 'PATCH',
+    route: '/users/me',
+    url: () => '/users/me',
+    body: () => ({ name: 'Agent B renamed' }),
+    who: 'agentB',
+    expect: 'own',
+  },
+  {
     method: 'GET',
     route: '/users/me/export',
     url: () => '/users/me/export',

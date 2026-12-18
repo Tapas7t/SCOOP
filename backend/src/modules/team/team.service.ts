@@ -21,6 +21,7 @@ import type {
   DeactivateBody,
   InviteBody,
   ListTeamQuery,
+  UpdateMeBody,
   UpdateMemberBody,
 } from './team.schemas.js';
 
@@ -389,5 +390,44 @@ export function createTeamService(deps: { auth: AuthService }) {
     return { availability: user.availability };
   }
 
-  return { list, get, recentActivity, invite, update, deactivate, setOwnAvailability };
+  /** The signed-in person's own name and phone (PRD TEAM-5). Audited with field names only. */
+  async function updateOwnProfile(actor: AuthContext, input: UpdateMeBody, ip: string | null) {
+    const user = await User.findOne({ _id: actor.userId, status: 'active' });
+    if (!user) throw new AppError(404, 'NOT_FOUND', 'Resource not found');
+    const changed: string[] = [];
+    if (input.name !== undefined && input.name !== user.name) {
+      user.name = input.name;
+      changed.push('name');
+    }
+    if (input.phone !== undefined) {
+      const tenant = await currentTenant();
+      const phone = normalisePhoneField(input.phone, tenant.country, 'phone');
+      if (phone !== (user.phone ?? null)) {
+        user.phone = phone;
+        changed.push('phone');
+      }
+    }
+    if (changed.length > 0) {
+      await user.save();
+      await recordUserAudit({
+        actorId: actor.userId,
+        action: 'user.profile_update',
+        target: { type: 'user', id: user._id },
+        meta: { fields: changed },
+        ip,
+      });
+    }
+    return { name: user.name, phone: user.phone ?? null };
+  }
+
+  return {
+    list,
+    get,
+    recentActivity,
+    invite,
+    update,
+    deactivate,
+    setOwnAvailability,
+    updateOwnProfile,
+  };
 }

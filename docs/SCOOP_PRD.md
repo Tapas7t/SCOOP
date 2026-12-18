@@ -131,6 +131,7 @@ v1 = Phases 0–2 of the roadmap. Each requirement has an ID for tickets and tes
 | TEAM-2 | Deactivating an agent asks the admin where their open leads go: redistribute by the active rule, or to one named agent. | P0 |
 | TEAM-3 | Agent availability toggle (Available / Away); Away agents receive no new leads. Admin can set it for anyone. | P0 |
 | TEAM-4 | Admin cannot deactivate or demote themselves if they are the last admin (`CANNOT_SELF_DEMOTE`). | P0 |
+| TEAM-5 | Anyone can change their own name and phone on My profile (`PATCH /users/me`). Email and role stay with admins. Audited with field names only. | P1 |
 
 ### 4.3 Lead import
 

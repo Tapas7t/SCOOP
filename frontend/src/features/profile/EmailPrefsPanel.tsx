@@ -20,7 +20,7 @@ const ROWS: { key: keyof EmailPrefs; title: string; text: string }[] = [
   },
 ];
 
-/** The agent's own email settings (PRD FUP-3, FUP-4). In-app alerts stay on either way. */
+/** The signed-in person's email settings (PRD FUP-3, FUP-4). In-app alerts stay on either way. */
 export function EmailPrefsPanel() {
   const { state, reloadUser } = useAuth();
   const [saving, setSaving] = useState<keyof EmailPrefs | null>(null);
@@ -42,7 +42,7 @@ export function EmailPrefsPanel() {
   };
 
   return (
-    <Panel title="Emails">
+    <Panel title="Notifications" description="Emails Scoop sends you.">
       <ul className="divide-y divide-gray-100">
         {ROWS.map((row) => (
           <li

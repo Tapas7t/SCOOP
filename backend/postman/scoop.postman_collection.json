@@ -914,6 +914,43 @@
           ]
         },
         {
+          "name": "Update my name and phone",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users", "me"]
+            },
+            "description": "Change your own name and/or phone (TEAM-5). The phone is normalised to E.164 with the business country; send `null` to remove it. Email and role are refused (400): an admin changes those. Audited as `user.profile_update` with field names only. Returns `{ name, phone }`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Rahul Verma\",\n  \"phone\": \"98765 43210\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "My availability",
           "request": {
             "method": "PATCH",

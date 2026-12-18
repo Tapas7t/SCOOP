@@ -38,6 +38,13 @@ export const updateMemberBody = z
   });
 export type UpdateMemberBody = z.output<typeof updateMemberBody>;
 
+/** PATCH /users/me: what people may change about themselves. Email and role stay with admins. */
+export const updateMeBody = z
+  .object({ name: nameSchema.optional(), phone: phoneInput.optional() })
+  .strict()
+  .refine((body) => Object.keys(body).length > 0, { error: 'Nothing to update' });
+export type UpdateMeBody = z.output<typeof updateMeBody>;
+
 export const deactivateBody = z.object({
   // "redistribute": open leads become unassigned and flagged needsAssignment until the
   // distribution rules ship; otherwise the id of the agent who takes them over.

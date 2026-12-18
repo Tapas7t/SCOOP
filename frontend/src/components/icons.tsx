@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsUpDown,
   CircleCheck,
   CircleX,
   Clock,
@@ -33,6 +34,7 @@ import {
   type LucideProps,
   Mail,
   Menu,
+  Monitor,
   MessageCircle,
   PanelLeft,
   Pencil,
@@ -44,6 +46,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Smartphone,
   Shuffle,
   StickyNote,
   Trash2,
@@ -83,6 +86,7 @@ export const ArrowLeftIcon = icon(ArrowLeft, 'ArrowLeftIcon');
 export const ChevronLeftIcon = icon(ChevronLeft, 'ChevronLeftIcon');
 export const ChevronRightIcon = icon(ChevronRight, 'ChevronRightIcon');
 export const ChevronDownIcon = icon(ChevronDown, 'ChevronDownIcon');
+export const ChevronsUpDownIcon = icon(ChevronsUpDown, 'ChevronsUpDownIcon');
 export const ExternalIcon = icon(ExternalLink, 'ExternalIcon');
 export const BuildingIcon = icon(Building2, 'BuildingIcon');
 
@@ -102,6 +106,8 @@ export const ReadAllIcon = icon(CheckCheck, 'ReadAllIcon');
 export const KeyIcon = icon(KeyRound, 'KeyIcon');
 export const BanIcon = icon(Ban, 'BanIcon');
 export const ShieldIcon = icon(ShieldCheck, 'ShieldIcon');
+export const ComputerIcon = icon(Monitor, 'ComputerIcon');
+export const MobileIcon = icon(Smartphone, 'MobileIcon');
 export const SpreadsheetIcon = icon(FileSpreadsheet, 'SpreadsheetIcon');
 export const ListIcon = icon(ListChecks, 'ListIcon');
 

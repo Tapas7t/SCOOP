@@ -1,4 +1,5 @@
 import { type ReactNode, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { CloseIcon } from '../icons';
 import { Button } from './Button';
 import { useModal } from './useModal';
@@ -6,6 +7,8 @@ import { useModal } from './useModal';
 /**
  * Modal dialog: a bottom sheet on phones, a centred card from `sm` up. Escape and the backdrop
  * close it; focus moves into it on open and returns to the opener on close.
+ * Rendered on <body>, so a parent with a transform or backdrop blur (the agent's top bar) can't
+ * trap its fixed position.
  */
 export function Dialog({
   open,
@@ -30,7 +33,7 @@ export function Dialog({
   useModal(open, panelRef, onClose);
 
   if (!open) return null;
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
       <div
         aria-hidden="true"
@@ -74,7 +77,8 @@ export function Dialog({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
