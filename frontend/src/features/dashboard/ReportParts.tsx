@@ -138,55 +138,77 @@ export function SummaryStrip({
       hint: 'still being worked',
       to: href({ status: 'new,contacted,qualified' }),
     },
-    { label: 'Won', value: t.won, format: whole, to: href({ status: 'won' }), accent: true },
+    {
+      label: 'Won',
+      value: t.won,
+      format: whole,
+      hint: 'closed in the period',
+      to: href({ status: 'won', closed: true }),
+      accent: true,
+    },
     {
       label: 'Won value',
       value: t.wonValue,
       format: money,
-      to: href({ status: 'won' }),
+      hint: 'closed in the period',
+      to: href({ status: 'won', closed: true }),
       accent: true,
     },
-    { label: 'Lost', value: t.lost, format: whole, to: href({ status: 'lost' }) },
+    {
+      label: 'Lost',
+      value: t.lost,
+      format: whole,
+      hint: 'closed in the period',
+      to: href({ status: 'lost', closed: true }),
+    },
     {
       label: 'Conversion',
       value: t.conversion,
       format: percent,
-      hint: 'won ÷ leads',
+      hint: 'of leads created, now won',
       to: href({ status: 'won' }),
     },
   ];
   return (
     <section aria-label="Summary">
       <SpotlightPanel>
-        {/* Hairlines are drawn per cell (right and bottom); the panel clips the outer ones. */}
-        <dl className="-mr-px -mb-px grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
-          {items.map((item) => {
-            const final = item.value === null ? '—' : item.format(item.value);
-            return (
-              <div
-                key={item.label}
-                className="px-4 py-4 shadow-[inset_-1px_0_0_var(--color-gray-100),inset_0_-1px_0_var(--color-gray-100)] md:px-5"
-              >
-                <dt className="flex items-center gap-1.5 text-sm font-medium text-gray-500">
-                  {item.accent && (
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-accent-500" />
-                  )}
-                  {item.label}
-                </dt>
-                <dd className="mt-1 text-2xl font-bold tracking-tight text-gray-900 md:text-3xl">
-                  <NumberLink to={item.to} label={`${item.label}: ${final}. Show these leads`}>
-                    {item.value === null ? (
-                      final
-                    ) : (
-                      <CountUp to={item.value} formatter={item.format} duration={1.2} />
+        {/* Hairlines are drawn per cell (right and bottom); the panel clips the outer ones.
+            Columns follow the panel's own width (container query), not the window's: beside the
+            sidebar a 1280px window leaves ~100px per cell in six columns, too narrow for ₹6,50,000. */}
+        <div className="@container">
+          <dl className="-mr-px -mb-px grid grid-cols-2 @lg:grid-cols-3 @5xl:grid-cols-6">
+            {items.map((item) => {
+              const final = item.value === null ? '—' : item.format(item.value);
+              return (
+                <div
+                  key={item.label}
+                  className="px-4 py-4 shadow-[inset_-1px_0_0_var(--color-gray-100),inset_0_-1px_0_var(--color-gray-100)] md:px-5"
+                >
+                  <dt className="flex items-center gap-1.5 text-sm font-medium text-gray-500">
+                    {item.accent && (
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-accent-500" />
                     )}
-                  </NumberLink>
-                </dd>
-                {item.hint && <dd className="mt-0.5 text-xs text-gray-500">{item.hint}</dd>}
-              </div>
-            );
-          })}
-        </dl>
+                    {item.label}
+                  </dt>
+                  <dd
+                    className={`mt-1 font-bold tracking-tight text-gray-900 ${
+                      final.length > 9 ? 'text-xl @lg:text-2xl' : 'text-2xl @lg:text-3xl'
+                    }`}
+                  >
+                    <NumberLink to={item.to} label={`${item.label}: ${final}. Show these leads`}>
+                      {item.value === null ? (
+                        final
+                      ) : (
+                        <CountUp to={item.value} formatter={item.format} duration={1.2} />
+                      )}
+                    </NumberLink>
+                  </dd>
+                  {item.hint && <dd className="mt-0.5 text-xs text-gray-500">{item.hint}</dd>}
+                </div>
+              );
+            })}
+          </dl>
+        </div>
       </SpotlightPanel>
     </section>
   );
@@ -313,13 +335,15 @@ export function ReportSkeleton() {
   return (
     <div role="status" className="space-y-6">
       <span className="sr-only">Loading the numbers</span>
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-gray-200 bg-gray-100 sm:grid-cols-3 xl:grid-cols-6">
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="space-y-2 bg-white p-5">
-            <Skeleton className="h-3.5 w-16" />
-            <Skeleton className="h-8 w-20" />
-          </div>
-        ))}
+      <div className="@container">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-gray-200 bg-gray-100 @lg:grid-cols-3 @5xl:grid-cols-6">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="space-y-2 bg-white p-5">
+              <Skeleton className="h-3.5 w-16" />
+              <Skeleton className="h-8 w-20" />
+            </div>
+          ))}
+        </div>
       </div>
       <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-5">
         {Array.from({ length: 4 }, (_, i) => (

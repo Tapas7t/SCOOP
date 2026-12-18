@@ -36,6 +36,8 @@ activitySchema.plugin(tenantScope);
 activitySchema.index({ tenantId: 1, leadId: 1, createdAt: -1 });
 // "Recent activity" on the Agent page.
 activitySchema.index({ tenantId: 1, actorId: 1, createdAt: -1 });
+// Reports and the "reached Qualified" filter: a business's status changes by type and date.
+activitySchema.index({ tenantId: 1, type: 1, createdAt: -1 });
 
 const UPDATE_OPS = [
   'updateOne',

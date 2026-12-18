@@ -13,6 +13,7 @@ export const TEST_AUTH_CONFIG: AuthConfig = {
   refreshTokenTtlMs: 7 * 24 * 3_600_000,
   clientUrl: 'http://localhost:5173',
   secureCookies: false,
+  encryptionKey: 'e7'.repeat(32),
 };
 
 export const ALLOWED_ORIGIN = 'http://localhost:5173';
@@ -32,7 +33,12 @@ export function createTestApp(overrides: Partial<AppConfig> = {}) {
     },
     // Feature tests make many requests from one IP (import polling, drill-down checks); the
     // limits themselves are tested with their real values (app.test.ts, auth.test.ts).
-    rateLimits: { apiPerMinute: 100_000, authPerMinute: 1_000, importsPerHour: 1_000 },
+    rateLimits: {
+      apiPerMinute: 100_000,
+      authPerMinute: 1_000,
+      importsPerHour: 1_000,
+      exportsPerHour: 1_000,
+    },
     imports: {
       maxBytes: 10 * 1024 * 1024,
       maxRows: 50_000,

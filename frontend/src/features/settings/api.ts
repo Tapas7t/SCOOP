@@ -22,6 +22,12 @@ export interface BusinessSettings {
 }
 
 export interface SettingsUpdate {
+  name?: string;
+  timezone?: string;
+  country?: string;
+  currency?: string;
+  leadSources?: string[];
+  lostReasons?: string[];
   openLeadCap?: number | null;
   rules?: Partial<RuleSettings>;
 }
@@ -43,5 +49,18 @@ export function useUpdateSettings() {
     onSuccess: (data) => {
       queryClient.setQueryData(key, data);
     },
+  });
+}
+
+/** SET-4. The server checks the typed name, ends every session and clears the cookie. */
+export function useDeleteBusiness() {
+  return useMutation({
+    mutationFn: async (confirmName: string) =>
+      (
+        await client.post<ApiSuccess<{ deletedAt: string; purgeAfterDays: number }>>(
+          '/settings/delete-business',
+          { confirmName },
+        )
+      ).data.data,
   });
 }

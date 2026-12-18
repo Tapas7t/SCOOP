@@ -25,8 +25,8 @@ export function createPlatformRouter(deps: {
   const router = Router();
 
   router.post('/auth/login', validate({ body: platformLoginBody }), async (req, res) => {
-    const { email, password } = req.body as PlatformLoginBody;
-    const result = await platform.login(email, password, requestMeta(req));
+    const { email, password, code } = req.body as PlatformLoginBody;
+    const result = await platform.login(email, password, code, requestMeta(req));
     res.status(200).json({
       success: true,
       data: {

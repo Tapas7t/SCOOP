@@ -30,6 +30,8 @@ const report: ReportSummary = {
     { stage: 'qualified', count: 6 },
     { stage: 'won', count: 3 },
   ],
+  bySource: [],
+  byLostReason: [],
   attention: { overdue: 0, stale: 0, needsAssignment: 0 },
   agents: [],
 };
@@ -85,7 +87,7 @@ describe('AgentPage', () => {
       agent: A1,
       from: '2026-12-01',
       to: '2026-12-15',
-      dateField: 'createdAt',
+      dateField: 'closedAt',
     });
 
     // Their leads: the shared table, pre-filtered to them.

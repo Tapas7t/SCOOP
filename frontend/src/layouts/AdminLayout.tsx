@@ -1,5 +1,6 @@
-import { type ComponentType, type SVGProps, useEffect, useRef, useState } from 'react';
+import { type ComponentType, Suspense, type SVGProps, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
+import { PageSkeleton } from '../components/ui/Skeleton';
 import {
   CloseIcon,
   HomeIcon,
@@ -235,7 +236,9 @@ export function AdminLayout() {
 
       <main className="page-pad mx-auto w-full max-w-7xl min-w-0 flex-1 md:py-8">
         <SectionBack className="mb-4" />
-        <Outlet />
+        <Suspense fallback={<PageSkeleton />}>
+          <Outlet />
+        </Suspense>
       </main>
       <LiveUpdates role="admin" />
     </div>

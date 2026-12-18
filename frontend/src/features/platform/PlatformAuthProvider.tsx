@@ -25,8 +25,8 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
-  const login = useCallback(async (email: string, password: string) => {
-    const result = await platformLogin(email, password);
+  const login = useCallback(async (email: string, password: string, code: string) => {
+    const result = await platformLogin(email, password, code);
     platformTokenStore.set(result.accessToken);
     setNotice(null);
     setAdmin(result.admin);

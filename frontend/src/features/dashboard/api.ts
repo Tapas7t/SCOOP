@@ -12,6 +12,10 @@ export interface AgentRow {
   won: number;
   lost: number;
   conversion: number | null;
+  /** Median ms from assignment to first call / message (leads created in the period). */
+  medianFirstContactMs: number | null;
+  /** Right now: the agent's leads flagged Overdue. */
+  overdue: number;
 }
 
 export interface ReportSummary {
@@ -27,8 +31,25 @@ export interface ReportSummary {
   byStatus: Record<LeadStatus, number>;
   funnel: { stage: 'new' | 'contacted' | 'qualified' | 'won'; count: number }[];
   agents: AgentRow[];
+  bySource: { source: string | null; leads: number; won: number }[];
+  byLostReason: { reason: string | null; count: number }[];
   /** Right now, whatever the date range: leads that need action (PRD SLA, REP-3). */
   attention: { overdue: number; stale: number; needsAssignment: number };
+}
+
+/** The agent's own stats card (PRD REP-5), counted by the server in the business time zone. */
+export interface MyStats {
+  callsToday: number;
+  followUpsDue: number;
+  wonThisMonth: number;
+  wonValueThisMonth: number;
+}
+
+export function useMyStats() {
+  return useQuery({
+    queryKey: ['reports', 'me'],
+    queryFn: async () => (await client.get<ApiSuccess<MyStats>>('/reports/me')).data.data,
+  });
 }
 
 export function useReportSummary(range: { from: string; to: string } | null, agentId?: string) {

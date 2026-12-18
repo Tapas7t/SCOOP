@@ -40,6 +40,8 @@ const tenantSchema = new Schema(
       match: /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
     },
     status: { type: String, enum: TENANT_STATUSES, default: 'active', required: true },
+    // Set when an admin deletes the business (SET-4); the purge job removes it 30 days later.
+    deletedAt: { type: Date, default: null },
     timezone: {
       type: String,
       default: 'Asia/Kolkata',
@@ -88,7 +90,7 @@ const tenantSchema = new Schema(
   { timestamps: true },
 );
 
-tenantSchema.index({ status: 1 });
+tenantSchema.index({ status: 1, deletedAt: 1 });
 
 export type TenantAttrs = InferSchemaType<typeof tenantSchema>;
 export type TenantDocument = HydratedDocument<TenantAttrs>;

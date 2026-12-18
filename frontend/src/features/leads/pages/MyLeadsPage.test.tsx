@@ -1,9 +1,11 @@
 import { screen, waitFor } from '@testing-library/react';
 import { followUpLead, makeFollowUp } from '../../followUps/testData';
 import { describe, expect, it } from 'vitest';
-import { renderPage } from '../../../test/renderPage';
+import { ok, renderPage } from '../../../test/renderPage';
 import { makeLead, paginated } from '../testData';
 import { MyLeadsPage } from './MyLeadsPage';
+
+const STATS = { callsToday: 7, followUpsDue: 3, wonThisMonth: 2, wonValueThisMonth: 1_250_000 };
 
 describe('MyLeadsPage', () => {
   it('lists the agent leads per tab', async () => {
@@ -13,20 +15,22 @@ describe('MyLeadsPage', () => {
       url: '/agent',
       role: 'agent',
       handler: (call) =>
-        call.url === '/follow-ups'
-          ? paginated([
-              makeFollowUp({
-                id: 'f1',
-                overdue: true,
-                lead: { ...followUpLead, name: 'Late Lead' },
-              }),
-              makeFollowUp({ id: 'f2', dueAt: '2099-01-01T10:00:00.000Z' }),
-            ])
-          : paginated(
-              call.params.status === 'won,lost'
-                ? [makeLead({ id: 'l2', name: 'Diya Patel', status: 'won' })]
-                : [makeLead()],
-            ),
+        call.url === '/reports/me'
+          ? ok(STATS)
+          : call.url === '/follow-ups'
+            ? paginated([
+                makeFollowUp({
+                  id: 'f1',
+                  overdue: true,
+                  lead: { ...followUpLead, name: 'Late Lead' },
+                }),
+                makeFollowUp({ id: 'f2', dueAt: '2099-01-01T10:00:00.000Z' }),
+              ])
+            : paginated(
+                call.params.status === 'won,lost'
+                  ? [makeLead({ id: 'l2', name: 'Diya Patel', status: 'won' })]
+                  : [makeLead()],
+              ),
     });
 
     expect(await screen.findByText('Aarav Sharma')).toBeInTheDocument();
@@ -34,7 +38,19 @@ describe('MyLeadsPage', () => {
       'href',
       '/agent/leads/lead1',
     );
-    expect(calls[0]?.params).toMatchObject({ status: 'new', page: 1 });
+    expect(calls.find((c) => c.url === '/leads')?.params).toMatchObject({
+      status: 'new',
+      page: 1,
+    });
+
+    // The agent's own stats card (REP-5).
+    const stats = await screen.findByRole('region', { name: 'My stats' });
+    expect(stats).toHaveTextContent("7Today's calls");
+    expect(stats).toHaveTextContent('2Won this month₹12,500');
+    expect(screen.getByRole('link', { name: '3 Follow-ups due' })).toHaveAttribute(
+      'href',
+      '/agent/follow-ups',
+    );
 
     await user.click(screen.getByRole('tab', { name: 'Closed' }));
     expect(await screen.findByText('Diya Patel')).toBeInTheDocument();
@@ -56,7 +72,7 @@ describe('MyLeadsPage', () => {
       path: '/agent',
       url: '/agent?tab=open',
       role: 'agent',
-      handler: () => paginated([]),
+      handler: (call) => (call.url === '/reports/me' ? ok(STATS) : paginated([])),
     });
     expect(await screen.findByText('No open leads')).toBeInTheDocument();
     await user.type(screen.getByLabelText('Search my leads'), '98765');

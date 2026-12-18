@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ok, renderPage } from '../../test/renderPage';
 import type { BusinessSettings } from './api';
@@ -20,15 +20,27 @@ const settings: BusinessSettings = {
   },
 };
 
-function setup() {
+function setup(url = '/admin/settings?tab=rules') {
   return renderPage({
     ui: <SettingsPage />,
     path: '/admin/settings',
-    url: '/admin/settings',
+    url,
     handler: (call) => {
+      if (call.url === '/settings/delete-business') {
+        const { confirmName } = call.body as { confirmName: string };
+        return confirmName.trim().toLowerCase() === 'acme realty'
+          ? ok({ deletedAt: '2026-12-18T10:00:00.000Z', purgeAfterDays: 30 })
+          : {
+              status: 400,
+              data: {
+                success: false,
+                error: { code: 'CONFIRM_TEXT_MISMATCH', message: 'Type the business name exactly' },
+              },
+            };
+      }
       if (call.method === 'PATCH') {
-        const body = call.body as { rules: Partial<BusinessSettings['rules']> };
-        return ok({ ...settings, rules: { ...settings.rules, ...body.rules } });
+        const body = call.body as Partial<BusinessSettings>;
+        return ok({ ...settings, ...body, rules: { ...settings.rules, ...body.rules } });
       }
       return ok(settings);
     },
@@ -85,5 +97,60 @@ describe('SettingsPage rules', () => {
     expect(screen.getByText('Must be after the start time')).toBeInTheDocument();
     expect(screen.getByText('Pick at least one working day')).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+});
+
+describe('SettingsPage tabs', () => {
+  it('opens on General and saves only the changed business details', async () => {
+    const { calls, user } = setup('/admin/settings');
+    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true');
+    const name = await screen.findByLabelText('Business name');
+    expect(name).toHaveValue('Acme Realty');
+    expect(screen.getByLabelText('Time zone')).toHaveValue('Asia/Kolkata');
+    expect(screen.getByLabelText('Default phone country')).toHaveValue('IN');
+    expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled();
+
+    await user.clear(name);
+    await user.type(name, 'Acme Homes');
+    await user.selectOptions(screen.getByLabelText('Currency'), 'AED');
+    await user.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+        name: 'Acme Homes',
+        currency: 'AED',
+      });
+    });
+    expect(await screen.findByText('Business details saved.')).toBeInTheDocument();
+  });
+
+  it('edits the lists: add, refuse duplicates, remove, save', async () => {
+    const { calls, user } = setup('/admin/settings?tab=lists');
+    const add = await screen.findByLabelText('Add a source');
+    await user.type(add, 'Walk-in{Enter}');
+    await user.type(add, 'walk-in{Enter}');
+    expect(screen.getByText('“walk-in” is already in the list.')).toBeInTheDocument();
+    await user.clear(add);
+    await user.type(add, 'Website{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Remove Walk-in' }));
+    await user.click(screen.getByRole('button', { name: 'Save lead sources' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ leadSources: ['Website'] });
+    });
+  });
+
+  it('deletes the business only after the name is typed', async () => {
+    const { calls, user } = setup('/admin/settings?tab=danger');
+    await user.click(await screen.findByRole('button', { name: 'Delete business' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete Acme Realty?' });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete business' });
+    expect(confirm).toBeDisabled();
+    await user.type(within(dialog).getByLabelText('Type Acme Realty to confirm'), 'acme realty');
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() => {
+      expect(calls.find((c) => c.url === '/settings/delete-business')?.body).toEqual({
+        confirmName: 'acme realty',
+      });
+    });
   });
 });

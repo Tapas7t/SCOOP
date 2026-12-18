@@ -68,6 +68,12 @@ export function leadsChanged(leadIds: unknown[]) {
   emitToTenant('lead:updated', { leadIds: ids });
 }
 
+/** Ends every live connection of a business (deleted). */
+export function disconnectTenant(tenantId: string) {
+  if (!io) return;
+  io.in(tenantRoom(tenantId)).disconnectSockets(true);
+}
+
 /** Ends a person's live connections at once (deactivated, signed out everywhere). */
 export function disconnectUser(userId: string) {
   if (!io) return;

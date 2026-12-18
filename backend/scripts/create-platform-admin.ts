@@ -1,6 +1,7 @@
 // `npm run platform:create-admin -- --email you@example.com [--name "Your Name"]`
 // Creates a platform owner account. The password is typed at a hidden prompt (twice); it is
-// never accepted from arguments, environment variables or piped input.
+// never accepted from arguments, environment variables or piped input. Two-factor sign-in is
+// required (PRD §8): the script shows the authenticator setup key ONCE, in this terminal only.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -9,6 +10,7 @@ import { formatEnvProblems, parseEnv } from '../src/config/envSchema.js';
 import { emailSchema, nameSchema } from '../src/modules/auth/auth.schemas.js';
 import { platformPasswordSchema } from '../src/modules/platform/platform.schemas.js';
 import { createPlatformAdmin } from '../src/modules/platform/platform.service.js';
+import { printMfaSetup } from './mfaSetup.js';
 import { AppError } from '../src/utils/AppError.js';
 import { configureLogger } from '../src/utils/logger.js';
 
@@ -91,12 +93,14 @@ try {
 
 try {
   await connectDatabase({ uri: env.MONGODB_URI, dnsServers: env.DNS_SERVERS });
-  const admin = await createPlatformAdmin({
+  const { admin, mfaSecret } = await createPlatformAdmin({
     email: email.data,
     name: name.data,
     password,
+    encryptionKey: env.ENCRYPTION_KEY,
   });
   console.log(`Platform admin created: ${admin.email}`);
+  printMfaSetup(mfaSecret, admin.email);
 } catch (error) {
   if (error instanceof AppError) console.log(`Not created: ${error.message}`);
   else console.log('Failed:', JSON.stringify(describeDbError(error)));

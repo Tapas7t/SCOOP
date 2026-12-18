@@ -11,6 +11,8 @@ export interface AuthConfig {
   clientUrl: string;
   /** Secure flag on the refresh cookie (true in production). */
   secureCookies: boolean;
+  /** ENCRYPTION_KEY (64 hex chars): seals platform owners' TOTP secrets (PRD §8). */
+  encryptionKey: string;
 }
 
 export interface AuthDeps {

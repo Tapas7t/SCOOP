@@ -4,6 +4,7 @@ import { logger } from '../utils/logger.js';
 import { sendDailyDigests } from './dailyDigest.js';
 import { type EmailJobDeps, sendFollowUpEmails } from './followUpEmails.js';
 import { sendDueFollowUpReminders } from './followUpReminders.js';
+import { runPurgeJob } from './purgeDeleted.js';
 import { runSlaRulesJob } from './slaRules.js';
 
 export interface JobDeps extends EmailJobDeps {
@@ -55,6 +56,15 @@ export function startJobs(deps: JobDeps): () => Promise<void> {
       name: 'import-cleanup',
       noOverlap: true,
     }),
+    // SET-4 / data retention: deleted businesses and leads, 30 days on. Daily at 03:40 UTC.
+    cron.schedule(
+      '40 3 * * *',
+      guarded('purge-deleted', () => runPurgeJob()),
+      {
+        name: 'purge-deleted',
+        noOverlap: true,
+      },
+    ),
   ];
   logger.info('Background jobs scheduled', { jobs: tasks.length });
   return async () => {

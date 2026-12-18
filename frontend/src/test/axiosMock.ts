@@ -9,6 +9,7 @@ import {
 export interface FakeReply {
   status: number;
   data: unknown;
+  headers?: Record<string, string>;
 }
 
 export function fakeAdapter(
@@ -20,7 +21,7 @@ export function fakeAdapter(
       data: reply.data,
       status: reply.status,
       statusText: String(reply.status),
-      headers: {},
+      headers: reply.headers ?? {},
       config,
     };
     if (reply.status >= 200 && reply.status < 300) return response;

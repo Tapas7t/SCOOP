@@ -6,6 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { client } from '../../lib/api/client';
 import type { ApiSuccess, Paginated } from '../../lib/api/types';
 import type { Activity, ContactOutcome, Lead, LeadInput, LeadQuery, LeadStatus } from './types';
@@ -79,6 +80,7 @@ function useLeadMutation<TInput, TResult>(
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: leadsKey }),
         queryClient.invalidateQueries({ queryKey: ['team'] }),
+        queryClient.invalidateQueries({ queryKey: ['reports'] }),
         ...(id ? [queryClient.invalidateQueries({ queryKey: leadKey(id) })] : []),
       ]);
     },
@@ -155,4 +157,33 @@ export function useDeleteLead() {
   return useLeadMutation(async (id: string) => {
     await client.delete(path(id));
   });
+}
+
+/**
+ * Downloads the filtered leads as CSV (PRD REP-6, admins only, 5 per hour per business).
+ * Fetched as text so a JSON error (e.g. the hourly limit) can still be read.
+ */
+export async function downloadLeadsCsv(query: Omit<LeadQuery, 'page' | 'limit'>): Promise<void> {
+  try {
+    const res = await client.get<string>('/leads/export', { params: query, responseType: 'text' });
+    const disposition = String(res.headers['content-disposition'] ?? '');
+    const fileName = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'scoop-leads.csv';
+    const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    if (isAxiosError(error) && typeof error.response?.data === 'string') {
+      try {
+        error.response.data = JSON.parse(error.response.data) as unknown;
+      } catch {
+        // Not JSON: toApiError reports a generic failure.
+      }
+    }
+    throw error;
+  }
 }

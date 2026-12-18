@@ -1,0 +1,25 @@
+# Dependency monitoring (blueprint §6 Infrastructure). Weekly PRs for npm packages in each app
+# and for the GitHub Actions the CI uses. Minor and patch updates are grouped to keep noise low;
+# every PR still goes through the full CI (lint, typecheck, tests, npm audit).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      backend-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      frontend-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

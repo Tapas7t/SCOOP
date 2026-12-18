@@ -16,6 +16,7 @@ import {
   distributeLeads,
   noEligibleAgent,
 } from '../distribution/distribution.service.js';
+import { FollowUp } from '../followUps/followUp.model.js';
 import { cancelPendingFollowUps, moveFollowUps } from '../followUps/followUps.service.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
@@ -32,14 +33,14 @@ import type {
   UpdateLeadBody,
 } from './leads.schemas.js';
 
-type Actor = Pick<AuthContext, 'userId' | 'role'>;
+export type Actor = Pick<AuthContext, 'userId' | 'role'>;
 interface PersonRef {
   id: string;
   name: string;
 }
 
 // Leads with no date sort after those that have one, in either direction (see list()).
-const SORTS = {
+export const SORTS = {
   newest: { createdAt: -1, _id: -1 },
   oldest: { createdAt: 1, _id: 1 },
   followUp: { _noFollowUp: 1, nextFollowUpAt: 1, createdAt: -1 },
@@ -54,6 +55,9 @@ const NEEDS_NULL_FLAGS = new Set(['followUp', 'followUpLatest', 'leastRecentActi
 /** Any activity resets the stale clock (PRD SLA-2); first contact ends "overdue" (SLA-1). */
 const CLEAR_STALE = { 'flags.stale': false, 'flags.staleAt': null } as const;
 const CLEAR_OVERDUE = { 'flags.overdue': false, 'flags.overdueAt': null } as const;
+
+/** Filter value for "not recorded" (no source / no lost reason), used by report drill-downs. */
+export const NO_VALUE = '(none)';
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -186,61 +190,72 @@ async function assertNotDuplicate(
 
 export type LeadsService = ReturnType<typeof createLeadsService>;
 
+/** The Leads-list filters as a MongoDB filter (shared by the list and the CSV export). */
+export async function leadListFilter(
+  query: Omit<ListLeadsQuery, 'page' | 'limit' | 'sort'>,
+  actor: Actor,
+): Promise<Record<string, unknown>> {
+  const filter: Record<string, unknown> = { isDeleted: false };
+  if (actor.role === 'agent') {
+    filter.assignedTo = new Types.ObjectId(actor.userId);
+  } else if (query.assignedTo !== undefined) {
+    filter.assignedTo =
+      query.assignedTo === 'unassigned' ? null : new Types.ObjectId(query.assignedTo);
+  }
+  if (query.status?.length) filter.status = { $in: query.status };
+  if (query.source) filter.source = query.source === NO_VALUE ? null : query.source;
+  if (query.lostReason) {
+    filter.lostReason = query.lostReason === NO_VALUE ? null : query.lostReason;
+  }
+  for (const flag of query.flags ?? []) filter[`flags.${flag}`] = true;
+  if (query.followUpDueBefore) {
+    filter.nextFollowUpAt = { $ne: null, $lte: new Date(query.followUpDueBefore) };
+    filter.status ??= { $in: [...OPEN_STATUSES] };
+  }
+  if (query.from || query.to) {
+    const tenant = await currentTenant();
+    filter[query.dateField] = rangeBounds(tenant.timezone, query.from, query.to);
+  }
+  if (query.reached) {
+    // Same definitions as the dashboard funnel (reports.service).
+    const and = (filter.$and ??= []) as Record<string, unknown>[];
+    if (query.reached === 'contacted') {
+      and.push({
+        $or: [
+          { firstContactAt: { $ne: null } },
+          { status: { $in: ['contacted', 'qualified', 'won'] } },
+        ],
+      });
+    } else {
+      // A Lost lead counts when its history shows it was Qualified first.
+      const lostAfterQualified = await Activity.distinct('leadId', {
+        type: 'status_changed',
+        'payload.to': 'qualified',
+      });
+      and.push({
+        $or: [
+          { status: { $in: ['qualified', 'won'] } },
+          { status: 'lost', _id: { $in: lostAfterQualified } },
+        ],
+      });
+    }
+  }
+  if (query.search) {
+    const digits = query.search.replace(/[\s()+.-]/g, '');
+    if (/^\d{3,}$/.test(digits)) {
+      filter.phoneE164 = new RegExp(escapeRegex(digits));
+    } else {
+      const pattern = new RegExp(escapeRegex(query.search), 'i');
+      const and = (filter.$and ??= []) as Record<string, unknown>[];
+      and.push({ $or: [{ name: pattern }, { email: pattern }, { city: pattern }] });
+    }
+  }
+  return filter;
+}
+
 export function createLeadsService() {
   async function list(query: ListLeadsQuery, actor: Actor) {
-    const filter: Record<string, unknown> = { isDeleted: false };
-    if (actor.role === 'agent') {
-      filter.assignedTo = new Types.ObjectId(actor.userId);
-    } else if (query.assignedTo !== undefined) {
-      filter.assignedTo =
-        query.assignedTo === 'unassigned' ? null : new Types.ObjectId(query.assignedTo);
-    }
-    if (query.status?.length) filter.status = { $in: query.status };
-    if (query.source) filter.source = query.source;
-    for (const flag of query.flags ?? []) filter[`flags.${flag}`] = true;
-    if (query.followUpDueBefore) {
-      filter.nextFollowUpAt = { $ne: null, $lte: new Date(query.followUpDueBefore) };
-      filter.status ??= { $in: [...OPEN_STATUSES] };
-    }
-    if (query.from || query.to) {
-      const tenant = await currentTenant();
-      filter[query.dateField] = rangeBounds(tenant.timezone, query.from, query.to);
-    }
-    if (query.reached) {
-      // Same definitions as the dashboard funnel (reports.service).
-      const and = (filter.$and ??= []) as Record<string, unknown>[];
-      if (query.reached === 'contacted') {
-        and.push({
-          $or: [
-            { firstContactAt: { $ne: null } },
-            { status: { $in: ['contacted', 'qualified', 'won'] } },
-          ],
-        });
-      } else {
-        // A Lost lead counts when its history shows it was Qualified first.
-        const lostAfterQualified = await Activity.distinct('leadId', {
-          type: 'status_changed',
-          'payload.to': 'qualified',
-        });
-        and.push({
-          $or: [
-            { status: { $in: ['qualified', 'won'] } },
-            { status: 'lost', _id: { $in: lostAfterQualified } },
-          ],
-        });
-      }
-    }
-    if (query.search) {
-      const digits = query.search.replace(/[\s()+.-]/g, '');
-      if (/^\d{3,}$/.test(digits)) {
-        filter.phoneE164 = new RegExp(escapeRegex(digits));
-      } else {
-        const pattern = new RegExp(escapeRegex(query.search), 'i');
-        const and = (filter.$and ??= []) as Record<string, unknown>[];
-        and.push({ $or: [{ name: pattern }, { email: pattern }, { city: pattern }] });
-      }
-    }
-
+    const filter = await leadListFilter(query, actor);
     const skip = (query.page - 1) * query.limit;
     const pageOf = async (): Promise<LeadDocument[]> => {
       if (!NEEDS_NULL_FLAGS.has(query.sort)) {
@@ -589,5 +604,43 @@ export function createLeadsService() {
     };
   }
 
-  return { list, create, get, update, remove, changeStatus, logActivity, listActivities, assign };
+  /**
+   * PRD §8 privacy: erase a lead's personal data on request (admin). The contact fields are
+   * removed for good; the lead and its history stay (status, dates, who did what) so the
+   * reports still add up, but notes and edit details that could quote the person are cleared.
+   * The lead is marked do-not-call so nobody contacts the erased person again.
+   */
+  async function erase(id: string, actor: Actor): Promise<LeadView> {
+    const lead = await findVisible(id, actor);
+    lead.name = 'Erased lead';
+    lead.phoneE164 = null;
+    lead.email = null;
+    lead.city = null;
+    lead.set('extra', new Map());
+    lead.doNotCall = true;
+    await lead.save();
+    // The one exception to append-only history (the model refuses updates): clear what the
+    // entries say, keep that they happened. Raw collection, so the tenant filter is explicit.
+    await Activity.collection.updateMany(
+      { tenantId: lead.tenantId, leadId: lead._id },
+      { $set: { payload: {} } },
+    );
+    await FollowUp.updateMany({ leadId: lead._id }, { $set: { note: null } });
+    await Activity.create({ leadId: lead._id, actorId: actor.userId, type: 'edited', payload: {} });
+    leadsChanged([lead._id]);
+    return viewOne(lead);
+  }
+
+  return {
+    list,
+    create,
+    get,
+    update,
+    remove,
+    erase,
+    changeStatus,
+    logActivity,
+    listActivities,
+    assign,
+  };
 }

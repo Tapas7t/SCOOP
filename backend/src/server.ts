@@ -61,6 +61,7 @@ const app = createApp({
     refreshTokenTtlMs: durationToMs(env.JWT_REFRESH_EXPIRES_IN),
     clientUrl: env.CLIENT_URL,
     secureCookies: env.NODE_ENV === 'production',
+    encryptionKey: env.ENCRYPTION_KEY,
   },
   imports: {
     maxBytes: Math.round(env.IMPORT_MAX_MB * 1024 * 1024),

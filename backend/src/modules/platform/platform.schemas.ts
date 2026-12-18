@@ -5,6 +5,11 @@ import { isTimeZone, TENANT_STATUSES } from '../tenants/tenant.model.js';
 export const platformLoginBody = z.object({
   email: emailSchema,
   password: z.string({ error: 'Password is required' }).min(1, 'Password is required').max(1024),
+  /** The 6-digit code from the owner's authenticator app (PRD §8: MFA required). */
+  code: z
+    .string({ error: 'Enter the 6-digit code from your authenticator app' })
+    .trim()
+    .regex(/^\d{6}$/, { error: 'Enter the 6-digit code from your authenticator app' }),
 });
 export type PlatformLoginBody = z.output<typeof platformLoginBody>;
 

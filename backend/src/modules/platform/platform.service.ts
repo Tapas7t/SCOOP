@@ -3,7 +3,10 @@
 import { randomBytes } from 'node:crypto';
 import type { Types } from 'mongoose';
 import { runWithTenant, type TenantContext, withoutTenantScope } from '../../db/tenantContext.js';
+import { PURGE_AFTER_DAYS } from '../../jobs/purgeDeleted.js';
 import { AppError } from '../../utils/AppError.js';
+import { decryptSecret, encryptSecret } from '../../utils/secretBox.js';
+import { generateTotpSecret, verifyTotp } from '../../utils/totp.js';
 import { durationToMs } from '../../utils/duration.js';
 import { logger } from '../../utils/logger.js';
 import { recordPlatformAudit } from '../audit/audit.service.js';
@@ -17,6 +20,8 @@ import { Tenant, type TenantDocument, type TenantStatus } from '../tenants/tenan
 import { User } from '../users/user.model.js';
 import { PlatformAdmin, type PlatformAdminDocument } from './platformAdmin.model.js';
 import type { CreateTenantBody, ListTenantsQuery } from './platform.schemas.js';
+
+const DAY_MS = 86_400_000;
 
 const invalidCredentials = () =>
   new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
@@ -80,19 +85,39 @@ function isDuplicateKey(error: unknown): boolean {
 }
 
 /** Used by `npm run platform:create-admin`. Throws CONFLICT if the email is taken. */
+/**
+ * Creates a platform owner with a new TOTP secret (PRD §8: MFA required). The plain secret is
+ * returned once, for the owner's authenticator app; only the sealed form is stored.
+ */
 export async function createPlatformAdmin(input: {
   email: string;
   name: string;
   password: string;
-}): Promise<PlatformAdminDocument> {
+  encryptionKey: string;
+}): Promise<{ admin: PlatformAdminDocument; mfaSecret: string }> {
   if (await PlatformAdmin.exists({ email: input.email })) {
     throw new AppError(409, 'CONFLICT', 'A platform admin with this email already exists');
   }
-  return PlatformAdmin.create({
+  const mfaSecret = generateTotpSecret();
+  const admin = await PlatformAdmin.create({
     email: input.email,
     name: input.name,
     passwordHash: await hashPassword(input.password),
+    mfaSecret: encryptSecret(mfaSecret, input.encryptionKey),
   });
+  return { admin, mfaSecret };
+}
+
+/** Gives an existing owner a new TOTP secret (lost phone, or set up before MFA existed). */
+export async function resetPlatformMfa(email: string, encryptionKey: string): Promise<string> {
+  const mfaSecret = generateTotpSecret();
+  const result = await PlatformAdmin.updateOne(
+    { email },
+    { $set: { mfaSecret: encryptSecret(mfaSecret, encryptionKey), mfaLastStep: null } },
+  );
+  if (result.matchedCount === 0)
+    throw new AppError(404, 'NOT_FOUND', 'No platform admin with this email');
+  return mfaSecret;
 }
 
 export type PlatformService = ReturnType<typeof createPlatformService>;
@@ -101,35 +126,64 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
   const { config, auth } = deps;
   const accessTtlSeconds = Math.floor(durationToMs(config.accessTokenTtl) / 1000);
 
-  async function login(email: string, password: string, meta: RequestMeta) {
-    const admin = await PlatformAdmin.findOne({ email }).select('+passwordHash');
+  /** Counts a failed attempt (wrong password or wrong code); locks after MAX_FAILED_LOGINS. */
+  async function failedAttempt(admin: PlatformAdminDocument, meta: RequestMeta): Promise<never> {
+    const updated = await PlatformAdmin.findOneAndUpdate(
+      { _id: admin._id },
+      { $inc: { failedLogins: 1 } },
+      { returnDocument: 'after' },
+    );
+    if (updated && updated.failedLogins >= MAX_FAILED_LOGINS) {
+      await PlatformAdmin.updateOne(
+        { _id: admin._id },
+        { $set: { failedLogins: 0, lockUntil: new Date(Date.now() + LOCKOUT_MS) } },
+      );
+      await recordPlatformAudit({
+        adminId: admin.id,
+        action: 'platform.lockout',
+        tenantId: null,
+        ip: meta.ip,
+      });
+      throw accountLocked();
+    }
+    throw invalidCredentials();
+  }
+
+  async function login(email: string, password: string, code: string, meta: RequestMeta) {
+    const admin = await PlatformAdmin.findOne({ email }).select(
+      '+passwordHash +mfaSecret +mfaLastStep',
+    );
     if (!admin) {
       await verifyPassword(password, null);
       throw invalidCredentials();
     }
     if (admin.lockUntil && admin.lockUntil.getTime() > Date.now()) throw accountLocked();
 
-    if (!(await verifyPassword(password, admin.passwordHash))) {
-      const updated = await PlatformAdmin.findOneAndUpdate(
-        { _id: admin._id },
-        { $inc: { failedLogins: 1 } },
-        { returnDocument: 'after' },
+    if (!(await verifyPassword(password, admin.passwordHash))) return failedAttempt(admin, meta);
+    if (!admin.mfaSecret) {
+      throw new AppError(
+        403,
+        'MFA_SETUP_REQUIRED',
+        'Two-factor sign-in is not set up for this account. Run npm run platform:reset-mfa on the server.',
       );
-      if (updated && updated.failedLogins >= MAX_FAILED_LOGINS) {
-        await PlatformAdmin.updateOne(
-          { _id: admin._id },
-          { $set: { failedLogins: 0, lockUntil: new Date(Date.now() + LOCKOUT_MS) } },
-        );
-        await recordPlatformAudit({
-          adminId: admin.id,
-          action: 'platform.lockout',
-          tenantId: null,
-          ip: meta.ip,
-        });
-        throw accountLocked();
-      }
-      throw invalidCredentials();
     }
+    let secret: string;
+    try {
+      secret = decryptSecret(admin.mfaSecret, config.encryptionKey);
+    } catch {
+      logger.error('Platform MFA secret could not be decrypted (wrong ENCRYPTION_KEY?)', {
+        adminId: admin.id,
+      });
+      throw new AppError(500, 'INTERNAL_ERROR', 'Something went wrong');
+    }
+    const step = verifyTotp(secret, code, { lastUsedStep: admin.mfaLastStep ?? null });
+    if (step === null) return failedAttempt(admin, meta);
+    // Claim the step atomically: two requests with the same code can't both get in.
+    const claimed = await PlatformAdmin.updateOne(
+      { _id: admin._id, $or: [{ mfaLastStep: null }, { mfaLastStep: { $lt: step } }] },
+      { $set: { mfaLastStep: step } },
+    );
+    if (claimed.modifiedCount !== 1) return failedAttempt(admin, meta);
 
     await PlatformAdmin.updateOne(
       { _id: admin._id },
@@ -142,6 +196,7 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
       ip: meta.ip,
     });
     admin.passwordHash = '';
+    admin.mfaSecret = null;
     return {
       accessToken: signPlatformAccessToken(admin.id, config.platformTokenSecret, accessTtlSeconds),
       expiresIn: accessTtlSeconds,
@@ -280,7 +335,11 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     };
   }
 
-  /** Suspend or reactivate. Suspending signs every user of the business out (AUTH-9). */
+  /**
+   * Suspend or reactivate. Suspending signs every user of the business out (AUTH-9).
+   * Activating also restores a business its admin deleted (SET-4), until the purge job erases it
+   * 30 days later; a deleted business cannot be suspended.
+   */
   async function updateTenantStatus(
     tenantId: string,
     status: 'active' | 'suspended',
@@ -288,8 +347,14 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     ip: string | null,
   ) {
     const tenant = await Tenant.findById(tenantId);
-    if (!tenant || tenant.status === 'deleted') throw notFound();
+    if (!tenant) throw notFound();
     const previousStatus = tenant.status;
+    if (previousStatus === 'deleted') {
+      const deletedAt = tenant.deletedAt?.getTime() ?? 0;
+      const restorable = status === 'active' && Date.now() - deletedAt < PURGE_AFTER_DAYS * DAY_MS;
+      if (!restorable) throw notFound();
+      tenant.deletedAt = null;
+    }
     if (previousStatus !== status) {
       tenant.status = status;
       await tenant.save();

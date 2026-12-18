@@ -2,7 +2,14 @@
 // tenant users. NOT tenant-scoped.
 import { type HydratedDocument, type InferSchemaType, model, Schema } from 'mongoose';
 
-const PRIVATE_FIELDS = ['passwordHash', 'mfaSecret', 'failedLogins', 'lockUntil', '__v'] as const;
+const PRIVATE_FIELDS = [
+  'passwordHash',
+  'mfaSecret',
+  'mfaLastStep',
+  'failedLogins',
+  'lockUntil',
+  '__v',
+] as const;
 
 const platformAdminSchema = new Schema(
   {
@@ -17,8 +24,10 @@ const platformAdminSchema = new Schema(
       match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
     },
     passwordHash: { type: String, required: true, select: false },
-    // TODO(PRD §8): TOTP MFA is required for platform owners before production. Stored encrypted.
+    // PRD §8: TOTP MFA is required. The base32 secret is sealed with ENCRYPTION_KEY
+    // (AES-256-GCM); mfaLastStep refuses a code that was already used (replay).
     mfaSecret: { type: String, default: null, select: false },
+    mfaLastStep: { type: Number, default: null, select: false },
     failedLogins: { type: Number, min: 0, default: 0 },
     lockUntil: { type: Date, default: null },
     lastLoginAt: { type: Date, default: null },

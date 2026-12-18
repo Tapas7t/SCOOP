@@ -32,6 +32,7 @@ export interface V1Deps {
   imports: ImportsService;
   importsConfig: ImportsConfig;
   importsPerHour?: number;
+  exportsPerHour?: number;
 }
 
 export function createV1Router(deps: V1Deps): Router {
@@ -42,7 +43,12 @@ export function createV1Router(deps: V1Deps): Router {
   router.use('/team', createTeamRouter({ team: deps.team, accessTokenSecret }));
   router.use(
     '/leads',
-    createLeadsRouter({ leads: deps.leads, followUps: deps.followUps, accessTokenSecret }),
+    createLeadsRouter({
+      leads: deps.leads,
+      followUps: deps.followUps,
+      accessTokenSecret,
+      ...(deps.exportsPerHour === undefined ? {} : { exportsPerHour: deps.exportsPerHour }),
+    }),
   );
   router.use(
     '/follow-ups',

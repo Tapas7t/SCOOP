@@ -16,6 +16,7 @@ import type { TenantDocument } from '../tenants/tenant.model.js';
 import type { ReportSummary } from './reports.service.js';
 
 const { app } = createTestApp();
+const HOUR = 3_600_000;
 let n = 0;
 const email = (p: string) => `${p}${String(++n)}@reports.example`;
 let phone = 9_600_000_000;
@@ -27,6 +28,13 @@ interface Seed {
   firstContactAt?: boolean;
   wonValue?: number;
   isDeleted?: boolean;
+  /** When it was Won / Lost (closedAt); defaults to none. */
+  closedAt?: string;
+  /** Assigned at creation and first contacted this many ms later. */
+  firstContactAfterMs?: number;
+  source?: string;
+  lostReason?: string;
+  overdue?: boolean;
 }
 
 /** Inserts leads and back-dates createdAt (timestamps would overwrite it). */
@@ -41,16 +49,32 @@ async function seed(tenant: TenantDocument, rows: Seed[]) {
         firstContactAt: r.firstContactAt ? new Date() : null,
         wonValue: r.wonValue ?? null,
         isDeleted: r.isDeleted ?? false,
+        source: r.source ?? null,
+        lostReason: r.lostReason ?? null,
+        flags: { overdue: r.overdue ?? false },
       })),
     ),
   );
   await Promise.all(
-    leads.map((lead, i) =>
-      Lead.collection.updateOne(
+    leads.map((lead, i) => {
+      const row = rows[i];
+      if (!row) throw new Error('seed row missing');
+      return Lead.collection.updateOne(
         { _id: lead._id, tenantId: tenant._id },
-        { $set: { createdAt: new Date(rows[i]?.createdAt ?? '') } },
-      ),
-    ),
+        {
+          $set: {
+            createdAt: new Date(row.createdAt),
+            closedAt: row.closedAt ? new Date(row.closedAt) : null,
+            ...(row.firstContactAfterMs === undefined
+              ? {}
+              : {
+                  assignedAt: new Date(row.createdAt),
+                  firstContactAt: new Date(Date.parse(row.createdAt) + row.firstContactAfterMs),
+                }),
+          },
+        },
+      );
+    }),
   );
   return leads;
 }
@@ -78,25 +102,35 @@ beforeAll(async () => {
 
   leads = await seed(tenant, [
     // 0-3: Asha, inside 1–15 Dec 2026 (IST)
-    { createdAt: '2026-11-30T18:30:00.000Z', assignedTo: asha }, // 1 Dec 00:00 IST: included
+    {
+      createdAt: '2026-11-30T18:30:00.000Z', // 1 Dec 00:00 IST: included
+      assignedTo: asha,
+      source: 'Website',
+      overdue: true,
+    },
     {
       createdAt: '2026-12-02T10:00:00.000Z',
       assignedTo: asha,
       status: 'contacted',
-      firstContactAt: true,
+      firstContactAfterMs: HOUR,
+      source: 'Website',
     },
     {
       createdAt: '2026-12-03T10:00:00.000Z',
       assignedTo: asha,
       status: 'won',
-      firstContactAt: true,
+      firstContactAfterMs: 2 * HOUR,
       wonValue: 500_000,
+      closedAt: '2026-12-10T10:00:00.000Z',
+      source: 'Referral',
     },
     {
       createdAt: '2026-12-04T10:00:00.000Z',
       assignedTo: asha,
       status: 'lost',
-      firstContactAt: true,
+      firstContactAfterMs: 4 * HOUR,
+      closedAt: '2026-12-05T10:00:00.000Z',
+      lostReason: 'Price',
     },
     // 4-5: Bala
     {
@@ -105,11 +139,25 @@ beforeAll(async () => {
       status: 'qualified',
       firstContactAt: true,
     },
-    { createdAt: '2026-12-15T18:29:59.000Z', assignedTo: bala, status: 'lost' }, // 15 Dec 23:59 IST
+    // 15 Dec 23:59 IST; lost after the range, so not in "lost in the period".
+    {
+      createdAt: '2026-12-15T18:29:59.000Z',
+      assignedTo: bala,
+      status: 'lost',
+      closedAt: '2026-12-16T05:00:00.000Z',
+      lostReason: 'No response',
+    },
     // 6: unassigned
     { createdAt: '2026-12-06T10:00:00.000Z' },
-    // Excluded: before the range, after it, deleted.
-    { createdAt: '2026-11-30T18:29:59.000Z', assignedTo: asha, status: 'won', wonValue: 900_000 },
+    // Created before the range (not in lead counts) but Won inside it (in Won / Won value).
+    {
+      createdAt: '2026-11-30T18:29:59.000Z',
+      assignedTo: asha,
+      status: 'won',
+      wonValue: 900_000,
+      closedAt: '2026-12-02T10:00:00.000Z',
+    },
+    // Excluded: after the range, deleted.
     { createdAt: '2026-12-15T18:30:00.000Z', assignedTo: bala },
     { createdAt: '2026-12-07T10:00:00.000Z', assignedTo: asha, isDeleted: true },
   ]);
@@ -148,12 +196,13 @@ describe('GET /reports/summary', () => {
     const data = dataOf<ReportSummary>(res);
 
     expect(data.range).toEqual({ from: '2026-12-01', to: '2026-12-15', timezone: 'Asia/Kolkata' });
+    // Leads by creation date; Won / Lost / Won value by closing date.
     expect(data.totals).toEqual({
       leads: 7,
       open: 4,
-      won: 1,
-      lost: 2,
-      wonValue: 500_000,
+      won: 2,
+      lost: 1,
+      wonValue: 1_400_000,
       conversion: 14.3,
     });
     expect(data.byStatus).toEqual({ new: 2, contacted: 1, qualified: 1, won: 1, lost: 2 });
@@ -168,17 +217,21 @@ describe('GET /reports/summary', () => {
         agentId: asha.id,
         assigned: 4,
         contacted: 3,
-        won: 1,
+        won: 2,
         lost: 1,
         conversion: 25,
+        medianFirstContactMs: 2 * HOUR,
+        overdue: 1,
       }),
       expect.objectContaining({
         agentId: bala.id,
         assigned: 2,
         contacted: 1,
         won: 0,
-        lost: 1,
+        lost: 0,
         conversion: 0,
+        medianFirstContactMs: null,
+        overdue: 0,
       }),
       expect.objectContaining({
         agentId: chitra.id,
@@ -197,8 +250,17 @@ describe('GET /reports/summary', () => {
         won: 0,
         lost: 0,
         conversion: 0,
+        medianFirstContactMs: null,
+        overdue: 0,
       },
     ]);
+    expect(data.bySource).toEqual([
+      { source: null, leads: 4, won: 0 },
+      { source: 'Website', leads: 2, won: 0 },
+      { source: 'Referral', leads: 1, won: 1 },
+    ]);
+    expect(data.byLostReason).toEqual([{ reason: 'Price', count: 1 }]);
+    expect(data.attention).toEqual({ overdue: 1, stale: 0, needsAssignment: 0 });
   });
 
   it('defaults to the last 30 days in the business time zone', async () => {
@@ -245,14 +307,14 @@ describe('GET /reports/summary', () => {
     expect(data.totals).toEqual({
       leads: 4,
       open: 2,
-      won: 1,
+      won: 2,
       lost: 1,
-      wonValue: 500_000,
+      wonValue: 1_400_000,
       conversion: 25,
     });
     expect(data.funnel.map((f) => f.count)).toEqual([4, 3, 2, 1]);
     expect(data.agents).toEqual([
-      expect.objectContaining({ agentId: asha.id, assigned: 4, won: 1, conversion: 25 }),
+      expect.objectContaining({ agentId: asha.id, assigned: 4, won: 2, conversion: 25 }),
     ]);
   });
 
@@ -280,14 +342,18 @@ describe('GET /reports/summary', () => {
 
     expect(await count({})).toBe(data.totals.leads);
     expect(await count({ status: 'new,contacted,qualified' })).toBe(data.totals.open);
-    expect(await count({ status: 'won' })).toBe(data.totals.won);
-    expect(await count({ status: 'lost' })).toBe(data.totals.lost);
+    const closed = { dateField: 'closedAt' };
+    expect(await count({ status: 'won', ...closed })).toBe(data.totals.won);
+    expect(await count({ status: 'lost', ...closed })).toBe(data.totals.lost);
+    expect(await count({ source: 'Website' })).toBe(2);
+    expect(await count({ source: '(none)' })).toBe(4);
+    expect(await count({ status: 'lost', lostReason: 'Price', ...closed })).toBe(1);
     // Funnel stages: the forged activity from the other business must not count here either.
     expect(await count({ reached: 'contacted' })).toBe(data.funnel[1]?.count);
     expect(await count({ reached: 'qualified' })).toBe(data.funnel[2]?.count);
     expect(await count({ assignedTo: asha.id })).toBe(ashaRow?.assigned);
     expect(await count({ assignedTo: asha.id, reached: 'contacted' })).toBe(ashaRow?.contacted);
-    expect(await count({ assignedTo: asha.id, status: 'won' })).toBe(ashaRow?.won);
+    expect(await count({ assignedTo: asha.id, status: 'won', ...closed })).toBe(ashaRow?.won);
     expect(await count({ assignedTo: 'unassigned' })).toBe(1);
   });
 
@@ -296,5 +362,50 @@ describe('GET /reports/summary', () => {
     expect(res.status).toBe(403);
     const anon = await request(app).get('/api/v1/reports/summary');
     expect(anon.status).toBe(401);
+  });
+});
+
+describe('GET /reports/me (agent stats card, REP-5)', () => {
+  it("counts today's calls, follow-ups due and this month's wins for the agent only", async () => {
+    const { FollowUp } = await import('../followUps/followUp.model.js');
+    const now = new Date();
+    const [mine] = await seed(tenant, [
+      {
+        createdAt: now.toISOString(),
+        assignedTo: chitra,
+        status: 'won',
+        wonValue: 250_000,
+        closedAt: now.toISOString(),
+      },
+      {
+        createdAt: now.toISOString(),
+        assignedTo: bala,
+        status: 'won',
+        closedAt: now.toISOString(),
+      },
+    ]);
+    await inTenant(tenant, () =>
+      Promise.all([
+        Activity.create({ leadId: mine?._id, actorId: chitra.user._id, type: 'call' }),
+        Activity.create({ leadId: mine?._id, actorId: chitra.user._id, type: 'call' }),
+        Activity.create({ leadId: mine?._id, actorId: chitra.user._id, type: 'note' }),
+        Activity.create({ leadId: mine?._id, actorId: bala.user._id, type: 'call' }),
+        FollowUp.create({
+          leadId: mine?._id,
+          agentId: chitra.user._id,
+          dueAt: new Date(now.getTime() - 3_600_000),
+        }),
+      ]),
+    );
+    const res = await request(app).get('/api/v1/reports/me').set(chitra.headers);
+    expect(res.status).toBe(200);
+    expect(dataOf<unknown>(res)).toEqual({
+      callsToday: 2,
+      followUpsDue: 1,
+      wonThisMonth: 1,
+      wonValueThisMonth: 250_000,
+    });
+    // Admins use the summary instead.
+    expect((await request(app).get('/api/v1/reports/me').set(admin.headers)).status).toBe(403);
   });
 });

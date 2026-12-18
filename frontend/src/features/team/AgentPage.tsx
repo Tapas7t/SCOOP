@@ -12,6 +12,7 @@ import { formatRange } from '../../lib/dateRange';
 import { formatDate, formatPhone, formatRelative } from '../../lib/format';
 import { useAuth } from '../auth/authContext';
 import { useReportSummary } from '../dashboard/api';
+import { Breakdowns } from '../dashboard/Breakdowns';
 import { type Range, useRangeParam } from '../dashboard/drillDown';
 import {
   DateRangeControl,
@@ -181,6 +182,7 @@ function Stats({
         <div className={`space-y-4 ${report.isPlaceholderData ? 'opacity-60' : ''}`}>
           <SummaryStrip data={report.data} range={range} currency={currency} agent={member.id} />
           <PipelinePanel data={report.data} range={range} agent={member.id} />
+          <Breakdowns data={report.data} range={range} agent={member.id} />
         </div>
       )}
     </section>

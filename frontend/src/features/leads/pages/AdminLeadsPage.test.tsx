@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ok, renderPage } from '../../../test/renderPage';
 import type { RecordedCall } from '../../../test/renderPage';
 import { emptyTimeline, makeLead, paginated } from '../testData';
@@ -288,5 +288,66 @@ describe('AdminLeadsPage', () => {
     expect(screen.getByRole('dialog', { name: 'Date: pick dates' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('switches quick views (Overdue, Stale) and exports the filtered leads as CSV', async () => {
+    const createUrl = vi.fn(() => 'blob:csv');
+    const revokeUrl = vi.fn();
+    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: revokeUrl });
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    let exports = 0;
+    const { calls, user } = renderPage({
+      ui: <AdminLeadsPage />,
+      path: '/admin/leads',
+      url: '/admin/leads?source=Website',
+      handler: (call) => {
+        if (call.url === '/team') return paginated([agent]);
+        if (call.url === '/leads/export') {
+          exports += 1;
+          return exports === 1
+            ? {
+                status: 200,
+                data: 'Name\r\nAarav\r\n',
+                headers: {
+                  'content-disposition': 'attachment; filename="scoop-leads-2026-12-18.csv"',
+                },
+              }
+            : {
+                status: 429,
+                data: JSON.stringify({
+                  success: false,
+                  error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many exports this hour.' },
+                }),
+              };
+        }
+        return paginated([makeLead()]);
+      },
+    });
+    await screen.findAllByText('Aarav Sharma');
+
+    await user.click(screen.getByRole('tab', { name: 'Overdue' }));
+    await waitFor(() => {
+      expect(calls.at(-1)?.params).toMatchObject({ flags: 'overdue', source: 'Website' });
+    });
+    expect(screen.getByText(/Select leads to reassign them/)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Stale' }));
+    await waitFor(() => {
+      expect(calls.at(-1)?.params).toMatchObject({ flags: 'stale' });
+    });
+
+    await user.click(screen.getByRole('button', { name: /Export CSV/ }));
+    await waitFor(() => {
+      expect(click).toHaveBeenCalledTimes(1);
+    });
+    const exportCall = calls.find((c) => c.url === '/leads/export');
+    expect(exportCall?.params).toEqual({ sort: 'newest', source: 'Website', flags: 'stale' });
+    expect(createUrl).toHaveBeenCalledTimes(1);
+
+    // The hourly limit's message reaches the admin.
+    await user.click(screen.getByRole('button', { name: /Export CSV/ }));
+    expect(await screen.findByText('Too many exports this hour.')).toBeInTheDocument();
+    click.mockRestore();
   });
 });

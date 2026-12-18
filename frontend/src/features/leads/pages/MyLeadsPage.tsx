@@ -6,6 +6,7 @@ import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { EmptyState, ErrorState } from '../../../components/ui/EmptyState';
 import { PageHeader } from '../../../components/ui/Panel';
+import { MyStatsCard } from '../components/MyStatsCard';
 import { SkeletonBlock } from '../../../components/ui/Skeleton';
 import { StatusBadge } from '../../../components/ui/StatusBadge';
 import { Tabs } from '../../../components/ui/Tabs';
@@ -125,6 +126,8 @@ export function MyLeadsPage({ defaultTab = 'new' }: { defaultTab?: Tab }) {
           </Button>
         }
       />
+
+      {defaultTab !== 'due' && <MyStatsCard />}
 
       <div className="relative">
         <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-gray-500" />

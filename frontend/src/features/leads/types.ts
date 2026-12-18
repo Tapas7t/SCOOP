@@ -62,6 +62,7 @@ export interface LeadQuery {
   limit: number;
   status?: string;
   source?: string;
+  lostReason?: string;
   assignedTo?: string;
   flags?: string;
   search?: string;

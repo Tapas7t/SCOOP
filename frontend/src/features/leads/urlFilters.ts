@@ -8,6 +8,7 @@ export const FILTER_KEYS = [
   'status',
   'agent',
   'source',
+  'lostReason',
   'from',
   'to',
   'dateField',
@@ -31,6 +32,7 @@ export interface LeadFilters {
   status: string | null;
   agent: string | null;
   source: string | null;
+  lostReason: string | null;
   from: string | null;
   to: string | null;
   dateField: 'createdAt' | 'closedAt';
@@ -55,6 +57,7 @@ export function readFilters(params: URLSearchParams): LeadFilters {
     status: get('status'),
     agent: get('agent'),
     source: get('source'),
+    lostReason: get('lostReason'),
     from: isDateKey(from) ? from : null,
     to: isDateKey(to) ? to : null,
     dateField: params.get('dateField') === 'closedAt' ? 'closedAt' : 'createdAt',
@@ -72,6 +75,7 @@ export function toLeadQuery(f: LeadFilters, limit = 25): LeadQuery {
   if (f.status) q.status = f.status;
   if (f.agent) q.assignedTo = f.agent;
   if (f.source) q.source = f.source;
+  if (f.lostReason) q.lostReason = f.lostReason;
   if (f.search) q.search = f.search;
   if (f.flags) q.flags = f.flags;
   if (f.reached) q.reached = f.reached;

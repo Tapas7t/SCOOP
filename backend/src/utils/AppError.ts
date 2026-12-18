@@ -24,6 +24,8 @@ export const ERROR_CODES = [
   'DUPLICATE_LEAD',
   'NO_ELIGIBLE_AGENT',
   'ACCOUNT_LOCKED',
+  // Platform owner has no authenticator set up yet (PRD §8: TOTP MFA is required)
+  'MFA_SETUP_REQUIRED',
   // Auth: wrong email or password (one generic code, so emails can't be enumerated)
   'INVALID_CREDENTIALS',
   // Skeleton (transport level)

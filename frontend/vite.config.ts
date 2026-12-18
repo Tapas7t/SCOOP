@@ -25,6 +25,37 @@ export default defineConfig(({ command, mode }) => {
 
   return {
     plugins: [react(), tailwindcss()],
+    build: {
+      rolldownOptions: {
+        output: {
+          // Routes are lazy-loaded (App.tsx). Libraries get chunks of their own so the entry
+          // stays small and they stay cached across app releases. Socket.io is reached only from
+          // the signed-in layouts (lazy routes), so the login page never downloads it.
+          codeSplitting: {
+            groups: [
+              {
+                name: 'react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              { name: 'router', test: /node_modules[\\/](react-router)[\\/]/, priority: 25 },
+              { name: 'query', test: /node_modules[\\/]@tanstack[\\/]/, priority: 25 },
+              {
+                name: 'forms',
+                test: /node_modules[\\/](zod|react-hook-form|@hookform)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'socket',
+                test: /node_modules[\\/](socket\.io-client|socket\.io-parser|engine\.io-client|engine\.io-parser|@socket\.io)[\\/]/,
+                priority: 25,
+              },
+              { name: 'vendor', test: /node_modules[\\/]/, priority: 10 },
+            ],
+          },
+        },
+      },
+    },
     server: {
       // Loopback only (http://localhost:5173, matching CLIENT_URL / CORS_ORIGINS): several 2026
       // Vite dev-server advisories need the server exposed on the network. Never use --host.

@@ -25,3 +25,18 @@ export function SkeletonBlock({ label, rows = 4 }: { label: string; rows?: numbe
     </div>
   );
 }
+
+/** Shown inside a layout while a lazy-loaded page's code downloads: the shell stays put. */
+export function PageSkeleton() {
+  return (
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <Skeleton className="h-7 w-48" />
+        <Skeleton className="h-4 w-72 max-w-full" />
+      </div>
+      <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-panel">
+        <SkeletonBlock label="Loading page" rows={6} />
+      </div>
+    </div>
+  );
+}

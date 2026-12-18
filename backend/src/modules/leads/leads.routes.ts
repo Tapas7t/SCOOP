@@ -1,7 +1,12 @@
 // /api/v1/leads (PRD §7). Per route: requireAuth → tenantContext → roleGuard → validate → controller.
 // Agents only ever reach leads assigned to them (enforced in leads.service).
 import { Router } from 'express';
-import { getAuth, requireAuth, roleGuard } from '../../middleware/auth.js';
+import rateLimit from 'express-rate-limit';
+import { Types } from 'mongoose';
+import { getAuth, requestMeta, requireAuth, roleGuard } from '../../middleware/auth.js';
+import { errorBody } from '../../utils/AppError.js';
+import { recordUserAudit } from '../audit/audit.service.js';
+import { exportLeadsCsv } from './leadsExport.js';
 import { tenantContext } from '../../middleware/tenantContext.js';
 import { validate } from '../../middleware/validate.js';
 import { type IdParams, idParams } from '../auth/auth.schemas.js';
@@ -11,6 +16,8 @@ import {
   type ChangeStatusBody,
   changeStatusBody,
   type CreateLeadBody,
+  type ExportLeadsQuery,
+  exportLeadsQuery,
   createLeadBody,
   type ListActivitiesQuery,
   listActivitiesQuery,
@@ -25,10 +32,27 @@ import type { LeadsService } from './leads.service.js';
 import { type ScheduleFollowUpBody, scheduleFollowUpBody } from '../followUps/followUps.schemas.js';
 import type { FollowUpsService } from '../followUps/followUps.service.js';
 
+function exportRateLimiter(perHour: number) {
+  return rateLimit({
+    windowMs: 3_600_000,
+    limit: perHour,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => `exports:${getAuth(req).tenantId}`,
+    handler: (_req, res) => {
+      res
+        .status(429)
+        .json(errorBody('RATE_LIMIT_EXCEEDED', 'Too many exports this hour. Try again later.'));
+    },
+  });
+}
+
 export function createLeadsRouter(deps: {
   leads: LeadsService;
   followUps: FollowUpsService;
   accessTokenSecret: string;
+  /** PRD §8: 5 exports per hour per business. Tests raise it. */
+  exportsPerHour?: number;
 }): Router {
   const { leads } = deps;
   const router = Router();
@@ -45,6 +69,26 @@ export function createLeadsRouter(deps: {
     const lead = await leads.create(req.body as CreateLeadBody, getAuth(req));
     res.status(201).json({ success: true, data: lead });
   });
+
+  // REP-6: CSV of the filtered leads. Before '/:id' so "export" isn't read as an id.
+  router.get(
+    '/export',
+    adminOnly,
+    exportRateLimiter(deps.exportsPerHour ?? 5),
+    validate({ query: exportLeadsQuery }),
+    async (req, res) => {
+      const auth = getAuth(req);
+      const query = req.query as unknown as ExportLeadsQuery;
+      const { count } = await exportLeadsCsv(query, auth, res);
+      await recordUserAudit({
+        actorId: auth.userId,
+        action: 'leads.export',
+        target: { type: 'tenant', id: new Types.ObjectId(auth.tenantId) },
+        meta: { filters: { ...query }, rows: count },
+        ip: requestMeta(req).ip,
+      });
+    },
+  );
 
   router.post('/assign', adminOnly, validate({ body: assignLeadsBody }), async (req, res) => {
     const result = await leads.assign(req.body as AssignLeadsBody, getAuth(req));
@@ -70,6 +114,20 @@ export function createLeadsRouter(deps: {
   router.delete('/:id', adminOnly, validate({ params: idParams }), async (req, res) => {
     const { id } = req.params as IdParams;
     res.status(200).json({ success: true, data: await leads.remove(id, getAuth(req)) });
+  });
+
+  // PRD §8: erase the lead's personal data on request. Admins only, audited (ids only).
+  router.post('/:id/erase', adminOnly, validate({ params: idParams }), async (req, res) => {
+    const { id } = req.params as IdParams;
+    const auth = getAuth(req);
+    const lead = await leads.erase(id, auth);
+    await recordUserAudit({
+      actorId: auth.userId,
+      action: 'lead.erase',
+      target: { type: 'lead', id: new Types.ObjectId(id) },
+      ip: requestMeta(req).ip,
+    });
+    res.status(200).json({ success: true, data: lead });
   });
 
   router.post(

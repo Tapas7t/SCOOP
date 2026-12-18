@@ -25,10 +25,14 @@ export default defineConfig([
   {
     // Mongoose types schema options and Date fields as class instances (SchemaTypeOptions,
     // NativeDate), so plain schema definitions and Date values in queries trip this rule.
-    // Off only for files that define schemas or query Mongoose models.
+    // Off only for files that define schemas or query Mongoose models (route handlers and
+    // tests that build documents included).
     files: [
       'src/**/*.model.ts',
       'src/**/*.service.ts',
+      'src/**/*.routes.ts',
+      'src/**/*.test.ts',
+      'src/test/**/*.ts',
       'src/db/plugins/**/*.ts',
       'src/jobs/**/*.ts',
     ],

@@ -6,10 +6,11 @@ import type { CreateTenantInput, CreateTenantResult, PlatformAdmin, TenantListIt
 export async function platformLogin(
   email: string,
   password: string,
+  code: string,
 ): Promise<TokenResponse & { admin: PlatformAdmin }> {
   const res = await platformClient.post<ApiSuccess<TokenResponse & { admin: PlatformAdmin }>>(
     PLATFORM_LOGIN_PATH,
-    { email, password },
+    { email, password, code },
   );
   return res.data.data;
 }

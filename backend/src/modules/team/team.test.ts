@@ -241,7 +241,6 @@ describe('POST /team/:id/deactivate', () => {
       Session.create({
         userId: leaving.user._id,
         refreshTokenHash: `hash-${String(counter)}`,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- mongoose NativeDate typing
         expiresAt: new Date(Date.now() + 60_000),
       }),
     );

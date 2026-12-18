@@ -47,6 +47,7 @@ function useFollowUpMutation<TInput>(fn: (input: TInput) => Promise<FollowUp>) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: key }),
         queryClient.invalidateQueries({ queryKey: ['leads'] }),
+        queryClient.invalidateQueries({ queryKey: ['reports'] }),
         queryClient.invalidateQueries({ queryKey: ['lead', followUp.leadId] }),
       ]);
     },

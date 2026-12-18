@@ -1,7 +1,12 @@
 // /api/v1/users: the signed-in user's own profile.
 import { Router } from 'express';
 import { z } from 'zod';
-import { getAuth, requireAuth, roleGuard } from '../../middleware/auth.js';
+import { Types } from 'mongoose';
+import { getAuth, requestMeta, requireAuth, roleGuard } from '../../middleware/auth.js';
+import { recordUserAudit } from '../audit/audit.service.js';
+import { Session } from '../auth/session.model.js';
+import { Activity } from '../leads/activity.model.js';
+import { Notification } from '../notifications/notification.model.js';
 import { tenantContext } from '../../middleware/tenantContext.js';
 import { validate } from '../../middleware/validate.js';
 import { type AvailabilityBody, availabilityBody } from '../team/team.schemas.js';
@@ -53,6 +58,45 @@ export function createUsersRouter(deps: { accessTokenSecret: string; team: TeamS
           lostReasons: tenant.settings?.lostReasons ?? [],
           leadSources: tenant.settings?.leadSources ?? [],
         },
+      },
+    });
+  });
+
+  // PRD §8 / blueprint §6: the signed-in user's own data, as a JSON download (data
+  // portability). Their profile, preferences, sign-in sessions, notifications and a count of
+  // their actions. Lead contact details belong to the business, so they are not included.
+  router.get('/me/export', async (req, res) => {
+    const auth = getAuth(req);
+    const userId = new Types.ObjectId(auth.userId);
+    const [user, tenant, sessions, notifications, actions] = await Promise.all([
+      User.findById(userId),
+      Tenant.findById(auth.tenantId).select('name'),
+      Session.find({ userId }).sort({ createdAt: -1 }),
+      Notification.find({ userId }).sort({ createdAt: -1 }).limit(1_000),
+      Activity.aggregate<{ _id: string; count: number }>([
+        { $match: { actorId: userId } },
+        { $group: { _id: '$type', count: { $sum: 1 } } },
+        { $sort: { _id: 1 } },
+      ]),
+    ]);
+    if (!user || !tenant) throw new AppError(404, 'NOT_FOUND', 'Resource not found');
+    await recordUserAudit({
+      actorId: auth.userId,
+      action: 'user.export',
+      target: { type: 'user', id: userId },
+      ip: requestMeta(req).ip,
+    });
+    res.setHeader('Content-Disposition', 'attachment; filename="scoop-my-data.json"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      success: true,
+      data: {
+        exportedAt: new Date().toISOString(),
+        business: tenant.name,
+        profile: { ...user.toJSON(), emailPrefs: emailPrefsOf(user) },
+        sessions: sessions.map((s) => s.toJSON()),
+        notifications: notifications.map((n) => n.toJSON()),
+        actionsByType: Object.fromEntries(actions.map((a) => [a._id, a.count])),
       },
     });
   });

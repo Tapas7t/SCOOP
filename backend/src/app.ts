@@ -34,7 +34,12 @@ export interface AppConfig {
    * Per-IP limits per minute (api 100, auth 10) and imports per business per hour (10),
    * PRD §8. Tests raise them.
    */
-  rateLimits?: { apiPerMinute?: number; authPerMinute?: number; importsPerHour?: number };
+  rateLimits?: {
+    apiPerMinute?: number;
+    authPerMinute?: number;
+    importsPerHour?: number;
+    exportsPerHour?: number;
+  };
 }
 
 export function createApp(config: AppConfig): Express {
@@ -94,6 +99,9 @@ export function createApp(config: AppConfig): Express {
       ...(config.rateLimits?.importsPerHour === undefined
         ? {}
         : { importsPerHour: config.rateLimits.importsPerHour }),
+      ...(config.rateLimits?.exportsPerHour === undefined
+        ? {}
+        : { exportsPerHour: config.rateLimits.exportsPerHour }),
     }),
   );
 

@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { CloseIcon, FilterIcon, InboxIcon, PlusIcon, SearchIcon } from '../../../components/icons';
+import {
+  CloseIcon,
+  DownloadIcon,
+  FilterIcon,
+  InboxIcon,
+  PlusIcon,
+  SearchIcon,
+} from '../../../components/icons';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { DateRangePicker } from '../../../components/ui/DateRangePicker';
@@ -9,12 +16,13 @@ import { PageHeader, Panel } from '../../../components/ui/Panel';
 import { Pagination } from '../../../components/ui/Pagination';
 import { SelectField } from '../../../components/ui/SelectField';
 import { SkeletonBlock } from '../../../components/ui/Skeleton';
+import { Tabs } from '../../../components/ui/Tabs';
 import { toApiError } from '../../../lib/api/errors';
 import { formatRangeShort } from '../../../lib/dateRange';
 import { STATUS_LABEL, STATUS_ORDER } from '../../../lib/status';
 import { useAuth } from '../../auth/authContext';
 import { useActiveAgents, useTeamMember } from '../../team/api';
-import { useAssignLeads, useLeads } from '../api';
+import { downloadLeadsCsv, useAssignLeads, useLeads } from '../api';
 import { LeadDrawer } from '../components/LeadDrawer';
 import { LeadFormDialog } from '../components/LeadFormDialog';
 import { LeadsTable } from '../components/LeadsTable';
@@ -29,6 +37,20 @@ const FLAG_LABEL: Record<string, string> = {
   stale: 'Stale',
 };
 const OPEN = 'new,contacted,qualified';
+
+/** Quick views over the Flag filter: the lists that need someone to act (PRD REP-4). */
+type View = 'all' | 'overdue' | 'stale' | 'needsAssignment';
+const VIEWS: { id: View; label: string; shortLabel?: string }[] = [
+  { id: 'all', label: 'All leads', shortLabel: 'All' },
+  { id: 'overdue', label: 'Overdue' },
+  { id: 'stale', label: 'Stale' },
+  { id: 'needsAssignment', label: 'Needs an agent', shortLabel: 'No agent' },
+];
+const VIEW_HINT: Partial<Record<View, string>> = {
+  overdue: 'Not contacted within the first-contact time. Select leads to reassign them.',
+  stale: 'Open leads with no activity for too long. Select leads to reassign them.',
+  needsAssignment: 'No active agent could take these. Select leads to assign them.',
+};
 
 function statusLabel(value: string): string {
   if (value === OPEN) return 'Open';
@@ -67,6 +89,7 @@ export function AdminLeadsPage() {
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const agents = useActiveAgents();
   const assign = useAssignLeads();
   const agentInList = agents.data?.find((a) => a.id === filters.agent);
@@ -109,6 +132,23 @@ export function AdminLeadsPage() {
     );
   }, [search, urlSearch, setParams]);
 
+  const view: View = VIEWS.some((v) => v.id === filters.flags) ? (filters.flags as View) : 'all';
+
+  const exportCsv = async () => {
+    setMessage(null);
+    setExporting(true);
+    try {
+      const query: Partial<ReturnType<typeof toLeadQuery>> = toLeadQuery(filters);
+      delete query.page;
+      delete query.limit;
+      await downloadLeadsCsv(query);
+    } catch (error) {
+      setMessage({ tone: 'error', text: toApiError(error).message });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const agentName =
     filters.agent === 'unassigned'
       ? 'Unassigned'
@@ -133,6 +173,12 @@ export function AdminLeadsPage() {
     chips.push({ key: 'agent', label: `Agent: ${agentName}`, clear: { agent: null } });
   if (filters.source)
     chips.push({ key: 'source', label: `Source: ${filters.source}`, clear: { source: null } });
+  if (filters.lostReason)
+    chips.push({
+      key: 'lostReason',
+      label: `Lost reason: ${filters.lostReason}`,
+      clear: { lostReason: null },
+    });
   if (filters.from || filters.to) {
     const range = { from: filters.from ?? filters.to ?? '', to: filters.to ?? filters.from ?? '' };
     chips.push({
@@ -199,16 +245,40 @@ export function AdminLeadsPage() {
             : `${total.toLocaleString('en-IN')} lead${total === 1 ? '' : 's'}${chips.length ? ' match these filters' : ' in your business'}.`
         }
         actions={
-          <Button
-            onClick={() => {
-              setCreating(true);
-            }}
-          >
-            <PlusIcon className="size-4" />
-            New lead
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              loading={exporting}
+              disabled={total === 0}
+              onClick={() => void exportCsv()}
+              title="Download the leads matching these filters as a CSV file"
+            >
+              <DownloadIcon className="size-4" />
+              Export CSV
+            </Button>
+            <Button
+              onClick={() => {
+                setCreating(true);
+              }}
+            >
+              <PlusIcon className="size-4" />
+              New lead
+            </Button>
+          </div>
         }
       />
+
+      <div className="space-y-2">
+        <Tabs
+          label="Lead views"
+          tabs={VIEWS}
+          value={view}
+          onChange={(id) => {
+            update({ flags: id === 'all' ? null : id });
+          }}
+        />
+        {VIEW_HINT[view] && <p className="text-sm text-gray-600">{VIEW_HINT[view]}</p>}
+      </div>
 
       <Panel bodyClassName="p-3 md:p-4" as="div">
         <div className="flex gap-2">

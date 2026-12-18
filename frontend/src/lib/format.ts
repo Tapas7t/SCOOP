@@ -33,6 +33,21 @@ export function parseMoneyToPaise(input: string): number | null {
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const dateOnly = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
+/** A duration in words: "45 min", "2 h 5 min", "3 d 4 h". */
+export function formatDuration(ms: number | null): string {
+  if (ms === null) return '—';
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${String(Math.max(minutes, 0))} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    const rest = minutes % 60;
+    return rest ? `${String(hours)} h ${String(rest)} min` : `${String(hours)} h`;
+  }
+  const days = Math.floor(hours / 24);
+  const rest = hours % 24;
+  return rest ? `${String(days)} d ${String(rest)} h` : `${String(days)} d`;
+}
+
 export function formatDateTime(iso: string | null): string {
   return iso ? dateTime.format(new Date(iso)) : '';
 }

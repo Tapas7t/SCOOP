@@ -5,12 +5,15 @@ import { EmptyState, ErrorState } from '../../components/ui/EmptyState';
 import { PageHeader, Panel } from '../../components/ui/Panel';
 import { TableShell, TD, TH } from '../../components/ui/Table';
 import { formatRange } from '../../lib/dateRange';
+import { formatDuration } from '../../lib/format';
 import { useAuth } from '../auth/authContext';
 import { type AgentRow, useReportSummary } from './api';
 import { AttentionPanel } from './AttentionPanel';
+import { Breakdowns } from './Breakdowns';
 import { type Drill, leadsHref, type Range, useRangeParam } from './drillDown';
 import { DateRangeControl, PipelinePanel, ReportSkeleton, SummaryStrip } from './ReportParts';
 
+const num = (v: number) => v.toLocaleString('en-IN');
 const pct = (v: number | null) => (v === null ? '—' : `${v.toLocaleString('en-IN')}%`);
 
 function Num({ to, value, label }: { to: string; value: number; label: string }) {
@@ -87,11 +90,15 @@ function AgentsPanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
         />
       ),
       won: (
-        <Num to={link({ status: 'won' })} value={a.won} label={`${who}: ${String(a.won)} won`} />
+        <Num
+          to={link({ status: 'won', closed: true })}
+          value={a.won}
+          label={`${who}: ${String(a.won)} won`}
+        />
       ),
       lost: (
         <Num
-          to={link({ status: 'lost' })}
+          to={link({ status: 'lost', closed: true })}
           value={a.lost}
           label={`${who}: ${String(a.lost)} lost`}
         />
@@ -105,12 +112,32 @@ function AgentsPanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
           <ConversionBar value={a.conversion} />
         </Link>
       ),
+      firstContact: (
+        <span
+          className="tabular-nums text-gray-700"
+          aria-label={`${who}: median first contact ${formatDuration(a.medianFirstContactMs)}`}
+        >
+          {formatDuration(a.medianFirstContactMs)}
+        </span>
+      ),
+      overdue:
+        a.overdue > 0 ? (
+          <Link
+            to={`/admin/leads?agent=${agent}&flags=overdue`}
+            aria-label={`${who}: ${String(a.overdue)} overdue now. Show these leads`}
+            className="rounded font-semibold text-status-lost-text tabular-nums hover:underline"
+          >
+            {num(a.overdue)}
+          </Link>
+        ) : (
+          <span className="text-gray-400 tabular-nums">0</span>
+        ),
     };
   };
   return (
     <Panel
       title="Agents"
-      description="Conversion is won ÷ assigned, for leads created in this period."
+      description="Assigned, contacted and conversion count leads created in the period; won and lost count leads closed in it. First contact is the median time from assignment to the first call or message. Overdue is right now."
       bodyClassName=""
     >
       {agents.length === 0 ? (
@@ -137,12 +164,16 @@ function AgentsPanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
                       </div>
                     ))}
                   </dl>
+                  <p className="flex justify-between text-xs text-gray-500">
+                    <span>First contact {c.firstContact}</span>
+                    <span>Overdue now {c.overdue}</span>
+                  </p>
                 </li>
               );
             })}
           </ul>
           <div className="hidden sm:block">
-            <TableShell minWidth={560} label="Agents">
+            <TableShell minWidth={760} label="Agents">
               <thead className="border-b border-gray-100 bg-gray-50/70">
                 <tr>
                   <th scope="col" className={TH}>
@@ -163,6 +194,12 @@ function AgentsPanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
                   <th scope="col" className={`${TH} text-right`}>
                     Conversion
                   </th>
+                  <th scope="col" className={`${TH} text-right`}>
+                    First contact
+                  </th>
+                  <th scope="col" className={`${TH} text-right`}>
+                    Overdue now
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -178,6 +215,8 @@ function AgentsPanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
                       <td className={`${TD} text-right text-status-won-text`}>{c.won}</td>
                       <td className={`${TD} text-right`}>{c.lost}</td>
                       <td className={`${TD} text-right`}>{c.conversion}</td>
+                      <td className={`${TD} text-right`}>{c.firstContact}</td>
+                      <td className={`${TD} text-right`}>{c.overdue}</td>
                     </tr>
                   );
                 })}
@@ -223,6 +262,7 @@ export function DashboardPage() {
           <SummaryStrip data={data} range={range} currency={currency} />
           <PipelinePanel data={data} range={range} />
           <AgentsPanel agents={data.agents} range={range} />
+          <Breakdowns data={data} range={range} />
         </div>
       )}
     </section>

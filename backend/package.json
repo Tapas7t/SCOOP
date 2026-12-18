@@ -21,7 +21,9 @@
     "db:seed": "tsx scripts/seed.ts",
     "db:backfill-closed-at": "tsx scripts/backfill-closed-at.ts",
     "rules:run": "tsx scripts/run-rules.ts",
-    "platform:create-admin": "tsx scripts/create-platform-admin.ts"
+    "perf:check": "tsx scripts/perf-check.ts",
+    "platform:create-admin": "tsx scripts/create-platform-admin.ts",
+    "platform:reset-mfa": "tsx scripts/reset-platform-mfa.ts"
   },
   "dependencies": {
     "@sentry/node": "^11.27.0",

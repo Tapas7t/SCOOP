@@ -9,9 +9,27 @@ import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
 import { AuthCard } from '../../auth/AuthCard';
 import { loginErrorMessage } from '../../auth/messages';
-import { type LoginValues, loginSchema } from '../../auth/schemas';
+import { z } from 'zod';
+import { loginSchema } from '../../auth/schemas';
 import { usePlatformAuth } from '../platformAuthContext';
 
+const platformLoginSchema = loginSchema.extend({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit code from your authenticator app'),
+});
+type PlatformLoginValues = z.input<typeof platformLoginSchema>;
+
+function platformErrorMessage(error: ReturnType<typeof toApiError>): string {
+  if (error.code === 'INVALID_CREDENTIALS') return 'Incorrect email, password or code.';
+  if (error.code === 'MFA_SETUP_REQUIRED') {
+    return 'Two-factor sign-in is not set up for this account yet. Ask whoever runs the server to reset your authenticator key.';
+  }
+  return loginErrorMessage(error);
+}
+
+/** Platform owner sign-in: email, password and an authenticator code (TOTP). */
 export function PlatformLoginPage() {
   const { admin, notice, login } = usePlatformAuth();
   const [formError, setFormError] = useState<string | null>(null);
@@ -20,23 +38,26 @@ export function PlatformLoginPage() {
     handleSubmit,
     setError,
     formState: { errors, isSubmitting },
-  } = useForm<LoginValues>({ resolver: zodResolver(loginSchema), mode: 'onTouched' });
+  } = useForm<PlatformLoginValues>({
+    resolver: zodResolver(platformLoginSchema),
+    mode: 'onTouched',
+  });
 
   if (admin !== null) return <Navigate to="/platform" replace />;
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
     try {
-      await login(values.email.trim(), values.password);
+      await login(values.email.trim(), values.password, values.code.trim());
     } catch (error) {
       const apiError = toApiError(error);
       if (
         apiError.code === 'VALIDATION_ERROR' &&
-        applyServerFieldErrors(apiError.fields, setError, ['email', 'password'])
+        applyServerFieldErrors(apiError.fields, setError, ['email', 'password', 'code'])
       ) {
         return;
       }
-      setFormError(loginErrorMessage(apiError));
+      setFormError(platformErrorMessage(apiError));
     }
   });
 
@@ -67,6 +88,15 @@ export function PlatformLoginPage() {
           autoComplete="current-password"
           error={errors.password?.message}
           {...register('password')}
+        />
+        <TextField
+          label="Authenticator code"
+          hint="The 6-digit code in your authenticator app."
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={6}
+          error={errors.code?.message}
+          {...register('code')}
         />
         <Button type="submit" fullWidth loading={isSubmitting}>
           Log in

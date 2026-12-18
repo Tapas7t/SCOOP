@@ -13,17 +13,26 @@ export interface Drill {
   status?: string;
   agent?: string;
   reached?: 'contacted' | 'qualified';
+  source?: string;
+  lostReason?: string;
+  /** Count by the closing date (Won / Lost in the period) instead of the creation date. */
+  closed?: boolean;
 }
 
-/** /admin/leads?… for a number on the dashboard (leads created in `range`). */
+/** Filter value meaning "none recorded" (no source / no lost reason); the API reads it too. */
+export const NO_VALUE = '(none)';
+
+/** /admin/leads?… for a number on the dashboard (created, or closed, in `range`). */
 export function leadsHref(range: Range, drill: Drill = {}): string {
   const params = new URLSearchParams();
   if (drill.status) params.set('status', drill.status);
   if (drill.agent) params.set('agent', drill.agent);
   if (drill.reached) params.set('reached', drill.reached);
+  if (drill.source) params.set('source', drill.source);
+  if (drill.lostReason) params.set('lostReason', drill.lostReason);
   params.set('from', range.from);
   params.set('to', range.to);
-  params.set('dateField', 'createdAt');
+  params.set('dateField', drill.closed ? 'closedAt' : 'createdAt');
   return `/admin/leads?${params.toString()}`;
 }
 

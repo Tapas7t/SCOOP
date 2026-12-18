@@ -2,12 +2,15 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runWithTenant, withoutTenantScope } from '../../db/tenantContext.js';
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
-import { createTestApp, tokenFromMail } from '../../test/testApp.js';
+import { createTestApp, TEST_AUTH_CONFIG, tokenFromMail } from '../../test/testApp.js';
 import { AppError } from '../../utils/AppError.js';
 import { AuditLog } from '../audit/auditLog.model.js';
 import { Session } from '../auth/session.model.js';
 import { Tenant } from '../tenants/tenant.model.js';
-import { createPlatformAdmin, slugify } from './platform.service.js';
+import { createPlatformAdmin, resetPlatformMfa, slugify } from './platform.service.js';
+import { PlatformAdmin } from './platformAdmin.model.js';
+import { hashPassword } from '../auth/password.js';
+import { stepAt, totp, TOTP_STEP_SECONDS } from '../../utils/totp.js';
 
 const OWNER_EMAIL = 'owner@scoop.example';
 const OWNER_PASSWORD = 'platform-password-123';
@@ -27,8 +30,26 @@ function errorCode(res: request.Response): string | undefined {
 }
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-const platformLogin = (email: string, password: string) =>
-  request(app).post('/api/v1/platform/auth/login').send({ email, password });
+/** Each owner's authenticator key, and the last 30-second step a test used for them. */
+const mfa = new Map<string, { secret: string; lastStep: number }>();
+const KEY = TEST_AUTH_CONFIG.encryptionKey;
+
+/** The authenticator code for the next unused step (the server refuses a code twice). */
+function nextCode(email: string): string {
+  const entry = mfa.get(email.trim().toLowerCase());
+  if (!entry) return '000000';
+  const step = Math.max(stepAt(Date.now()), entry.lastStep + 1);
+  entry.lastStep = step;
+  return totp(entry.secret, step * TOTP_STEP_SECONDS * 1000);
+}
+
+async function makeOwner(email: string, name: string, password: string) {
+  const { mfaSecret } = await createPlatformAdmin({ email, name, password, encryptionKey: KEY });
+  mfa.set(email, { secret: mfaSecret, lastStep: 0 });
+}
+
+const platformLogin = (email: string, password: string, code = nextCode(email)) =>
+  request(app).post('/api/v1/platform/auth/login').send({ email, password, code });
 
 function createTenant(body: Record<string, unknown>, token = platformToken) {
   return request(app).post('/api/v1/platform/tenants').set(auth(token)).send(body);
@@ -48,7 +69,7 @@ async function acceptLatestInviteAndLogin(email: string, password = 'admin-passw
 
 beforeAll(async () => {
   await startMemoryMongo();
-  await createPlatformAdmin({ email: OWNER_EMAIL, name: 'Owner', password: OWNER_PASSWORD });
+  await makeOwner(OWNER_EMAIL, 'Owner', OWNER_PASSWORD);
   const res = await platformLogin(OWNER_EMAIL, OWNER_PASSWORD);
   platformToken = dataOf<{ accessToken: string }>(res).accessToken;
 }, 180_000);
@@ -63,7 +84,7 @@ describe('platform login', () => {
     expect(res.status).toBe(200);
     const data = dataOf<{ accessToken: string; admin: Record<string, unknown> }>(res);
     expect(data.admin).toMatchObject({ email: OWNER_EMAIL });
-    for (const field of ['passwordHash', 'mfaSecret', 'failedLogins', 'lockUntil']) {
+    for (const field of ['passwordHash', 'mfaSecret', 'mfaLastStep', 'failedLogins', 'lockUntil']) {
       expect(data.admin).not.toHaveProperty(field);
     }
     const entry = await withoutTenantScope('test', () =>
@@ -83,11 +104,7 @@ describe('platform login', () => {
   });
 
   it('locks after 5 failures', async () => {
-    await createPlatformAdmin({
-      email: 'second@scoop.example',
-      name: 'Second',
-      password: 'second-password-123',
-    });
+    await makeOwner('second@scoop.example', 'Second', 'second-password-123');
     for (let i = 1; i <= 4; i += 1) {
       expect((await platformLogin('second@scoop.example', 'nope-nope-nope')).status).toBe(401);
     }
@@ -95,9 +112,63 @@ describe('platform login', () => {
     expect((await platformLogin('second@scoop.example', 'second-password-123')).status).toBe(423);
   });
 
+  it('requires the authenticator code: wrong, missing, replayed or old codes are refused', async () => {
+    const owner = mfa.get(OWNER_EMAIL);
+    if (!owner) throw new Error('no owner');
+    // Stored sealed, never as the plain key.
+    const stored = await PlatformAdmin.findOne({ email: OWNER_EMAIL }).select('+mfaSecret');
+    expect(stored?.mfaSecret).toMatch(/^v1:/);
+    expect(stored?.mfaSecret).not.toContain(owner.secret);
+
+    const missing = await request(app)
+      .post('/api/v1/platform/auth/login')
+      .send({ email: OWNER_EMAIL, password: OWNER_PASSWORD });
+    expect(missing.status).toBe(400);
+
+    const wrong = await platformLogin(OWNER_EMAIL, OWNER_PASSWORD, '000000');
+    expect(wrong.status).toBe(401);
+    expect(errorCode(wrong)).toBe('INVALID_CREDENTIALS');
+
+    const old = totp(owner.secret, Date.now() - 5 * 60_000);
+    expect((await platformLogin(OWNER_EMAIL, OWNER_PASSWORD, old)).status).toBe(401);
+
+    // Earlier tests used this window's steps; start clean so "now" is unused.
+    await PlatformAdmin.updateOne({ email: OWNER_EMAIL }, { $set: { mfaLastStep: null } });
+    owner.lastStep = stepAt(Date.now()) - 1;
+    const code = nextCode(OWNER_EMAIL);
+    expect((await platformLogin(OWNER_EMAIL, OWNER_PASSWORD, code)).status).toBe(200);
+    // The same code again (replay) is refused.
+    expect((await platformLogin(OWNER_EMAIL, OWNER_PASSWORD, code)).status).toBe(401);
+    // A right password with wrong codes counts towards the lockout: reset the counter.
+    await PlatformAdmin.updateOne({ email: OWNER_EMAIL }, { $set: { failedLogins: 0 } });
+  });
+
+  it('refuses an owner with no authenticator set up, until the key is reset', async () => {
+    await PlatformAdmin.create({
+      email: 'legacy@scoop.example',
+      name: 'Legacy',
+      passwordHash: await hashPassword('legacy-password-123'),
+    });
+    const res = await platformLogin('legacy@scoop.example', 'legacy-password-123', '123456');
+    expect(res.status).toBe(403);
+    expect(errorCode(res)).toBe('MFA_SETUP_REQUIRED');
+    // Wrong password first: still the generic error (no hint the account exists).
+    const wrongPassword = await platformLogin('legacy@scoop.example', 'nope-nope-nope', '123456');
+    expect(errorCode(wrongPassword)).toBe('INVALID_CREDENTIALS');
+
+    const secret = await resetPlatformMfa('legacy@scoop.example', KEY);
+    mfa.set('legacy@scoop.example', { secret, lastStep: 0 });
+    expect((await platformLogin('legacy@scoop.example', 'legacy-password-123')).status).toBe(200);
+  });
+
   it('createPlatformAdmin refuses a duplicate email', async () => {
     await expect(
-      createPlatformAdmin({ email: OWNER_EMAIL, name: 'Dup', password: 'whatever-password' }),
+      createPlatformAdmin({
+        email: OWNER_EMAIL,
+        name: 'Dup',
+        password: 'whatever-password',
+        encryptionKey: KEY,
+      }),
     ).rejects.toBeInstanceOf(AppError);
   });
 });
@@ -293,6 +364,37 @@ describe('PATCH /platform/tenants/:id', () => {
     );
     expect(visible.every((e) => e.tenantId?.equals(tenant._id))).toBe(true);
     expect(visible.map((e) => e.action)).not.toContain('platform.login');
+  });
+
+  it('restores a business deleted less than 30 days ago, and only by activating it', async () => {
+    const tenant = await Tenant.findOne({ slug: 'bright-coaching' }).orFail();
+    const patch = (status: string) =>
+      request(app)
+        .patch(`/api/v1/platform/tenants/${tenant.id}`)
+        .set(auth(platformToken))
+        .send({ status });
+    await Tenant.updateOne(
+      { _id: tenant._id },
+      { status: 'deleted', deletedAt: new Date(Date.now() - 29 * 86_400_000) },
+    );
+    expect((await patch('suspended')).status).toBe(404);
+
+    const restore = await patch('active');
+    expect(restore.status).toBe(200);
+    const restored = await Tenant.findById(tenant._id).orFail();
+    expect(restored.status).toBe('active');
+    expect(restored.deletedAt).toBeNull();
+    const audit = await withoutTenantScope('test', () =>
+      AuditLog.findOne({ action: 'tenant.activate', tenantId: tenant._id }).sort({ _id: -1 }),
+    );
+    expect(audit?.meta).toMatchObject({ previousStatus: 'deleted' });
+
+    await Tenant.updateOne(
+      { _id: tenant._id },
+      { status: 'deleted', deletedAt: new Date(Date.now() - 31 * 86_400_000) },
+    );
+    expect((await patch('active')).status).toBe(404);
+    await Tenant.updateOne({ _id: tenant._id }, { status: 'active', deletedAt: null });
   });
 
   it('404 for an unknown tenant, 400 for a bad status', async () => {

@@ -434,10 +434,10 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "platform", "auth", "login"]
             },
-            "description": "Platform owner login: separate collection, route and secret (PLATFORM_JWT_SECRET). Create the account with `npm run platform:create-admin -- --email you@example.com`. Tenant tokens are rejected on platform routes and vice versa.",
+            "description": "Platform owner login: separate collection, route and secret (PLATFORM_JWT_SECRET). Two-factor sign-in is required (PRD §8): `code` is the current 6-digit code from the authenticator app; set the `platformMfaCode` variable just before sending (a code works once). `npm run platform:create-admin -- --email you@example.com` shows the authenticator key once; `npm run platform:reset-mfa -- --email you@example.com` issues a new one. Errors: 401 INVALID_CREDENTIALS (wrong password or code, counts towards the 5-attempt lockout), 403 MFA_SETUP_REQUIRED (no key yet), 423 ACCOUNT_LOCKED. Tenant tokens are rejected on platform routes and vice versa.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{platformEmail}}\",\n  \"password\": \"{{platformPassword}}\"\n}",
+              "raw": "{\n  \"email\": \"{{platformEmail}}\",\n  \"password\": \"{{platformPassword}}\",\n  \"code\": \"{{platformMfaCode}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -613,7 +613,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "platform", "tenants", "{{tenantId}}"]
             },
-            "description": "Reactivates a suspended business. Audit-logged.",
+            "description": "Reactivates a suspended business. Audit-logged. Also restores a business its admin deleted (Settings → Danger zone) within 30 days, before the purge job erases it; list them with `?status=deleted`. After 30 days, or to suspend a deleted business: 404.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"active\"\n}",
@@ -995,6 +995,40 @@
                   "language": "json"
                 }
               }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export my data",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/me/export",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users", "me", "export"]
+            },
+            "description": "Data portability (blueprint §6): the signed-in user's profile, email preferences, sign-in sessions, notifications and counts of their actions, as a JSON download. Lead contact details belong to the business and are not included. Audited as `user.export`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [
@@ -1633,6 +1667,149 @@
               }
             }
           ]
+        },
+        {
+          "name": "Export leads (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/leads/export?status=won&dateField=closedAt&from=2026-12-01&to=2026-12-31",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "leads", "export"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "won"
+                },
+                {
+                  "key": "dateField",
+                  "value": "closedAt"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "REP-6. Admins only. Same filters and sort as List leads (status, assignedTo, source, lostReason, flags, search, from/to + dateField, reached), no paging. Streams `text/csv` (UTF-8 with BOM, Excel-friendly), times in the business time zone. Cells starting with = + - @ (or tab / CR) are prefixed with ' so spreadsheets don't run them as formulas. Audited as `leads.export` with the filters and row count. 5 exports per hour per business (429 RATE_LIMIT_EXCEEDED).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test(\"CSV\", () => pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List leads by lost reason",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/leads?status=lost&lostReason=Price&dateField=closedAt&from=2026-12-01&to=2026-12-31",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "leads"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "lost"
+                },
+                {
+                  "key": "lostReason",
+                  "value": "Price"
+                },
+                {
+                  "key": "dateField",
+                  "value": "closedAt"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "Drill-down from the Lost reasons report: `lostReason` filters by reason; `(none)` means no reason recorded (the same works for `source`). Lost in the period uses dateField=closedAt.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Erase personal data",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/leads/{{leadId}}/erase",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "leads", "{{leadId}}", "erase"]
+            },
+            "description": "PRD §8 privacy, admins only: removes the lead's name, phone, email, city and extra fields, clears notes in its history and follow-ups, keeps statuses and dates (reports still add up), and marks it do-not-call. Cannot be undone. Audited as `lead.erase` (ids only).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -2235,6 +2412,102 @@
               }
             }
           ]
+        },
+        {
+          "name": "Update business details and lists",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "settings"]
+            },
+            "description": "SET-1 / SET-2, admins only. Any subset of: `name` (2–120), `timezone` (IANA, e.g. Asia/Kolkata; dates, reports and rules follow it), `country` (ISO 2-letter, default for phone numbers without +code), `currency` (ISO 4217), `leadSources` (≤ 50, each 1–60 chars, no duplicates ignoring case), `lostReasons` (1–30). Changing a list never rewrites existing leads. Only changed fields are audited (`settings.update`, before / after).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Realty\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"country\": \"IN\",\n  \"currency\": \"INR\",\n  \"leadSources\": [\n    \"Website\",\n    \"Facebook\",\n    \"Referral\",\n    \"Walk-in\"\n  ],\n  \"lostReasons\": [\n    \"Price\",\n    \"No response\",\n    \"Wrong number\",\n    \"Not interested\",\n    \"Chose competitor\",\n    \"Other\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete business",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/settings/delete-business",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "settings", "delete-business"]
+            },
+            "description": "SET-4, admins only. DANGER: `confirmName` must match the business name (case and outer spaces ignored), else 400 CONFIRM_TEXT_MISMATCH. The business is marked deleted, every session ends at once, live connections close and the refresh cookie is cleared. A daily job purges all its data 30 days later. Audited as `tenant.delete`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirmName\": \"Type the business name here\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200/400\", () => pm.expect(pm.response.code).to.be.oneOf([200, 400]));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -2276,7 +2549,41 @@
                 }
               ]
             },
-            "description": "Admins only (PRD REP-1, part of REP-2). `from` / `to`: calendar days YYYY-MM-DD in the business time zone, inclusive, at most a year apart; both optional (default: the last 30 days). Every number is about leads CREATED in the range: totals (leads, open, won, lost, wonValue in paise, conversion %), byStatus (current status), funnel New → Contacted → Qualified → Won (a lead counts for every stage it reached, so a Lost lead that was Qualified counts there), and agents (assigned, contacted, won, lost, conversion = won ÷ assigned; every active agent, plus Unassigned). Errors: 400 VALIDATION_ERROR, 403 for agents. Optional `agentId` (an agent's id) limits every number to leads assigned to that agent (the Agent page); 404 NOT_FOUND if it isn't an agent in this business, 400 for a malformed id. Each number matches GET /leads with the same filters (see List leads), so the dashboard can drill down. Also returns `attention` { overdue, stale, needsAssignment }: current counts, independent of the date range (dashboard Needs attention panel)."
+            "description": "REP-1..REP-3, admins only. Two clocks: `totals.leads`, `open`, `conversion`, `byStatus`, `funnel` and `bySource` count leads CREATED in the period; `won`, `lost`, `wonValue` and `byLostReason` count leads CLOSED (Won / Lost) in the period (closedAt). Per agent: assigned, contacted, won, lost, conversion, `medianFirstContactMs` (assignment → first call / message) and `overdue` (right now). `attention` = overdue / stale / needs-an-agent right now. Dates are calendar days in the business time zone (default: last 30 days); `agentId` narrows everything to one agent."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My stats (agent)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "me"]
+            },
+            "description": "REP-5, agents only: `callsToday`, `followUpsDue` (pending, due by end of today, late ones included), `wonThisMonth` and `wonValueThisMonth`. Counted by the server on the business's calendar (time zone).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           },
           "event": [
             {
@@ -2353,6 +2660,10 @@
     },
     {
       "key": "importMapping",
+      "value": ""
+    },
+    {
+      "key": "platformMfaCode",
       "value": ""
     }
   ]

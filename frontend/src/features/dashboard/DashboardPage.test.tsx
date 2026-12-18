@@ -15,6 +15,14 @@ const report: ReportSummary = {
     { stage: 'qualified', count: 10 },
     { stage: 'won', count: 4 },
   ],
+  bySource: [
+    { source: 'Website', leads: 18, won: 3 },
+    { source: null, leads: 12, won: 1 },
+  ],
+  byLostReason: [
+    { reason: 'Price', count: 4 },
+    { reason: null, count: 2 },
+  ],
   attention: { overdue: 0, stale: 0, needsAssignment: 0 },
   agents: [
     {
@@ -26,6 +34,8 @@ const report: ReportSummary = {
       won: 3,
       lost: 2,
       conversion: 20,
+      medianFirstContactMs: 5_400_000,
+      overdue: 2,
     },
     {
       agentId: 'a2',
@@ -36,6 +46,8 @@ const report: ReportSummary = {
       won: 1,
       lost: 4,
       conversion: 10,
+      medianFirstContactMs: null,
+      overdue: 0,
     },
     {
       agentId: null,
@@ -46,6 +58,8 @@ const report: ReportSummary = {
       won: 0,
       lost: 0,
       conversion: 0,
+      medianFirstContactMs: null,
+      overdue: 0,
     },
   ],
 };
@@ -60,10 +74,10 @@ const norm = (href: string | null) => {
   return `${path}?${p.toString()}`;
 };
 /** The Leads-page URL a number should open. */
-const leads = (filters: Record<string, string>) =>
-  norm(
-    `/admin/leads?${new URLSearchParams({ ...filters, ...RANGE, dateField: 'createdAt' }).toString()}`,
-  );
+const leads = (filters: Record<string, string>, dateField = 'createdAt') =>
+  norm(`/admin/leads?${new URLSearchParams({ ...filters, ...RANGE, dateField }).toString()}`);
+/** Won / Lost in the period count by the closing date. */
+const closed = (filters: Record<string, string>) => leads(filters, 'closedAt');
 
 const dayLabel = new Intl.DateTimeFormat('en-IN', {
   weekday: 'long',
@@ -127,8 +141,8 @@ describe('DashboardPage', () => {
     expect(href('Open: 20. Show these leads', summary)).toBe(
       leads({ status: 'new,contacted,qualified' }),
     );
-    expect(href('Won: 4. Show these leads', summary)).toBe(leads({ status: 'won' }));
-    expect(href('Lost: 6. Show these leads', summary)).toBe(leads({ status: 'lost' }));
+    expect(href('Won: 4. Show these leads', summary)).toBe(closed({ status: 'won' }));
+    expect(href('Lost: 6. Show these leads', summary)).toBe(closed({ status: 'lost' }));
 
     // Pipeline: stages reached, and where they are now
     expect(href('New: 30 leads. Show them')).toBe(leads({}));
@@ -143,9 +157,32 @@ describe('DashboardPage', () => {
     expect(href('Priya Nair: 12 contacted', agents)).toBe(
       leads({ agent: 'a1', reached: 'contacted' }),
     );
-    expect(href('Priya Nair: 3 won', agents)).toBe(leads({ agent: 'a1', status: 'won' }));
-    expect(href('Priya Nair: 2 lost', agents)).toBe(leads({ agent: 'a1', status: 'lost' }));
+    expect(href('Priya Nair: 3 won', agents)).toBe(closed({ agent: 'a1', status: 'won' }));
+    expect(href('Priya Nair: 2 lost', agents)).toBe(closed({ agent: 'a1', status: 'lost' }));
     expect(href('Unassigned: 5 assigned', agents)).toBe(leads({ agent: 'unassigned' }));
+    expect(href('Priya Nair: 2 overdue now. Show these leads', agents)).toBe(
+      norm('/admin/leads?agent=a1&flags=overdue'),
+    );
+
+    expect(
+      within(agents).getByLabelText('Priya Nair: median first contact 1 h 30 min'),
+    ).toBeVisible();
+
+    // Breakdowns: sources by creation date, lost reasons by closing date; "(none)" = not recorded.
+    const sources = screen.getByRole('list', { name: 'Lead sources' });
+    expect(href('Website: 18, · 3 won. Show these leads', sources)).toBe(
+      leads({ source: 'Website' }),
+    );
+    expect(href('No source: 12, · 1 won. Show these leads', sources)).toBe(
+      leads({ source: '(none)' }),
+    );
+    const reasons = screen.getByRole('list', { name: 'Lost reasons' });
+    expect(href('Price: 4. Show these leads', reasons)).toBe(
+      closed({ status: 'lost', lostReason: 'Price' }),
+    );
+    expect(href('No reason given: 2. Show these leads', reasons)).toBe(
+      closed({ status: 'lost', lostReason: '(none)' }),
+    );
   });
 
   it('lists agents as cards for phones', async () => {

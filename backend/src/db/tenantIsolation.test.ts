@@ -225,7 +225,6 @@ describe('User model', () => {
         role: 'agent',
         passwordHash: '$2b$10$placeholderplaceholderplaceholderplaceholderplace',
         failedLogins: 2,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- mongoose NativeDate typing
         lockUntil: new Date(),
       });
       const json = created.toJSON() as Record<string, unknown>;

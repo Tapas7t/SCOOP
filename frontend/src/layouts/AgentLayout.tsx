@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
+import { Suspense, useCallback, useRef, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router';
+import { PageSkeleton } from '../components/ui/Skeleton';
 import { CalendarIcon, InboxIcon, UserIcon } from '../components/icons';
 import { Logo } from '../components/Logo';
 import { Avatar } from '../components/ui/Avatar';
@@ -107,7 +108,9 @@ export function AgentLayout() {
 
       <main className="page-pad mx-auto max-w-3xl">
         <SectionBack className="mb-4" />
-        <Outlet />
+        <Suspense fallback={<PageSkeleton />}>
+          <Outlet />
+        </Suspense>
       </main>
       <LiveUpdates role="agent" />
 

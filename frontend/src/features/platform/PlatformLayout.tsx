@@ -1,4 +1,6 @@
+import { Suspense } from 'react';
 import { Outlet } from 'react-router';
+import { PageSkeleton } from '../../components/ui/Skeleton';
 import { Logo } from '../../components/Logo';
 import { Avatar } from '../../components/ui/Avatar';
 import { LogoutButton } from '../../layouts/LogoutButton';
@@ -28,7 +30,9 @@ export function PlatformLayout() {
         </div>
       </header>
       <main className="page-pad mx-auto max-w-6xl md:py-8">
-        <Outlet />
+        <Suspense fallback={<PageSkeleton />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

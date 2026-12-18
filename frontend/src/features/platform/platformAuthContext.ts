@@ -5,7 +5,8 @@ export interface PlatformAuthValue {
   admin: PlatformAdmin | null;
   /** e.g. "Session expired, please log in again" after a 401. */
   notice: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  /** code: the 6-digit authenticator code (PRD §8: MFA required for platform owners). */
+  login: (email: string, password: string, code: string) => Promise<void>;
   logout: () => void;
 }
 
