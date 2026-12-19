@@ -81,6 +81,29 @@ When one instance is no longer enough:
 - Tier: a dedicated tier (M10+) for the pilot. Shared tiers have tight connection and
   operation limits, and no point-in-time restore.
 - **Database user**: `readWrite` on the Scoop database only, never an Atlas admin.
+- **Replica set required (transactions)**: a lead's change and its history entry, an
+  assignment and its follow-ups, and each 500-row import batch are written in one MongoDB
+  transaction, and round-robin runs for a business take turns through one. Transactions need a
+  replica set or sharded cluster; every Atlas tier is one. With `NODE_ENV=production` the API
+  refuses to start on a standalone `mongod`. For a local standalone server (development only)
+  it warns and writes without transactions; to get them locally, start `mongod --replSet rs0`
+  and run `rs.initiate()` once. Tests use a one-node in-memory replica set.
+- **Duplicate-lead indexes**: `live_phone_unique` and `live_email_unique` (one live lead per
+  phone number, and per email, in each business; deleted and erased leads and blank values
+  don't count). MongoDB can't build them while duplicates exist, and with
+  `NODE_ENV=production` the API refuses to start without them (elsewhere it logs an error and
+  runs on the app's own check). So before deploying this version:
+  1. `npm run db:migrate-lead-indexes -- --check`: read-only (Mongoose's automatic index
+     builds and collection creation are switched off for the script); counts shared numbers /
+     emails and affected businesses (never prints them) and lists missing indexes.
+  2. If it finds duplicates, merge or delete those leads, then check again.
+  3. `npm run db:migrate-lead-indexes`: checks once more, builds the indexes and confirms they
+     exist. Safe to re-run, also after a failed or interrupted run.
+  4. Verify: `npm run db:migrate-lead-indexes -- --check` again should print
+     `Missing indexes: none.`
+- **Agent attribution fields** (`firstContactBy` / `firstContactOwner`, `closedBy` /
+  `closedOwner`) are set from this version on and are not backfilled. Reports credit leads
+  first contacted or closed earlier to their current owner, as before.
 - **Network access**: allow only the API host's outbound IPs; remove `0.0.0.0/0`.
 - Indexes are created by Mongoose on start (`autoIndex`). For large collections, create new
   indexes from the Atlas UI first (rolling build), then deploy.

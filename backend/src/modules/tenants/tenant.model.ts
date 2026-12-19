@@ -104,6 +104,10 @@ const tenantSchema = new Schema(
     // Round-robin pointer (PRD DIST-1): the agent who got the last auto-assigned lead.
     // The next rotation starts after them, so it continues across imports and requests.
     rrPointer: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    // Bumped first by every round-robin run, inside its transaction. Two runs for the same
+    // business then write-conflict and the second starts again after the first commits, so it
+    // sees the new pointer and open-lead counts (no shared positions, no cap overshoot).
+    rrRevision: { type: Number, default: 0 },
 
     // Usage counters: counted from day one, never charged in v1 (PRD §1).
     usage: {

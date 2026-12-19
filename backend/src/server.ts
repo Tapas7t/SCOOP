@@ -9,9 +9,11 @@ import {
   isDatabaseReady,
 } from './config/db.js';
 import { env } from './config/env.js';
+import { assertTransactionSupport } from './db/transaction.js';
 import { withoutTenantScope } from './db/tenantContext.js';
 import { tmpdir } from 'node:os';
 import { startJobs } from './jobs/scheduler.js';
+import { ensureDuplicateGuard } from './modules/leads/leadIndexes.js';
 import { migrateRuleSettings } from './modules/settings/rules.js';
 import { attachRealtime } from './realtime/socketServer.js';
 import { defaultUploadDir } from './modules/imports/imports.routes.js';
@@ -31,6 +33,26 @@ try {
 } catch (error) {
   logger.error('Could not connect to MongoDB; exiting', describeDbError(error));
   process.exit(1);
+}
+try {
+  // Lead writes and their history commit together; production refuses to run without that.
+  await assertTransactionSupport(env.NODE_ENV);
+} catch (error) {
+  logger.error('MongoDB cannot run transactions; exiting', describeDbError(error));
+  process.exit(1);
+}
+
+// The database's duplicate-lead guard. MongoDB refuses to build it while duplicates exist;
+// that must never go unnoticed, so production stops here instead of running without it.
+const missingGuard = await withoutTenantScope('startup: lead duplicate indexes', () =>
+  ensureDuplicateGuard(),
+);
+if (missingGuard.length > 0) {
+  logger.error(
+    'Duplicate-lead protection is missing: run `npm run db:migrate-lead-indexes` for details',
+    { missingIndexes: missingGuard.join(',') },
+  );
+  if (env.NODE_ENV === 'production') process.exit(1);
 }
 
 // Imports cut off by the last shutdown can't resume (their in-memory queue is gone).

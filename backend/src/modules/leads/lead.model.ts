@@ -28,10 +28,23 @@ const leadSchema = new Schema(
     assignedTo: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     assignedAt: { type: Date, default: null },
     firstContactAt: { type: Date, default: null },
+    // Attribution (who did the work), kept when the lead changes hands; assignedTo is only who
+    // owns it now. Who made the first contact (logged a call or message, or set Contacted):
+    // the real person, admins included (the audit record).
+    firstContactBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    // Whose lead it was at that first contact (null: nobody's). Agent reports credit this, so an
+    // admin's call on an agent's lead counts for that agent. No default on purpose: leads first
+    // contacted before this existed have none, and reports fall back to assignedTo.
+    firstContactOwner: { type: Schema.Types.ObjectId, ref: 'User' },
     lastActivityAt: { type: Date, default: null },
     nextFollowUpAt: { type: Date, default: null },
     // When the lead was last marked Won or Lost; cleared when it is reopened.
     closedAt: { type: Date, default: null },
+    // Who marked it Won / Lost, and whose lead it was then (the agent credited with the result,
+    // also when an admin recorded it). Set and cleared with closedAt. No default on purpose:
+    // leads closed before these existed have neither, and reports fall back to assignedTo.
+    closedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    closedOwner: { type: Schema.Types.ObjectId, ref: 'User' },
     flags: {
       overdue: { type: Boolean, default: false },
       stale: { type: Boolean, default: false },
@@ -69,6 +82,28 @@ leadSchema.plugin(tenantScope);
 // Every compound index starts with tenantId (PRD §5 rule 3).
 leadSchema.index({ tenantId: 1, phoneE164: 1 });
 leadSchema.index({ tenantId: 1, email: 1 });
+// The database's duplicate guard, behind the service's own check (which gives the friendly 409):
+// one live lead per phone number, and one per email, in each business. Partial, so deleted and
+// erased leads and leads without that value never collide, and two businesses never do.
+// Existing data: `npm run db:migrate-lead-indexes` reports duplicates before building these.
+export const LIVE_PHONE_INDEX = 'live_phone_unique';
+export const LIVE_EMAIL_INDEX = 'live_email_unique';
+leadSchema.index(
+  { tenantId: 1, phoneE164: 1 },
+  {
+    unique: true,
+    name: LIVE_PHONE_INDEX,
+    partialFilterExpression: { isDeleted: false, phoneE164: { $gt: '' } },
+  },
+);
+leadSchema.index(
+  { tenantId: 1, email: 1 },
+  {
+    unique: true,
+    name: LIVE_EMAIL_INDEX,
+    partialFilterExpression: { isDeleted: false, email: { $gt: '' } },
+  },
+);
 leadSchema.index({ tenantId: 1, assignedTo: 1, status: 1 });
 leadSchema.index({ tenantId: 1, nextFollowUpAt: 1 });
 leadSchema.index({ tenantId: 1, isDeleted: 1, createdAt: -1 });

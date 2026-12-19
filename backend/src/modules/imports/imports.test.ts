@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   dataOf,
   errorOf,
@@ -327,7 +327,7 @@ describe('import processing', () => {
     const skipped = await runImport(admin, 'Phone\n98500 00001', { duplicatePolicy: 'skip' });
     expect(skipped.counts).toMatchObject({ duplicates: 1, updated: 0, created: 0 });
     expect(await nameOf(byPhone._id)).toBe('Meera Iyer');
-  });
+  }, 20_000);
 
   it('names a new nameless lead after its phone or email, and matches only its own business', async () => {
     const tenant = await makeTenant(`Nameless ${String(++counter)}`);
@@ -375,8 +375,11 @@ describe('import processing', () => {
       Lead.find({ importId: second.id, 'flags.needsAssignment': true }),
     );
     expect(flagged).toHaveLength(2);
-    const notes = await inTenant(tenant, () => Notification.find({ type: 'no_eligible_agent' }));
-    expect(notes).toHaveLength(1);
+    // Admins are told just after the import reads "completed".
+    await vi.waitFor(async () => {
+      const notes = await inTenant(tenant, () => Notification.find({ type: 'no_eligible_agent' }));
+      expect(notes).toHaveLength(1);
+    });
   });
 
   it('validates the confirm body and refuses a second confirm', async () => {

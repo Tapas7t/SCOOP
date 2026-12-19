@@ -7,6 +7,12 @@ import type { Writable } from 'node:stream';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { runWithTenant, withoutTenantScope } from '../../db/tenantContext.js';
+import {
+  afterCommit,
+  inTransaction,
+  isDuplicateKeyError,
+  supportsTransactions,
+} from '../../db/transaction.js';
 import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { emitToUser, leadsChanged } from '../../realtime/hub.js';
@@ -32,6 +38,8 @@ import type { ConfirmImportBody, ListImportsQuery } from './imports.schemas.js';
 import { suggestMapping } from './mapping.js';
 
 export const BATCH_SIZE = 500;
+/** A batch that keeps meeting concurrent duplicates gives up after this many runs. */
+const MAX_BATCH_ATTEMPTS = 3;
 const MAX_EXTRA_FIELDS = 30;
 const UNCONFIRMED_TTL_MS = 24 * 3_600_000;
 
@@ -169,12 +177,17 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
     }
     if (!phone && !email) return fail('Phone or email is required');
 
-    const dupRow = (phone && seenPhones.get(phone)) ?? (email && seenEmails.get(email));
+    // A batch that runs again (see processBatch) meets its own rows here: those don't count.
+    const earlier = (seen: Map<string, number>, key: string | null) => {
+      const at = key ? seen.get(key) : undefined;
+      return at === row ? undefined : at;
+    };
+    const dupRow = earlier(seenPhones, phone) ?? earlier(seenEmails, email);
     if (dupRow) {
       return {
         row,
         kind: 'duplicate',
-        reason: `Same ${phone && seenPhones.has(phone) ? 'phone' : 'email'} as row ${String(dupRow)} in this file`,
+        reason: `Same ${earlier(seenPhones, phone) ? 'phone' : 'email'} as row ${String(dupRow)} in this file`,
         values,
       };
     }
@@ -201,7 +214,32 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
     };
   }
 
+  /**
+   * One batch, all or nothing (a transaction). If someone else creates a lead with the same
+   * phone or email between the duplicate check and the insert, the unique index refuses it, the
+   * batch rolls back and runs again, and this time finds that lead (and follows the policy).
+   */
   async function processBatch(rows: { row: number; values: string[] }[]): Promise<void> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        unassignedTotal += await inTransaction(() => processBatchOnce(rows));
+        return;
+      } catch (error) {
+        const retry =
+          isDuplicateKeyError(error) &&
+          attempt < MAX_BATCH_ATTEMPTS &&
+          (await supportsTransactions()); // without a transaction part of it may have landed
+        if (!retry) throw error;
+        logger.info('Import batch met a concurrent duplicate; running it again', {
+          importId: imp._id.toString(),
+          attempt,
+        });
+      }
+    }
+  }
+
+  /** Returns how many leads of the batch were left without an agent. */
+  async function processBatchOnce(rows: { row: number; values: string[] }[]): Promise<number> {
     const issues: Issue[] = [];
     const candidates: Candidate[] = [];
     for (const { row, values } of rows) {
@@ -339,7 +377,6 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
       assigned = result.assigned;
       unassigned = result.leftover.length;
     }
-    unassignedTotal += unassigned;
 
     if (issues.length > 0) {
       await ImportRowIssue.insertMany(
@@ -366,19 +403,22 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
       },
       { returnDocument: 'after', projection: { counts: 1, totalRows: 1 } },
     );
-    // The progress bar moves live; the uploader's screen polls only as a fallback.
-    emitToUser(uploader.toString(), 'import:progress', {
-      importId: imp._id.toString(),
-      status: 'processing',
-      processed: progress?.counts?.processed ?? 0,
-      total: progress?.totalRows ?? 0,
-    });
-    if (created.length + toUpdate.length > 0) {
-      leadsChanged([...created.map((l) => l._id), ...toUpdate.map((u) => u.leadId)]);
-    }
     if (created.length > 0) {
       await Tenant.updateOne({ _id: imp.tenantId }, { $inc: { 'usage.leads': created.length } });
     }
+    await afterCommit(() => {
+      // The progress bar moves live; the uploader's screen polls only as a fallback.
+      emitToUser(uploader.toString(), 'import:progress', {
+        importId: imp._id.toString(),
+        status: 'processing',
+        processed: progress?.counts?.processed ?? 0,
+        total: progress?.totalRows ?? 0,
+      });
+      if (created.length + toUpdate.length > 0) {
+        leadsChanged([...created.map((l) => l._id), ...toUpdate.map((u) => u.leadId)]);
+      }
+    });
+    return unassigned;
   }
 
   let batch: { row: number; values: string[] }[] = [];
@@ -391,12 +431,13 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
   }
   if (batch.length > 0) await processBatch(batch);
 
+  // File first: once the import reads "completed", the upload is gone (IMP-9).
+  await removeFile(imp.storedPath);
   const done = await Import.findByIdAndUpdate(
     imp._id,
     { $set: { status: 'completed', finishedAt: new Date(), storedPath: null } },
     { returnDocument: 'after' },
   ).orFail();
-  await removeFile(imp.storedPath);
 
   const c = done.counts;
   emitToUser(uploader.toString(), 'import:progress', {

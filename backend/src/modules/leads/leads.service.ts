@@ -4,6 +4,7 @@
 // Each change writes its activity in the same call that updates the lead's denormalised fields.
 import { Types } from 'mongoose';
 import { getTenantContext } from '../../db/tenantContext.js';
+import { inTransaction, isDuplicateKeyError } from '../../db/transaction.js';
 import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { rangeBounds } from '../../utils/dateRange.js';
@@ -210,6 +211,30 @@ async function assertNotDuplicate(
   );
 }
 
+/**
+ * Runs a write that may break the unique phone / email indexes (lead.model). When it does (a
+ * concurrent request got there first), answers the same 409 DUPLICATE_LEAD as the check above.
+ */
+async function guardDuplicate<T>(
+  write: () => Promise<T>,
+  phone: string | null,
+  email: string | null,
+  actor: Actor,
+  excludeId?: Types.ObjectId,
+): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (!isDuplicateKeyError(error)) throw error;
+    await assertNotDuplicate(phone, email, actor, excludeId);
+    throw new AppError(
+      409,
+      'DUPLICATE_LEAD',
+      'A lead with this phone number or email already exists',
+    );
+  }
+}
+
 export type LeadsService = ReturnType<typeof createLeadsService>;
 
 /** The Leads-list filters as a MongoDB filter (shared by the list and the CSV export). */
@@ -278,6 +303,37 @@ export async function leadListFilter(
   return filter;
 }
 
+/**
+ * The first contact, once: who made it (firstContactBy) and whose lead it was at that moment
+ * (firstContactOwner, read from the stored lead in the same atomic update, so a reassignment
+ * can't slip in between). Both are kept when the lead changes hands. Guarded on
+ * firstContactAt, so of two contacts at the same moment only the first counts.
+ */
+async function recordFirstContact(
+  lead: LeadDocument,
+  actorId: Types.ObjectId,
+  now: Date,
+): Promise<void> {
+  const first = await Lead.updateOne(
+    { _id: lead._id, firstContactAt: null },
+    [
+      {
+        $set: {
+          firstContactAt: now,
+          firstContactBy: actorId,
+          firstContactOwner: { $ifNull: ['$assignedTo', null] },
+        },
+      },
+    ],
+    { updatePipeline: true },
+  );
+  if (first.modifiedCount === 1) {
+    lead.firstContactAt = now;
+    lead.firstContactBy = actorId;
+    lead.firstContactOwner = lead.assignedTo ?? null;
+  }
+}
+
 export function createLeadsService() {
   async function list(query: ListLeadsQuery, actor: Actor) {
     const filter = await leadListFilter(query, actor);
@@ -330,25 +386,40 @@ export function createLeadsService() {
 
     await assertNotDuplicate(phone, email, actor);
     const now = new Date();
-    const lead = await Lead.create({
-      name: input.name,
-      phoneE164: phone,
+    // The lead, its "created" entry and the usage count land together, or not at all.
+    const lead = await guardDuplicate(
+      () =>
+        inTransaction(async () => {
+          const [created] = await Lead.create([
+            {
+              name: input.name,
+              phoneE164: phone,
+              email,
+              city: input.city ?? null,
+              source: input.source ?? null,
+              extra: input.extra ?? {},
+              doNotCall: input.doNotCall ?? false,
+              assignedTo,
+              assignedAt: assignedTo ? now : null,
+              createdBy: actor.userId,
+            },
+          ]);
+          if (!created) throw new Error('Lead.create returned nothing');
+          await Activity.create([
+            {
+              leadId: created._id,
+              actorId: actor.userId,
+              type: 'created',
+              payload: { source: created.source ?? null, assignedTo },
+            },
+          ]);
+          await Tenant.updateOne({ _id: tenant._id }, { $inc: { 'usage.leads': 1 } });
+          return created;
+        }),
+      phone,
       email,
-      city: input.city ?? null,
-      source: input.source ?? null,
-      extra: input.extra ?? {},
-      doNotCall: input.doNotCall ?? false,
-      assignedTo,
-      assignedAt: assignedTo ? now : null,
-      createdBy: actor.userId,
-    });
-    await Activity.create({
-      leadId: lead._id,
-      actorId: actor.userId,
-      type: 'created',
-      payload: { source: lead.source ?? null, assignedTo },
-    });
-    await Tenant.updateOne({ _id: tenant._id }, { $inc: { 'usage.leads': 1 } });
+      actor,
+    );
     if (assignedTo && actor.role === 'admin') {
       await announceAssignments([{ agentId: assignedTo, leadIds: [lead._id] }]);
     } else {
@@ -365,17 +436,23 @@ export function createLeadsService() {
   async function update(id: string, input: UpdateLeadBody, actor: Actor): Promise<LeadView> {
     const lead = await findVisible(id, actor);
     const changed: string[] = [];
+    // The stored values to write. Applied with one atomic update inside the transaction (never
+    // lead.save()), so a retried attempt writes them again; the in-memory lead is only used for
+    // the checks below.
+    const set: Record<string, unknown> = {};
 
     if (input.phone !== undefined) {
       const tenant = await currentTenant();
       const phone = normalisePhoneField(input.phone, tenant.country, 'phone');
       if (phone !== (lead.phoneE164 ?? null)) {
         lead.phoneE164 = phone;
+        set.phoneE164 = phone;
         changed.push('phone');
       }
     }
     if (input.email !== undefined && input.email !== (lead.email ?? null)) {
       lead.email = input.email;
+      set.email = input.email;
       changed.push('email');
     }
     if (!lead.phoneE164 && !lead.email)
@@ -393,29 +470,53 @@ export function createLeadsService() {
       const value = input[key];
       if (value !== undefined && value !== (lead[key] ?? null)) {
         lead.set(key, value);
+        set[key] = value;
         changed.push(key);
       }
     }
     if (input.extra !== undefined) {
       lead.extra = new Map(Object.entries(input.extra));
+      set.extra = input.extra;
       changed.push('extra');
     }
 
-    if (changed.length > 0) {
-      await lead.save();
-      await Activity.create({
-        leadId: lead._id,
-        actorId: actor.userId,
-        type: changed.includes('doNotCall') && changed.length === 1 ? 'flagged' : 'edited',
-        // Field names only: the values are on the lead itself.
-        payload: {
-          fields: changed,
-          ...(changed.includes('doNotCall') ? { doNotCall: lead.doNotCall } : {}),
-        },
-      });
-      leadsChanged([lead._id]);
-    }
-    return viewOne(lead);
+    if (changed.length === 0) return viewOne(lead);
+    const saved = await guardDuplicate(
+      () =>
+        inTransaction(async () => {
+          const stored = await Lead.findOneAndUpdate(
+            { _id: lead._id, isDeleted: false },
+            { $set: set },
+            { returnDocument: 'after', runValidators: true },
+          );
+          if (!stored) {
+            throw new AppError(
+              409,
+              'CONFLICT',
+              'The lead changed while you were editing. Reload it.',
+            );
+          }
+          await Activity.create([
+            {
+              leadId: lead._id,
+              actorId: actor.userId,
+              type: changed.includes('doNotCall') && changed.length === 1 ? 'flagged' : 'edited',
+              // Field names only: the values are on the lead itself.
+              payload: {
+                fields: changed,
+                ...(changed.includes('doNotCall') ? { doNotCall: stored.doNotCall } : {}),
+              },
+            },
+          ]);
+          return stored;
+        }),
+      changed.includes('phone') ? (lead.phoneE164 ?? null) : null,
+      changed.includes('email') ? (lead.email ?? null) : null,
+      actor,
+      lead._id,
+    );
+    leadsChanged([lead._id]);
+    return viewOne(saved);
   }
 
   /** Soft delete (admin). */
@@ -470,42 +571,59 @@ export function createLeadsService() {
     }
 
     const now = new Date();
-    const updated = await Lead.findOneAndUpdate(
-      { _id: lead._id, status: from, isDeleted: false },
-      {
-        $set: {
-          status: to,
-          lostReason,
-          wonValue,
-          closedAt: to === 'won' || to === 'lost' ? now : null,
-          lastActivityAt: now,
-          ...CLEAR_STALE,
-          ...(to === 'new' ? {} : CLEAR_OVERDUE),
-          ...(lead.firstContactAt ? {} : to === 'contacted' ? { firstContactAt: now } : {}),
-          ...(input.note ? { lastNote: noteOf(input.note, actor, now) } : {}),
+    const actorId = new Types.ObjectId(actor.userId);
+    const closing = to === 'won' || to === 'lost';
+    // The status, its history entry, the first-contact credit and the cancelled follow-ups
+    // land together. The owner is part of the match, so a reassignment racing this change
+    // answers 409 instead of crediting the result to the wrong agent.
+    const updated = await inTransaction(async () => {
+      const changedLead = await Lead.findOneAndUpdate(
+        {
+          _id: lead._id,
+          status: from,
+          isDeleted: false,
+          assignedTo: lead.assignedTo ?? null,
         },
-      },
-      { returnDocument: 'after' },
-    );
-    if (!updated) {
-      throw new AppError(409, 'CONFLICT', 'The lead changed while you were editing. Reload it.');
-    }
-    if (to === 'won' || to === 'lost') {
-      await cancelPendingFollowUps([lead._id]);
-      updated.nextFollowUpAt = null;
-    }
-    await Activity.create({
-      leadId: lead._id,
-      actorId: actor.userId,
-      type: 'status_changed',
-      payload: {
-        from,
-        to,
-        ...(lostReason ? { lostReason } : {}),
-        ...(wonValue !== null ? { wonValue } : {}),
-        ...(input.note ? { note: input.note } : {}),
-        ...(isReopen(from, to) ? { reopened: true } : {}),
-      },
+        {
+          $set: {
+            status: to,
+            lostReason,
+            wonValue,
+            closedAt: closing ? now : null,
+            closedBy: closing ? actorId : null,
+            closedOwner: closing ? (lead.assignedTo ?? null) : null,
+            lastActivityAt: now,
+            ...CLEAR_STALE,
+            ...(to === 'new' ? {} : CLEAR_OVERDUE),
+            ...(input.note ? { lastNote: noteOf(input.note, actor, now) } : {}),
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      if (!changedLead) {
+        throw new AppError(409, 'CONFLICT', 'The lead changed while you were editing. Reload it.');
+      }
+      if (to === 'contacted') await recordFirstContact(changedLead, actorId, now);
+      if (closing) {
+        await cancelPendingFollowUps([lead._id]);
+        changedLead.nextFollowUpAt = null;
+      }
+      await Activity.create([
+        {
+          leadId: lead._id,
+          actorId: actor.userId,
+          type: 'status_changed',
+          payload: {
+            from,
+            to,
+            ...(lostReason ? { lostReason } : {}),
+            ...(wonValue !== null ? { wonValue } : {}),
+            ...(input.note ? { note: input.note } : {}),
+            ...(isReopen(from, to) ? { reopened: true } : {}),
+          },
+        },
+      ]);
+      return changedLead;
     });
     leadsChanged([lead._id]);
     return viewOne(updated);
@@ -519,43 +637,54 @@ export function createLeadsService() {
     const lead = await findVisible(id, actor);
     const now = new Date();
     const isContact = input.type !== 'note';
+    const actorId = new Types.ObjectId(actor.userId);
 
-    await Lead.updateOne(
-      { _id: lead._id },
-      {
-        $set: {
-          lastActivityAt: now,
-          ...CLEAR_STALE,
-          ...(isContact ? CLEAR_OVERDUE : {}),
-          ...(isContact && !lead.firstContactAt ? { firstContactAt: now } : {}),
-          ...(input.note ? { lastNote: noteOf(input.note, actor, now) } : {}),
+    // The entry, the lead's dates, the first-contact credit and the automatic move to
+    // Contacted (with its own entry) land together.
+    const activity = await inTransaction(async () => {
+      await Lead.updateOne(
+        { _id: lead._id },
+        {
+          $set: {
+            lastActivityAt: now,
+            ...CLEAR_STALE,
+            ...(isContact ? CLEAR_OVERDUE : {}),
+            ...(input.note ? { lastNote: noteOf(input.note, actor, now) } : {}),
+          },
         },
-      },
-    );
-    const activity = await Activity.create({
-      leadId: lead._id,
-      actorId: actor.userId,
-      type: input.type,
-      payload:
-        input.type === 'note'
-          ? { note: input.note }
-          : { outcome: input.outcome, ...(input.note ? { note: input.note } : {}) },
-    });
-
-    if (isContact) {
-      const moved = await Lead.updateOne(
-        { _id: lead._id, status: 'new' },
-        { $set: { status: 'contacted' } },
       );
-      if (moved.modifiedCount === 1) {
-        await Activity.create({
+      if (isContact) await recordFirstContact(lead, actorId, now);
+      const [entry] = await Activity.create([
+        {
           leadId: lead._id,
           actorId: actor.userId,
-          type: 'status_changed',
-          payload: { from: 'new', to: 'contacted', automatic: true },
-        });
+          type: input.type,
+          payload:
+            input.type === 'note'
+              ? { note: input.note }
+              : { outcome: input.outcome, ...(input.note ? { note: input.note } : {}) },
+        },
+      ]);
+      if (!entry) throw new Error('Activity.create returned nothing');
+
+      if (isContact) {
+        const moved = await Lead.updateOne(
+          { _id: lead._id, status: 'new' },
+          { $set: { status: 'contacted' } },
+        );
+        if (moved.modifiedCount === 1) {
+          await Activity.create([
+            {
+              leadId: lead._id,
+              actorId: actor.userId,
+              type: 'status_changed',
+              payload: { from: 'new', to: 'contacted', automatic: true },
+            },
+          ]);
+        }
       }
-    }
+      return entry;
+    });
 
     leadsChanged([lead._id]);
     const fresh = await Lead.findById(lead._id).orFail();
@@ -598,12 +727,20 @@ export function createLeadsService() {
    */
   async function assign(input: AssignLeadsBody, actor: Actor) {
     const ids = [...new Set(input.leadIds)];
-    // Oldest first, so round-robin hands leads out in a predictable order.
-    const leads = await Lead.find({ _id: { $in: ids }, isDeleted: false })
-      .select('_id assignedTo')
-      .sort({ _id: 1 });
+    // Oldest first, so round-robin hands leads out in a predictable order. Read inside the
+    // transaction, so the "from" agent in the history is the owner the move replaced.
+    const findLeads = () =>
+      Lead.find({ _id: { $in: ids }, isDeleted: false })
+        .select('_id assignedTo')
+        .sort({ _id: 1 });
     if (input.agentId === 'auto') {
-      const result = await distributeLeads(leads, { actorId: actor.userId, reason: 'manual' });
+      const { leads, result } = await inTransaction(async () => {
+        const found = await findLeads();
+        return {
+          leads: found,
+          result: await distributeLeads(found, { actorId: actor.userId, reason: 'manual' }),
+        };
+      });
       if (result.assigned + result.unchanged === 0 && leads.length > 0) throw noEligibleAgent();
       return {
         agent: null,
@@ -616,26 +753,31 @@ export function createLeadsService() {
       };
     }
     const agent = await activeAgent(input.agentId, 'agentId');
-    const toMove = leads.filter((lead) => lead.assignedTo?.equals(agent._id) !== true);
     const now = new Date();
-
+    const { leads, toMove } = await inTransaction(async () => {
+      const found = await findLeads();
+      const moving = found.filter((lead) => lead.assignedTo?.equals(agent._id) !== true);
+      if (moving.length > 0) {
+        await Lead.updateMany(
+          { _id: { $in: moving.map((l) => l._id) } },
+          { $set: { assignedTo: agent._id, assignedAt: now, ...CLEARED_ON_ASSIGN } },
+        );
+        await moveFollowUps(
+          moving.map((l) => l._id),
+          agent._id,
+        );
+        await Activity.insertMany(
+          moving.map((lead) => ({
+            leadId: lead._id,
+            actorId: actor.userId,
+            type: lead.assignedTo ? 'reassigned' : 'assigned',
+            payload: { from: lead.assignedTo ?? null, to: agent._id, reason: 'manual' },
+          })),
+        );
+      }
+      return { leads: found, toMove: moving };
+    });
     if (toMove.length > 0) {
-      await Lead.updateMany(
-        { _id: { $in: toMove.map((l) => l._id) } },
-        { $set: { assignedTo: agent._id, assignedAt: now, ...CLEARED_ON_ASSIGN } },
-      );
-      await moveFollowUps(
-        toMove.map((l) => l._id),
-        agent._id,
-      );
-      await Activity.insertMany(
-        toMove.map((lead) => ({
-          leadId: lead._id,
-          actorId: actor.userId,
-          type: lead.assignedTo ? 'reassigned' : 'assigned',
-          payload: { from: lead.assignedTo ?? null, to: agent._id, reason: 'manual' },
-        })),
-      );
       await announceAssignments([{ agentId: agent._id, leadIds: toMove.map((l) => l._id) }]);
     }
     return {

@@ -2,9 +2,11 @@
 // their open-lead cap (User.leadCap, else the business default, else no cap). The pointer is
 // saved on the tenant, so each run continues the rotation where the last one stopped
 // (imports, bulk "auto" assign, deactivation handover). Every assignment writes an activity.
-// Runs inside the caller's tenant context.
+// Runs inside the caller's tenant context, as one transaction (joining the caller's, if any):
+// the rotation is claimed first, so concurrent runs for a business take turns (see rrRevision).
 import { Types } from 'mongoose';
 import { getTenantContext } from '../../db/tenantContext.js';
+import { afterCommit, inTransaction } from '../../db/transaction.js';
 import { announceAssignments } from '../../realtime/announce.js';
 import { AppError } from '../../utils/AppError.js';
 import { FollowUp } from '../followUps/followUp.model.js';
@@ -125,8 +127,17 @@ export async function distributeLeads(
     avoidCurrent?: boolean;
   },
 ): Promise<DistributionResult> {
+  if (leads.length === 0) return { assigned: 0, unchanged: 0, leftover: [], perAgent: [] };
+  return inTransaction(() => distributeClaimed(leads, options));
+}
+
+async function distributeClaimed(
+  leads: LeadRef[],
+  options: Parameters<typeof distributeLeads>[1],
+): Promise<DistributionResult> {
   const result: DistributionResult = { assigned: 0, unchanged: 0, leftover: [], perAgent: [] };
-  if (leads.length === 0) return result;
+  // Claim the rotation before reading it: a concurrent run now waits for this one to commit.
+  await Tenant.updateOne({ _id: tenantId() }, { $inc: { rrRevision: 1 } });
 
   const { agents, pointer } = await eligibleAgents();
   const order = rotate(agents, pointer);
@@ -194,12 +205,11 @@ export async function distributeLeads(
     }
   }
   if (activities.length > 0) await Activity.insertMany(activities);
-  await announceAssignments(
-    [...picks.values()].map(({ agent, leads: mine }) => ({
-      agentId: agent.id,
-      leadIds: mine.filter((l) => l.assignedTo?.equals(agent.id) !== true).map((l) => l._id),
-    })),
-  );
+  const moves = [...picks.values()].map(({ agent, leads: mine }) => ({
+    agentId: agent.id,
+    leadIds: mine.filter((l) => l.assignedTo?.equals(agent.id) !== true).map((l) => l._id),
+  }));
+  await afterCommit(() => announceAssignments(moves));
   if (last) await Tenant.updateOne({ _id: tenantId() }, { $set: { rrPointer: last.id } });
 
   if (options.flagLeftovers && result.leftover.length > 0) {

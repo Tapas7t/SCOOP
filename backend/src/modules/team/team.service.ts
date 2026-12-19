@@ -2,6 +2,7 @@
 // is audit-logged (ACT-3).
 import { Types } from 'mongoose';
 import { getTenantContext, withoutTenantScope } from '../../db/tenantContext.js';
+import { inTransaction } from '../../db/transaction.js';
 import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { normalisePhoneField } from '../../utils/phone.js';
@@ -315,67 +316,79 @@ export function createTeamService(deps: { auth: AuthService }) {
       }
     }
 
-    const openLeads = await Lead.find({
-      assignedTo: user._id,
-      status: { $in: [...OPEN_STATUSES] },
-      isDeleted: false,
-    })
-      .select('_id assignedTo')
-      .sort({ _id: 1 });
-    const leadIds = openLeads.map((lead) => lead._id);
-    const now = new Date();
+    // The deactivation, the handover of their open leads and its history land together: no
+    // deactivated agent left holding leads, no lead moved without its entry.
+    const { leadIds, leftover } = await inTransaction(async () => {
+      const openLeads = await Lead.find({
+        assignedTo: user._id,
+        status: { $in: [...OPEN_STATUSES] },
+        isDeleted: false,
+      })
+        .select('_id assignedTo')
+        .sort({ _id: 1 });
+      const leadIds = openLeads.map((lead) => lead._id);
+      const now = new Date();
 
-    // Deactivate first, so round-robin can't pick the user being removed.
-    user.status = 'deactivated';
-    user.availability = 'away';
-    await user.save();
+      // Deactivate first, so round-robin (below, in this same transaction) can't pick the user
+      // being removed. An atomic update, not user.save(): a retried attempt writes it again.
+      const deactivated = await User.updateOne(
+        { _id: user._id, status: { $ne: 'deactivated' } },
+        { $set: { status: 'deactivated', availability: 'away' } },
+      );
+      if (deactivated.modifiedCount !== 1) {
+        throw new AppError(400, 'INVALID_REQUEST', 'This user is already deactivated');
+      }
 
-    let leftover = 0;
-    if (leadIds.length > 0 && !toAgent) {
-      // PRD DIST-1: round-robin across eligible agents; the rest stay unassigned and flagged,
-      // and the admins are told (DIST-5).
-      const result = await distributeLeads(openLeads, {
-        actorId: actor.userId,
-        reason: 'user_deactivated',
-        flagLeftovers: true,
-      });
-      leftover = result.leftover.length;
-      if (leftover > 0) {
+      let leftover = 0;
+      if (leadIds.length > 0 && !toAgent) {
+        // PRD DIST-1: round-robin across eligible agents; the rest stay unassigned and flagged,
+        // and the admins are told (DIST-5).
+        const result = await distributeLeads(openLeads, {
+          actorId: actor.userId,
+          reason: 'user_deactivated',
+          flagLeftovers: true,
+        });
+        leftover = result.leftover.length;
+        if (leftover > 0) {
+          await Activity.insertMany(
+            result.leftover.map((leadId) => ({
+              leadId,
+              actorId: actor.userId,
+              type: 'unassigned',
+              payload: { from: user._id, reason: 'user_deactivated' },
+            })),
+          );
+        }
+      } else if (leadIds.length > 0 && toAgent) {
+        await Lead.updateMany(
+          { _id: { $in: leadIds }, assignedTo: user._id },
+          {
+            $set: {
+              assignedTo: toAgent._id,
+              assignedAt: now,
+              'flags.needsAssignment': false,
+              lastActivityAt: now,
+            },
+          },
+        );
+        await moveFollowUps(leadIds, toAgent._id);
         await Activity.insertMany(
-          result.leftover.map((leadId) => ({
+          leadIds.map((leadId) => ({
             leadId,
             actorId: actor.userId,
-            type: 'unassigned',
-            payload: { from: user._id, reason: 'user_deactivated' },
+            type: 'reassigned',
+            payload: { from: user._id, to: toAgent._id, reason: 'user_deactivated' },
           })),
         );
-        await notifyAdmins({
-          type: 'no_eligible_agent',
-          title: `${String(leftover)} lead${leftover === 1 ? '' : 's'} need an agent`,
-          body: `${user.name} was deactivated and no agent could take ${leftover === 1 ? 'this lead' : 'these leads'}. Assign them on the Leads page.`,
-        });
       }
-    } else if (leadIds.length > 0 && toAgent) {
-      await Lead.updateMany(
-        { _id: { $in: leadIds }, assignedTo: user._id },
-        {
-          $set: {
-            assignedTo: toAgent._id,
-            assignedAt: now,
-            'flags.needsAssignment': false,
-            lastActivityAt: now,
-          },
-        },
-      );
-      await moveFollowUps(leadIds, toAgent._id);
-      await Activity.insertMany(
-        leadIds.map((leadId) => ({
-          leadId,
-          actorId: actor.userId,
-          type: 'reassigned',
-          payload: { from: user._id, to: toAgent._id, reason: 'user_deactivated' },
-        })),
-      );
+      return { leadIds, leftover };
+    });
+    if (leftover > 0) {
+      await notifyAdmins({
+        type: 'no_eligible_agent',
+        title: `${String(leftover)} lead${leftover === 1 ? '' : 's'} need an agent`,
+        body: `${user.name} was deactivated and no agent could take ${leftover === 1 ? 'this lead' : 'these leads'}. Assign them on the Leads page.`,
+      });
     }
     await Promise.all([
       Session.deleteMany({ userId: user._id }),
@@ -396,7 +409,7 @@ export function createTeamService(deps: { auth: AuthService }) {
     });
 
     return {
-      member: memberView(user, 0),
+      member: memberView(await User.findById(user._id).orFail(), 0),
       leadsMoved: leadIds.length,
       leftUnassigned: leftover,
       handover: toAgent
