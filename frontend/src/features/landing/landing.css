@@ -39,12 +39,7 @@
 
 /* Chamfered top-right role card matching reference Image 4 */
 .scoop-role-card {
-  clip-path: polygon(0 0,
-      calc(54% - 14px) 0,
-      54% 14px,
-      100% 14px,
-      100% 100%,
-      0 100%);
+  clip-path: polygon(0 0, calc(54% - 14px) 0, 54% 14px, 100% 14px, 100% 100%, 0 100%);
 }
 
 /* Top navbar transitions into a clean off-white pill on scroll */
@@ -93,33 +88,29 @@
 
 .scoop-wordmark-wrap {
   mask-image: linear-gradient(to bottom, #000 30%, rgb(0 0 0 / 0.35) 75%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom,
-      #000 30%,
-      rgb(0 0 0 / 0.35) 75%,
-      transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 30%, rgb(0 0 0 / 0.35) 75%, transparent 100%);
   position: relative;
 }
 
 .scoop-wordmark-glow {
-  background: radial-gradient(ellipse 50% 60% at var(--scoop-lx, 50%) var(--scoop-ly, 50%),
-      rgb(34 64 174 / 0.14) 0%,
-      rgb(175 201 255 / 0.16) 45%,
-      transparent 75%);
+  background: radial-gradient(
+    ellipse 50% 60% at var(--scoop-lx, 50%) var(--scoop-ly, 50%),
+    rgb(34 64 174 / 0.14) 0%,
+    rgb(175 201 255 / 0.16) 45%,
+    transparent 75%
+  );
   pointer-events: none;
 }
 
 .scoop-wordmark-lit {
   background-image:
-    radial-gradient(240px circle at var(--scoop-lx, 50%) var(--scoop-ly, 50%),
+    radial-gradient(
+      240px circle at var(--scoop-lx, 50%) var(--scoop-ly, 50%),
       rgb(58 95 214 / 0.95) 0%,
       rgb(34 64 174 / 0.55) 45%,
-      transparent 75%),
-    linear-gradient(110deg,
-      #14264b 24%,
-      #2240ae 46%,
-      #5e7fe6 50%,
-      #2240ae 54%,
-      #14264b 76%);
+      transparent 75%
+    ),
+    linear-gradient(110deg, #14264b 24%, #2240ae 46%, #5e7fe6 50%, #2240ae 54%, #14264b 76%);
   background-size:
     100% 100%,
     240% 100%;
@@ -130,7 +121,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-
   .scoop-nav-shell,
   .scoop-lift {
     transition: none;

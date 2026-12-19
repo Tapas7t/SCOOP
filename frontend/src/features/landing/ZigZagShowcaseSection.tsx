@@ -38,7 +38,9 @@ export function ZigZagShowcaseSection({ reducedMotion }: ZigZagShowcaseSectionPr
 
   const routeSampleLead = () => {
     if (unassignedLeft <= 0) return;
-    const next = [...agents].sort((a, b) => a.openLeads - b.openLeads).find((a) => a.openLeads < a.cap);
+    const next = [...agents]
+      .sort((a, b) => a.openLeads - b.openLeads)
+      .find((a) => a.openLeads < a.cap);
     if (!next) return;
     setAgents((prev) =>
       prev.map((a) => (a.id === next.id ? { ...a, openLeads: a.openLeads + 1 } : a)),

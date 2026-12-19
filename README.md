@@ -77,19 +77,34 @@ checking for a saved session, and is expected when you're logged out.
 After `npm run db:seed`, every demo account uses the password `scoop-dev-password`
 (development only):
 
-| Role           | Where                                | Email                                                                                                |
-| -------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| Platform owner | http://localhost:5173/platform/login | `owner@scoop.example`                                                                                |
-| Business admin | http://localhost:5173/login          | `admin@acme-realty.example`, `admin@bright-coaching.example`                                         |
-| Agent          | http://localhost:5173/login          | `rahul@`, `priya@`, `imran@acme-realty.example`; `arjun@`, `neha@`, `vikram@bright-coaching.example` |
+| Role           | Where                                | Email                                                                                                                              |
+| -------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Platform owner | http://localhost:5173/platform/login | `owner@scoop.example`                                                                                                              |
+| Business admin | http://localhost:5173/login          | `admin@acme-realty.example`, `admin@bright-coaching.example`                                                                       |
+| Agent          | http://localhost:5173/login          | `rahul@acme-realty.example`, `priya@acme-realty.example`, `imran@acme-realty.example`; `arjun@bright-coaching.example`, `neha@bright-coaching.example`, `vikram@bright-coaching.example` |
 
-- Admins land on `/admin`, agents on `/agent`, the platform owner on `/platform`.
-- The platform owner and business logins are separate: business accounts don't work on
-  `/platform/login`, and the other way round.
-- To try the invite flow: as the platform owner, add a business. Copy the
-  `/accept-invite#token=...` link the backend console prints, open it (a private window if you're
-  logged in), set a password, then log in as that new admin.
-- 5 wrong passwords lock an account for 15 minutes.
+### 6. Authentication, signup & provisioning
+
+- **Platform Owner vs. Business Admin / Agent authentication:**
+  - **Platform Owners** authenticate at `/platform/login` (using `PLATFORM_JWT_SECRET` and a separate session from tenant users) with email, password, and a 6-digit TOTP authenticator code, and land on `/platform` to manage businesses and signup mode. Business accounts cannot log in on `/platform/login`.
+  - **Business Admins** and **Agents** authenticate at `/login` (using `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` with an `HttpOnly; SameSite=Strict` refresh cookie scoped to `/api/v1/auth`). Admins land on `/admin` and Agents on `/agent`. Platform-owner accounts cannot log in on `/login`.
+  - 5 wrong passwords lock an account for 15 minutes.
+- **Demo owner vs. real platform-owner provisioning (and MFA setup):**
+  - `npm run db:seed` is development-only (it refuses to run when `NODE_ENV=production`) and creates the demo platform owner `owner@scoop.example` with password `scoop-dev-password`, **without** an authenticator secret. Because `/platform/login` enforces TOTP MFA (returning `MFA_SETUP_REQUIRED` until configured), run `npm run platform:reset-mfa -- --email owner@scoop.example` in an interactive terminal in `backend/` and scan/enter the printed setup key into an authenticator app before logging in as `owner@scoop.example`.
+  - For real environments, provision platform owners with `npm run platform:create-admin -- --email you@example.com --name "Your Name"`, which prompts for a 12+ character password at a hidden prompt and prints the one-time authenticator setup key in that terminal.
+- **Public business signup, email verification & platform approval:**
+  - New businesses can sign up at `/signup` (`POST /auth/signup`), which creates a `pending` business and its initial admin account and sends a single-use 24-hour verification link (`/verify-email#token=...` -> `POST /auth/verify-email`).
+  - Once email is verified, activation follows the platform `signupMode`: `approval` keeps the business `pending` until a platform owner approves it from `/platform`; `open` activates it immediately; `closed` disables public signup.
+  - Platform owners can also invite a business directly from `/platform` (`/accept-invite#token=...`). Without SMTP configured in development, verification, invite, and reset links are printed in the backend console.
+
+## Deployment architecture
+
+Scoop is deployed across **Vercel**, **Render**, and **MongoDB Atlas** (details in [docs/DEPLOYMENT_NOTES.md](docs/DEPLOYMENT_NOTES.md)):
+
+- **Frontend (Vercel):** Static React SPA (`frontend/`) built with `VITE_API_BASE_URL` pointing to the API origin and SPA rewrites serving `index.html`.
+- **Backend (Render):** Single Node.js Express + Socket.io instance (`backend/`, `npm ci && npm run build`, `npm start`), running in-process Socket.io rooms and scheduled jobs (`jobs/scheduler.ts`) with `trust proxy` configured for one hop, explicit `CORS_ORIGINS` (`credentials: true`), and `/health` / `/ready` probes.
+- **Database (MongoDB Atlas):** Replica set cluster required for multi-document transactions (lead history, assignments, 500-row CSV import batches) and unique partial lead indexes (`npm run db:migrate-lead-indexes`).
+- **Custom domains required (default Vercel + Render hostnames are not supported):** The refresh cookie is set with `HttpOnly; Secure; SameSite=Strict` on `/api/v1/auth`. Because default hostnames (`*.vercel.app` and `*.onrender.com`) are cross-site, browsers will not send a `SameSite=Strict` cookie between them and users will be logged out when the 15-minute access token expires. You must serve both under custom subdomains of the same registrable domain (e.g. `https://app.<domain>` on Vercel and `https://api.<domain>` on Render) with `CLIENT_URL=https://app.<domain>`, `CORS_ORIGINS=https://app.<domain>`, and `VITE_API_BASE_URL=https://api.<domain>`. Production also requires `SMTP_HOST` and `EMAIL_FROM`.
 
 ### Checks (same as CI)
 

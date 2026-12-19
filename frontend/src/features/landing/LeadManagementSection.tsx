@@ -51,8 +51,9 @@ export function LeadManagementSection({ reducedMotion }: LeadManagementSectionPr
                       onClick={() => {
                         setDupPolicy(p);
                       }}
-                      className={`rounded-md px-2.5 py-1 font-semibold capitalize transition-colors ${dupPolicy === p ? 'bg-[#2240AE] text-white' : 'text-[#64728A]'
-                        }`}
+                      className={`rounded-md px-2.5 py-1 font-semibold capitalize transition-colors ${
+                        dupPolicy === p ? 'bg-[#2240AE] text-white' : 'text-[#64728A]'
+                      }`}
                     >
                       {p}
                     </button>
@@ -100,10 +101,11 @@ export function LeadManagementSection({ reducedMotion }: LeadManagementSectionPr
                         onClick={() => {
                           setStatusFilter(s);
                         }}
-                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors ${statusFilter === s
-                          ? 'bg-[#14264B] text-white'
-                          : 'bg-gray-100 text-[#64728A] hover:bg-gray-200'
-                          }`}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors ${
+                          statusFilter === s
+                            ? 'bg-[#14264B] text-white'
+                            : 'bg-gray-100 text-[#64728A] hover:bg-gray-200'
+                        }`}
                       >
                         {s}
                       </button>

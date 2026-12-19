@@ -77,8 +77,9 @@ export function TeamPerformanceSection({ reducedMotion }: TeamPerformanceSection
                   onClick={() => {
                     setRange(r);
                   }}
-                  className={`rounded-md px-3 py-1 text-xs font-semibold uppercase transition-colors ${range === r ? 'bg-[#14264B] text-white' : 'text-[#64728A]'
-                    }`}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold uppercase transition-colors ${
+                    range === r ? 'bg-[#14264B] text-white' : 'text-[#64728A]'
+                  }`}
                 >
                   {r}
                 </button>

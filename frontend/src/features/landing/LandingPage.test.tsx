@@ -58,9 +58,7 @@ describe('LandingPage', () => {
     expect(screen.getByText(/sample call outcome "interested" recorded/i)).toBeInTheDocument();
 
     // FAQ toggle
-    fireEvent.click(
-      screen.getByRole('button', { name: /what roles does scoop support\?/i }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: /what roles does scoop support\?/i }));
     expect(screen.getByText(/platform owner \(\/platform/i)).toBeInTheDocument();
   });
 });

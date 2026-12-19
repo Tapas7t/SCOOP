@@ -178,8 +178,8 @@ export function ProblemAndRolesSection({ reducedMotion }: ProblemAndRolesSection
                   </button>
                   {openRow === 'sla' && (
                     <p className="pb-4 text-xs leading-relaxed text-[#64728A]">
-                      Admins configure working hours, first-contact deadlines, stale thresholds,
-                      and optional auto-reassignment so uncontacted leads never go unnoticed.
+                      Admins configure working hours, first-contact deadlines, stale thresholds, and
+                      optional auto-reassignment so uncontacted leads never go unnoticed.
                     </p>
                   )}
                 </div>
@@ -220,40 +220,40 @@ export function ProblemAndRolesSection({ reducedMotion }: ProblemAndRolesSection
 
           <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
             {ROLE_EXPERIENCES.map((role, index) => (
-                <motion.article
-                  key={role.id}
-                  initial={reducedMotion ? false : { opacity: 0, y: 16 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, amount: 0.25 }}
-                  transition={{
-                    duration: 0.4,
-                    delay: reducedMotion ? 0 : index * 0.08,
-                    ease: [0.22, 1, 0.36, 1],
-                  }}
-                  className="scoop-role-card flex flex-col justify-between border border-gray-200/90 bg-white p-6 shadow-xs"
-                >
-                  <div>
-                    <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                      <span className="text-sm font-semibold text-[#14264B]">{role.role}</span>
-                      <span className="font-mono text-[11px] text-[#64728A]">{role.routeHint}</span>
-                    </div>
-
-                    <div className="relative my-6 flex items-center justify-center py-2">
-                      <div
-                        className="absolute size-28 rounded-full bg-[#DCE8FA]/70 blur-xl"
-                        aria-hidden="true"
-                      />
-                      <div className="relative z-10 flex w-full justify-center">
-                        <RoleVisual roleId={role.id} />
-                      </div>
-                    </div>
+              <motion.article
+                key={role.id}
+                initial={reducedMotion ? false : { opacity: 0, y: 16 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.25 }}
+                transition={{
+                  duration: 0.4,
+                  delay: reducedMotion ? 0 : index * 0.08,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="scoop-role-card flex flex-col justify-between border border-gray-200/90 bg-white p-6 shadow-xs"
+              >
+                <div>
+                  <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <span className="text-sm font-semibold text-[#14264B]">{role.role}</span>
+                    <span className="font-mono text-[11px] text-[#64728A]">{role.routeHint}</span>
                   </div>
 
-                  <div className="border-t border-gray-100 pt-4">
-                    <h3 className="text-base font-bold text-[#14264B]">{role.headline}</h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-[#64728A]">{role.summary}</p>
+                  <div className="relative my-6 flex items-center justify-center py-2">
+                    <div
+                      className="absolute size-28 rounded-full bg-[#DCE8FA]/70 blur-xl"
+                      aria-hidden="true"
+                    />
+                    <div className="relative z-10 flex w-full justify-center">
+                      <RoleVisual roleId={role.id} />
+                    </div>
                   </div>
-                </motion.article>
+                </div>
+
+                <div className="border-t border-gray-100 pt-4">
+                  <h3 className="text-base font-bold text-[#14264B]">{role.headline}</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#64728A]">{role.summary}</p>
+                </div>
+              </motion.article>
             ))}
           </div>
         </div>
