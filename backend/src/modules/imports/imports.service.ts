@@ -102,7 +102,10 @@ function extraKey(header: string): string {
 interface Candidate {
   row: number;
   values: string[];
+  /** For a new lead: the row's name, or its phone / email when the row has none. */
   name: string;
+  /** True only when the row itself gave a name (never the phone / email stand-in). */
+  hasName: boolean;
   phone: string | null;
   email: string | null;
   city: string | null;
@@ -188,6 +191,7 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
       row,
       values,
       name: (rawName !== '' ? rawName : (phone ?? email ?? 'Unnamed lead')).slice(0, 120),
+      hasName: rawName !== '',
       phone,
       email,
       city: cell(values, cols.city).slice(0, 100) || null,
@@ -287,8 +291,14 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
     }
 
     for (const { c, leadId, extra } of toUpdate) {
-      const set: Record<string, unknown> = { name: c.name };
-      const fields = ['name'];
+      // An existing lead keeps its name unless the row brings a real one: never replace it with
+      // the phone or email stand-in a nameless row gets.
+      const set: Record<string, unknown> = {};
+      const fields: string[] = [];
+      if (c.hasName) {
+        set.name = c.name;
+        fields.push('name');
+      }
       if (c.city) {
         set.city = c.city;
         fields.push('city');
@@ -305,13 +315,15 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
       }
       if (c.notes) set.lastNote = { text: notePreview(c.notes), by: uploader, at: now };
       // Phone and email are never changed by an import: they identify the lead.
-      await Lead.updateOne({ _id: leadId }, { $set: set });
-      activities.push({
-        leadId,
-        actorId: uploader,
-        type: 'edited',
-        payload: { fields, importId: imp._id },
-      });
+      if (Object.keys(set).length > 0) await Lead.updateOne({ _id: leadId }, { $set: set });
+      if (fields.length > 0) {
+        activities.push({
+          leadId,
+          actorId: uploader,
+          type: 'edited',
+          payload: { fields, importId: imp._id },
+        });
+      }
       if (c.notes)
         activities.push({ leadId, actorId: uploader, type: 'note', payload: { note: c.notes } });
     }

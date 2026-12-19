@@ -91,6 +91,15 @@ const me = (token: string) =>
 const sessionCount = (userId: Types.ObjectId) =>
   withoutTenantScope('test: count sessions', () => Session.countDocuments({ userId }));
 
+/** Moves the user's just-rotated tokens out of the grace window, as if 30 s had passed. */
+const expireGrace = (userId: Types.ObjectId) =>
+  withoutTenantScope('test: expire refresh grace', () =>
+    Session.updateMany(
+      { userId },
+      { $set: { 'graceTokens.$[].until': new Date(Date.now() - 1_000) } },
+    ),
+  );
+
 beforeAll(async () => {
   await startMemoryMongo();
   const [a, b] = await Tenant.create([
@@ -303,6 +312,7 @@ describe('refresh and logout', () => {
     const deviceB = await loginOk('reuse@a.example');
     const rotated = refreshCookie(await refresh(deviceA.cookie));
     expect(await sessionCount(user._id)).toBe(2);
+    await expireGrace(user._id); // outside the window a replay is theft, not a second tab
 
     const replay = await refresh(deviceA.cookie); // stolen old token
     expect(replay.status).toBe(401);
@@ -310,6 +320,79 @@ describe('refresh and logout', () => {
     expect(await sessionCount(user._id)).toBe(0);
     expect((await refresh(rotated)).status).toBe(401);
     expect((await refresh(deviceB.cookie)).status).toBe(401);
+  });
+
+  it('two tabs refreshing at once with the same cookie both succeed (A1)', async () => {
+    const user = await makeUser(tenantA, 'twotabs@a.example');
+    const { cookie } = await loginOk('twotabs@a.example');
+    const [tabA, tabB] = await Promise.all([refresh(cookie), refresh(cookie)]);
+    expect([tabA.status, tabB.status]).toEqual([200, 200]);
+    expect(refreshCookie(tabA)).not.toBe(refreshCookie(tabB));
+    expect(await sessionCount(user._id)).toBe(1);
+    // Whichever Set-Cookie the browser kept last, the next refresh works.
+    expect((await refresh(refreshCookie(tabA))).status).toBe(200);
+    expect((await refresh(refreshCookie(tabB))).status).toBe(200);
+    expect(await sessionCount(user._id)).toBe(1);
+  });
+
+  it('a refresh whose response was lost can be retried with the old cookie (A1)', async () => {
+    const user = await makeUser(tenantA, 'lostresponse@a.example');
+    const other = await loginOk('lostresponse@a.example');
+    const { cookie } = await loginOk('lostresponse@a.example');
+    expect((await refresh(cookie)).status).toBe(200); // the server rotated; the reply was lost
+
+    const retry = await refresh(cookie);
+    expect(retry.status).toBe(200);
+    expect((await me(dataOf<{ accessToken: string }>(retry).accessToken)).status).toBe(200);
+    const next = await refresh(refreshCookie(retry));
+    expect(next.status).toBe(200);
+    // Nothing was revoked: both devices are still signed in.
+    expect(await sessionCount(user._id)).toBe(2);
+    expect((await refresh(other.cookie)).status).toBe(200);
+  });
+
+  it('a stale copy still trips reuse detection once its grace has passed (A1)', async () => {
+    const user = await makeUser(tenantA, 'stalecopy@a.example');
+    const { cookie: stolen } = await loginOk('stalecopy@a.example');
+    const legit = refreshCookie(await refresh(stolen));
+    const later = refreshCookie(await refresh(legit));
+    await expireGrace(user._id);
+
+    expect((await refresh(stolen)).status).toBe(401);
+    expect(await sessionCount(user._id)).toBe(0);
+    expect((await refresh(later)).status).toBe(401);
+  });
+
+  it('the grace window never revives a revoked session (A1)', async () => {
+    const user = await makeUser(tenantA, 'revokedgrace@a.example');
+    const keep = await loginOk('revokedgrace@a.example');
+    const gone = await loginOk('revokedgrace@a.example');
+    const rotated = refreshCookie(await refresh(gone.cookie));
+    const list = await request(app)
+      .get('/api/v1/auth/sessions')
+      .set('Authorization', `Bearer ${keep.token}`);
+    const target = dataOf<{ id: string; current: boolean }[]>(list).find((s) => !s.current);
+    const del = await request(app)
+      .delete(`/api/v1/auth/sessions/${target?.id ?? ''}`)
+      .set('Authorization', `Bearer ${keep.token}`);
+    expect(del.status).toBe(200);
+
+    // Within the window, both the old and the new cookie of the revoked session are refused,
+    // and refusing them revokes nothing else.
+    expect((await refresh(gone.cookie)).status).toBe(401);
+    expect((await refresh(rotated)).status).toBe(401);
+    expect(await sessionCount(user._id)).toBe(1);
+    expect((await refresh(keep.cookie)).status).toBe(200);
+  });
+
+  it('logout with a just-rotated cookie still ends the session (A1)', async () => {
+    const user = await makeUser(tenantA, 'lagginglogout@a.example');
+    const { cookie } = await loginOk('lagginglogout@a.example');
+    const current = refreshCookie(await refresh(cookie));
+    const res = await request(app).post('/api/v1/auth/logout').set('Cookie', cookie);
+    expect(res.status).toBe(200);
+    expect(await sessionCount(user._id)).toBe(0);
+    expect((await refresh(current)).status).toBe(401);
   });
 
   it('refresh without a cookie or with garbage is REFRESH_TOKEN_INVALID', async () => {

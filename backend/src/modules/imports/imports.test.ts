@@ -280,6 +280,74 @@ describe('import processing', () => {
     });
   });
 
+  it("keeps an existing lead's name when an updating row has no name (A2)", async () => {
+    const tenant = await makeTenant(`Names ${String(++counter)}`);
+    const admin = await makeMember(tenant, `admin${String(counter)}@names.example`, 'admin');
+    const [byPhone, byEmail, renamed] = await inTenant(tenant, () =>
+      Promise.all([
+        Lead.create({ name: 'Meera Iyer', phoneE164: '+919850000001', city: 'Pune' }),
+        Lead.create({ name: 'Rohan Das', email: 'rohan@names.example' }),
+        Lead.create({ name: 'Old Name', phoneE164: '+919850000003' }),
+      ]),
+    );
+    const nameOf = async (id: unknown) => (await inTenant(tenant, () => Lead.findById(id)))?.name;
+
+    // No Name column at all: matched by phone, the city still updates, the name stays.
+    const noColumn = await runImport(admin, 'Phone,City\n98500 00001,Goa', {
+      duplicatePolicy: 'update',
+    });
+    expect(noColumn.counts).toMatchObject({ updated: 1, created: 0 });
+    const meera = await inTenant(tenant, () => Lead.findById(byPhone._id));
+    expect(meera).toMatchObject({ name: 'Meera Iyer', city: 'Goa' });
+
+    // A Name column with a blank cell: matched by email, the name stays.
+    const blank = await runImport(admin, 'Name,Email\n  ,ROHAN@names.example', {
+      duplicatePolicy: 'update',
+    });
+    expect(blank.counts).toMatchObject({ updated: 1, created: 0 });
+    expect(await nameOf(byEmail._id)).toBe('Rohan Das');
+    // Nothing changed, so the history gets no empty "edited" entry.
+    const edits = await inTenant(tenant, () =>
+      Activity.countDocuments({ leadId: byEmail._id, type: 'edited' }),
+    );
+    expect(edits).toBe(0);
+
+    // A real name still replaces the old one (unchanged behaviour).
+    const named = await runImport(admin, 'Name,Phone\nAnita Rao,98500 00003', {
+      duplicatePolicy: 'update',
+    });
+    expect(named.counts).toMatchObject({ updated: 1 });
+    expect(await nameOf(renamed._id)).toBe('Anita Rao');
+    const edited = await inTenant(tenant, () =>
+      Activity.findOne({ leadId: renamed._id, type: 'edited' }),
+    );
+    expect(edited?.payload).toMatchObject({ fields: ['name'] });
+
+    // Skip policy: still a duplicate, nothing touched.
+    const skipped = await runImport(admin, 'Phone\n98500 00001', { duplicatePolicy: 'skip' });
+    expect(skipped.counts).toMatchObject({ duplicates: 1, updated: 0, created: 0 });
+    expect(await nameOf(byPhone._id)).toBe('Meera Iyer');
+  });
+
+  it('names a new nameless lead after its phone or email, and matches only its own business', async () => {
+    const tenant = await makeTenant(`Nameless ${String(++counter)}`);
+    const other = await makeTenant(`Nameless other ${String(counter)}`);
+    const admin = await makeMember(tenant, `admin${String(counter)}@nameless.example`, 'admin');
+    // The same phone in another business is not a duplicate here.
+    await inTenant(other, () => Lead.create({ name: 'Elsewhere', phoneE164: '+919860000001' }));
+
+    const imp = await runImport(admin, 'Name,Phone,Email\n,98600 00001,\n,,new@nameless.example', {
+      duplicatePolicy: 'update',
+    });
+    expect(imp.counts).toMatchObject({ created: 2, updated: 0, duplicates: 0 });
+    const names = await inTenant(tenant, () =>
+      Lead.find({ importId: imp.id }).sort({ _id: 1 }).select('name'),
+    );
+    expect(names.map((l) => l.name)).toEqual(['+919860000001', 'new@nameless.example']);
+    const untouched = await inTenant(other, () => Lead.findOne({ phoneE164: '+919860000001' }));
+    expect(untouched?.name).toBe('Elsewhere');
+  });
+
   it('distributes round-robin on "auto", leaving leads unassigned + admins notified when nobody is free', async () => {
     const tenant = await makeTenant(`Auto ${String(++counter)}`);
     const admin = await makeMember(tenant, `admin${String(counter)}@auto.example`, 'admin');

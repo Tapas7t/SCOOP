@@ -18,7 +18,13 @@ import { type AuthDeps, LOCKOUT_MS, MAX_FAILED_LOGINS } from './auth.config.js';
 import { Invite, INVITE_TTL_HOURS } from './invite.model.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { PASSWORD_RESET_TTL_MINUTES, PasswordReset } from './passwordReset.model.js';
-import { MAX_PREVIOUS_TOKEN_HASHES, Session } from './session.model.js';
+import {
+  MAX_GRACE_TOKENS,
+  MAX_PREVIOUS_TOKEN_HASHES,
+  REFRESH_GRACE_MS,
+  Session,
+  type SessionDocument,
+} from './session.model.js';
 import { generateToken, hashToken, signTenantAccessToken } from './tokens.js';
 
 export interface RequestMeta {
@@ -155,6 +161,45 @@ export function createAuthService({ config, mailer }: AuthDeps) {
   }
 
   /**
+   * A token rotated away less than REFRESH_GRACE_MS ago: rotate its session once more and hand
+   * out a fresh token, rather than treating it as theft. Only the session's lineage moves on, so
+   * a stale branch (a real thief's copy) still trips reuse detection once its grace has passed.
+   * Compare-and-set on the current hash; 'busy' when other refreshes keep winning the race.
+   * null when the token is not in any live grace list.
+   */
+  async function rotateWithinGrace(
+    presentedHash: string,
+    now: Date,
+    rotation: (presented: string) => Record<string, unknown>,
+  ): Promise<SessionDocument | null | 'busy'> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const current = await withoutTenantScope('refresh: find session by a token in grace', () =>
+        Session.findOne({
+          graceTokens: { $elemMatch: { hash: presentedHash, until: { $gt: now } } },
+          expiresAt: { $gt: now },
+        }).select('+refreshTokenHash'),
+      );
+      if (!current) return null;
+      const currentHash = current.refreshTokenHash;
+      const rotated = await withoutTenantScope('refresh: rotate session within grace', () =>
+        Session.findOneAndUpdate(
+          { _id: current._id, refreshTokenHash: currentHash, expiresAt: { $gt: now } },
+          rotation(currentHash),
+          { returnDocument: 'after' },
+        ),
+      );
+      if (rotated) {
+        logger.info('Refresh token reused within the grace window; session rotated again', {
+          userId: rotated.userId.toString(),
+          tenantId: rotated.tenantId.toString(),
+        });
+        return rotated;
+      }
+    }
+    return 'busy';
+  }
+
+  /**
    * AUTH-2 / AUTH-11: log in with an email or a phone number. A phone without a +code is read
    * as Indian (+91); others type their +code. One generic error whichever part is wrong.
    */
@@ -201,32 +246,51 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     return { ...tokens, user };
   }
 
-  /** Rotates the refresh token. Replaying a rotated token revokes all the user's sessions. */
+  /**
+   * Rotates the refresh token. Replaying a rotated token revokes all the user's sessions, except
+   * within REFRESH_GRACE_MS of its rotation: then it's a second tab or a retried request whose
+   * response was lost, and the session is rotated again instead (see rotateWithinGrace).
+   */
   async function refresh(refreshToken: string | undefined, meta: RequestMeta) {
     if (!refreshToken) throw refreshInvalid();
     const oldHash = hashToken(refreshToken);
     const nextToken = generateToken();
     const now = new Date();
 
-    // Atomic: of two concurrent requests with the same token, exactly one wins.
-    const session = await withoutTenantScope('refresh: rotate session by token hash', () =>
-      Session.findOneAndUpdate(
-        { refreshTokenHash: oldHash, expiresAt: { $gt: now } },
-        {
-          $set: {
-            refreshTokenHash: hashToken(nextToken),
-            lastUsedAt: now,
-            expiresAt: new Date(now.getTime() + config.refreshTokenTtlMs),
-            ip: meta.ip,
-            userAgent: meta.userAgent,
-          },
-          $push: {
-            previousTokenHashes: { $each: [oldHash], $slice: -MAX_PREVIOUS_TOKEN_HASHES },
-          },
+    /** Makes nextToken current; `presented` joins the rotated hashes, briefly in grace. */
+    const rotation = (presented: string) => ({
+      $set: {
+        refreshTokenHash: hashToken(nextToken),
+        lastUsedAt: now,
+        expiresAt: new Date(now.getTime() + config.refreshTokenTtlMs),
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      },
+      $push: {
+        previousTokenHashes: { $each: [presented], $slice: -MAX_PREVIOUS_TOKEN_HASHES },
+        graceTokens: {
+          $each: [{ hash: presented, until: new Date(now.getTime() + REFRESH_GRACE_MS) }],
+          $slice: -MAX_GRACE_TOKENS,
         },
-        { returnDocument: 'after' },
-      ),
+      },
+    });
+
+    // Atomic: of two concurrent requests with the same token, exactly one wins.
+    let session: SessionDocument | null = await withoutTenantScope(
+      'refresh: rotate session by token hash',
+      () =>
+        Session.findOneAndUpdate(
+          { refreshTokenHash: oldHash, expiresAt: { $gt: now } },
+          rotation(oldHash),
+          { returnDocument: 'after' },
+        ),
     );
+
+    if (!session) {
+      const grace = await rotateWithinGrace(oldHash, now, rotation);
+      if (grace === 'busy') throw refreshInvalid();
+      session = grace;
+    }
 
     if (!session) {
       const reused = await withoutTenantScope('refresh: check for token reuse', () =>
@@ -263,8 +327,15 @@ export function createAuthService({ config, mailer }: AuthDeps) {
 
   async function logout(refreshToken: string | undefined): Promise<void> {
     if (!refreshToken) return;
+    const hash = hashToken(refreshToken);
+    // A cookie that is a few seconds behind (just rotated by another tab) still logs out.
     await withoutTenantScope('logout: delete session by token hash', () =>
-      Session.deleteOne({ refreshTokenHash: hashToken(refreshToken) }),
+      Session.deleteOne({
+        $or: [
+          { refreshTokenHash: hash },
+          { graceTokens: { $elemMatch: { hash, until: { $gt: new Date() } } } },
+        ],
+      }),
     );
   }
 
