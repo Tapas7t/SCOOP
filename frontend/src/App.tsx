@@ -5,12 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FullPageSpinner } from './components/ui/Spinner';
 import { ToastProvider } from './components/ui/Toast';
 import { AuthProvider } from './features/auth/AuthProvider';
-import {
-  HomeRedirect,
-  RedirectIfAuthenticated,
-  RequireAuth,
-  RequireRole,
-} from './features/auth/guards';
+import { RedirectIfAuthenticated, RequireAuth, RequireRole } from './features/auth/guards';
 import { LoginPage } from './features/auth/pages/LoginPage';
 import { PlatformLoginPage } from './features/platform/pages/PlatformLoginPage';
 import { PlatformAuthProvider } from './features/platform/PlatformAuthProvider';
@@ -19,6 +14,9 @@ import { toApiError } from './lib/api/errors';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 // Each area loads on demand: someone on the login page doesn't download the platform screens.
+const LandingPage = lazy(() =>
+  import('./features/landing/LandingPage').then((m) => ({ default: m.LandingPage })),
+);
 const AcceptInvitePage = lazy(() =>
   import('./features/auth/pages/AcceptInvitePage').then((m) => ({ default: m.AcceptInvitePage })),
 );
@@ -114,7 +112,7 @@ export function AppRoutes() {
   return (
     <Suspense fallback={<FullPageSpinner />}>
       <Routes>
-        <Route path="/" element={<HomeRedirect />} />
+        <Route path="/" element={<LandingPage />} />
 
         {/* Signed-out screens (paths match the links the backend emails) */}
         <Route path="/login" element={<LoginPage />} />

@@ -1,0 +1,148 @@
+/* Scoped styles for the Scoop Reference-Matched Editorial Landing Page (.scoop-editorial). */
+
+.scoop-editorial {
+  background-color: #f5f5f0;
+  color: #18243a;
+  font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  min-height: 100svh;
+  overflow-x: clip;
+  position: relative;
+}
+
+/* Fine SVG fractal-noise texture overlay */
+.scoop-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  pointer-events: none;
+}
+
+/* Textured light-blue gradient frame (matching reference images 3, 5, 6, 7) */
+.scoop-pastel-frame {
+  background:
+    radial-gradient(circle at 18% 20%, rgb(255 255 255 / 0.72), transparent 52%),
+    radial-gradient(circle at 85% 78%, rgb(34 64 174 / 0.14), transparent 55%),
+    linear-gradient(135deg, #dce8fa 0%, #c8dafb 52%, #afc9ff 100%);
+  position: relative;
+}
+
+.scoop-pastel-frame::after {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.95' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)' opacity='0.09'/%3E%3C/svg%3E");
+  content: '';
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+/* Chamfered corner-cut button matching reference CTAs */
+.scoop-chamfer {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+}
+
+/* Chamfered top-right role card matching reference Image 4 */
+.scoop-role-card {
+  clip-path: polygon(0 0,
+      calc(54% - 14px) 0,
+      54% 14px,
+      100% 14px,
+      100% 100%,
+      0 100%);
+}
+
+/* Top navbar transitions into a clean off-white pill on scroll */
+.scoop-nav-shell {
+  transition:
+    max-width 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 240ms ease,
+    border-color 240ms ease,
+    box-shadow 240ms ease;
+}
+
+.scoop-nav[data-scrolled='true'] .scoop-nav-shell {
+  background-color: rgb(255 255 255 / 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-color: rgb(20 38 75 / 0.12);
+  box-shadow: 0 12px 28px -14px rgb(20 38 75 / 0.14);
+  max-width: 60rem;
+}
+
+.scoop-lift {
+  transition:
+    transform 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 180ms ease,
+    border-color 180ms ease;
+}
+
+.scoop-lift:hover {
+  transform: translateY(-2px);
+}
+
+.scoop-lift:active {
+  transform: scale(0.98);
+}
+
+/* Scoop blue lighting effect on the oversized footer wordmark */
+@keyframes scoop-wordmark-sheen {
+  0% {
+    background-position: 140% 50%;
+  }
+
+  100% {
+    background-position: -40% 50%;
+  }
+}
+
+.scoop-wordmark-wrap {
+  mask-image: linear-gradient(to bottom, #000 30%, rgb(0 0 0 / 0.35) 75%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom,
+      #000 30%,
+      rgb(0 0 0 / 0.35) 75%,
+      transparent 100%);
+  position: relative;
+}
+
+.scoop-wordmark-glow {
+  background: radial-gradient(ellipse 50% 60% at var(--scoop-lx, 50%) var(--scoop-ly, 50%),
+      rgb(34 64 174 / 0.14) 0%,
+      rgb(175 201 255 / 0.16) 45%,
+      transparent 75%);
+  pointer-events: none;
+}
+
+.scoop-wordmark-lit {
+  background-image:
+    radial-gradient(240px circle at var(--scoop-lx, 50%) var(--scoop-ly, 50%),
+      rgb(58 95 214 / 0.95) 0%,
+      rgb(34 64 174 / 0.55) 45%,
+      transparent 75%),
+    linear-gradient(110deg,
+      #14264b 24%,
+      #2240ae 46%,
+      #5e7fe6 50%,
+      #2240ae 54%,
+      #14264b 76%);
+  background-size:
+    100% 100%,
+    240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: scoop-wordmark-sheen 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .scoop-nav-shell,
+  .scoop-lift {
+    transition: none;
+  }
+
+  .scoop-lift:hover,
+  .scoop-lift:active {
+    transform: none;
+  }
+
+  .scoop-wordmark-lit {
+    animation: none;
+    background-position: 50% 50%;
+  }
+}
