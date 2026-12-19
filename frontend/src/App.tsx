@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ScrollToTop } from './components/ScrollToTop';
 import { FullPageSpinner } from './components/ui/Spinner';
 import { ToastProvider } from './components/ui/Toast';
 import { AuthProvider } from './features/auth/AuthProvider';
@@ -16,6 +17,15 @@ import { NotFoundPage } from './pages/NotFoundPage';
 // Each area loads on demand: someone on the login page doesn't download the platform screens.
 const LandingPage = lazy(() =>
   import('./features/landing/LandingPage').then((m) => ({ default: m.LandingPage })),
+);
+const TermsOfServicePage = lazy(() =>
+  import('./features/legal/TermsOfServicePage').then((m) => ({ default: m.TermsOfServicePage })),
+);
+const RefundPolicyPage = lazy(() =>
+  import('./features/legal/RefundPolicyPage').then((m) => ({ default: m.RefundPolicyPage })),
+);
+const CookiePolicyPage = lazy(() =>
+  import('./features/legal/CookiePolicyPage').then((m) => ({ default: m.CookiePolicyPage })),
 );
 const AcceptInvitePage = lazy(() =>
   import('./features/auth/pages/AcceptInvitePage').then((m) => ({ default: m.AcceptInvitePage })),
@@ -113,6 +123,9 @@ export function AppRoutes() {
     <Suspense fallback={<FullPageSpinner />}>
       <Routes>
         <Route path="/" element={<LandingPage />} />
+        <Route path="/terms" element={<TermsOfServicePage />} />
+        <Route path="/refund-policy" element={<RefundPolicyPage />} />
+        <Route path="/cookie-policy" element={<CookiePolicyPage />} />
 
         {/* Signed-out screens (paths match the links the backend emails) */}
         <Route path="/login" element={<LoginPage />} />
@@ -179,6 +192,7 @@ export default function App() {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
+          <ScrollToTop />
           <AuthProvider>
             <PlatformAuthProvider>
               <ToastProvider>

@@ -6,6 +6,8 @@ import { Logo } from '../../components/Logo';
 import { FullPageSpinner } from '../../components/ui/Spinner';
 import { useAuth } from '../auth/authContext';
 import { homePathFor } from '../auth/types';
+import { CookieConsentBanner } from '../legal/CookieConsentBanner';
+import { openCookiePreferences } from '../legal/cookieConsent';
 import { EditorialQuestion } from './EditorialQuestion';
 import { FaqSection } from './FaqSection';
 import { LandingNavbar } from './LandingNavbar';
@@ -391,11 +393,31 @@ export function LandingPage() {
           </div>
 
           <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-6 text-[11px] text-[#64728A]">
-            <span>Scoop Lead Management</span>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <span className="font-bold text-[#14264B]">Scoop Lead Management</span>
+              <Link to="/terms" className="hover:text-[#14264B]">
+                Terms of Service
+              </Link>
+              <Link to="/refund-policy" className="hover:text-[#14264B]">
+                Refund Policy
+              </Link>
+              <Link to="/cookie-policy" className="hover:text-[#14264B]">
+                Cookie Policy
+              </Link>
+              <button
+                type="button"
+                onClick={openCookiePreferences}
+                className="font-medium text-[#2240AE] hover:text-[#14264B]"
+              >
+                Cookie preferences
+              </button>
+            </div>
             <span>© {new Date().getFullYear()} Scoop</span>
           </div>
         </div>
       </footer>
+
+      <CookieConsentBanner />
     </div>
   );
 }
