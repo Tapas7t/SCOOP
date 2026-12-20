@@ -70,7 +70,13 @@ describe('ReportsPage', () => {
     expect(screen.getByText(/GET \/reports\/trends/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Agent Performance' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Lead Source Performance' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'First-Contact & SLA' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'First-Contact & Live Queue' })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Live operational status \(right now, all open leads\)/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Historical first-contact speed \(December 2026\)/i),
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Lost Reasons' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Website' })).toHaveAttribute(
       'href',
@@ -100,11 +106,21 @@ describe('ReportsPage', () => {
             ],
           });
         }
+        if (call.url === '/reports/export.csv') {
+          return {
+            status: 200,
+            headers: {
+              'content-disposition': 'attachment; filename="scoop-report-periods-2026.csv"',
+            },
+            data: '\uFEFFPeriod,Leads\r\n2026,42\r\n',
+          };
+        }
         return ok({});
       },
     });
 
     await screen.findByRole('heading', { name: 'Reports' });
+    await user.selectOptions(await screen.findByLabelText('Filter by agent'), 'a1');
     await user.click(screen.getByRole('button', { name: 'Yearly' }));
 
     await waitFor(() => {
@@ -112,7 +128,7 @@ describe('ReportsPage', () => {
         expect.objectContaining({
           method: 'GET',
           url: '/reports/summary',
-          params: { from: '2026-01-01', to: '2026-12-31' },
+          params: { from: '2026-01-01', to: '2026-12-31', agentId: 'a1' },
         }),
       );
     });
@@ -124,8 +140,25 @@ describe('ReportsPage', () => {
       screen.getByRole('table', { name: 'Lead volume and outcomes by period' }),
     ).toBeInTheDocument();
 
-    // Export CSV
+    // Select Periods CSV and export via GET /reports/export.csv
+    await user.selectOptions(screen.getByLabelText('CSV report type'), 'periods');
     await user.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+    await waitFor(() => {
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: 'GET',
+          url: '/reports/export.csv',
+          params: {
+            report: 'periods',
+            granularity: 'year',
+            from: '2026',
+            to: '2026',
+            agentId: 'a1',
+          },
+        }),
+      );
+    });
     expect(createObjectUrl).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
 

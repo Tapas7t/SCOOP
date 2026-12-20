@@ -200,7 +200,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                   </th>
                   <th scope="col" className={`${TH} text-right`}>
                     <SortButton
-                      label="Overdue"
+                      label="Overdue now"
                       active={sortKey === 'overdue'}
                       dir={sortDir}
                       onClick={() => {
@@ -393,10 +393,12 @@ export function SourcePerformancePanel({
 export function SlaAndLostPanel({
   data,
   range,
+  periodLabel,
   agentId,
 }: {
   data: ReportSummary;
   range: Range;
+  periodLabel: string;
   agentId?: string;
 }) {
   const timedAgents = data.agents
@@ -412,57 +414,67 @@ export function SlaAndLostPanel({
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <Panel
-        title="First-Contact & SLA"
-        description="Median first-contact response time for leads created in the period, plus live SLA flags right now."
+        title="First-Contact & Live Queue"
+        description="Historical period first-contact speed is separated below from live operational queue flags."
       >
         <div className="space-y-5">
-          <div className="grid grid-cols-3 gap-3">
-            <Link
-              to="/admin/leads?flags=overdue"
-              className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5 hover:border-brand-200"
-            >
-              <p className="text-xs text-gray-500">Overdue now</p>
-              <p className="mt-1 text-xl font-bold text-status-lost-text tabular-nums">
-                {num(data.attention.overdue)}
-              </p>
-            </Link>
-            <Link
-              to="/admin/leads?flags=stale"
-              className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5 hover:border-brand-200"
-            >
-              <p className="text-xs text-gray-500">Stale now</p>
-              <p className="mt-1 text-xl font-bold text-accent-700 tabular-nums">
-                {num(data.attention.stale)}
-              </p>
-            </Link>
-            <Link
-              to="/admin/leads?agent=unassigned"
-              className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5 hover:border-brand-200"
-            >
-              <p className="text-xs text-gray-500">Needs agent</p>
-              <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">
-                {num(data.attention.needsAssignment)}
-              </p>
-            </Link>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
+              Live operational status (right now, all open leads)
+            </p>
+            <div className="grid grid-cols-3 gap-3">
+              <Link
+                to="/admin/leads?flags=overdue"
+                className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5 hover:border-brand-200"
+              >
+                <p className="text-xs text-gray-500">Overdue now</p>
+                <p className="mt-1 text-xl font-bold text-status-lost-text tabular-nums">
+                  {num(data.attention.overdue)}
+                </p>
+              </Link>
+              <Link
+                to="/admin/leads?flags=stale"
+                className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5 hover:border-brand-200"
+              >
+                <p className="text-xs text-gray-500">Stale now</p>
+                <p className="mt-1 text-xl font-bold text-accent-700 tabular-nums">
+                  {num(data.attention.stale)}
+                </p>
+              </Link>
+              <Link
+                to="/admin/leads?agent=unassigned"
+                className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5 hover:border-brand-200"
+              >
+                <p className="text-xs text-gray-500">Needs agent</p>
+                <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">
+                  {num(data.attention.needsAssignment)}
+                </p>
+              </Link>
+            </div>
           </div>
 
-          {timedAgents.length === 0 ? (
-            <p className="text-sm text-gray-500">No agent first-contact metrics recorded yet.</p>
-          ) : (
-            <ul className="divide-y divide-gray-100" aria-label="Median first contact by agent">
-              {timedAgents.map((a) => (
-                <li
-                  key={a.agentId ?? a.name}
-                  className="flex items-center justify-between py-2 text-sm"
-                >
-                  <span className="font-medium text-gray-800">{a.name}</span>
-                  <span className="font-semibold text-gray-900 tabular-nums">
-                    {formatDuration(a.medianFirstContactMs)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
+              Historical first-contact speed ({periodLabel})
+            </p>
+            {timedAgents.length === 0 ? (
+              <p className="text-sm text-gray-500">No agent first-contact metrics recorded yet.</p>
+            ) : (
+              <ul className="divide-y divide-gray-100" aria-label="Median first contact by agent">
+                {timedAgents.map((a) => (
+                  <li
+                    key={a.agentId ?? a.name}
+                    className="flex items-center justify-between py-2 text-sm"
+                  >
+                    <span className="font-medium text-gray-800">{a.name}</span>
+                    <span className="font-semibold text-gray-900 tabular-nums">
+                      {formatDuration(a.medianFirstContactMs)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       </Panel>
 

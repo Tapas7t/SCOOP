@@ -23,6 +23,7 @@ export interface ReportPeriodState {
   year: number;
   month: number;
   agentId: string;
+  periodKey: string;
   range: Range;
   periodLabel: string;
 }
@@ -32,6 +33,10 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
 export function yearOptions(now = new Date()): number[] {
   const current = now.getFullYear();
   return [current, current - 1, current - 2, current - 3, current - 4];
+}
+
+export function periodKeyFor(mode: ReportMode, year: number, month: number): string {
+  return mode === 'yearly' ? String(year) : `${String(year)}-${pad2(month)}`;
 }
 
 export function rangeForPeriod(mode: ReportMode, year: number, month: number): Range {
@@ -109,6 +114,7 @@ export function useReportPeriod(now = new Date()): {
       year,
       month,
       agentId,
+      periodKey: periodKeyFor(mode, year, month),
       range: rangeForPeriod(mode, year, month),
       periodLabel: formatPeriodLabel(mode, year, month),
     },

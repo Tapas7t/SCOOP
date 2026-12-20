@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { DownloadIcon } from '../../components/icons';
 import { Button } from '../../components/ui/Button';
 import { ErrorState } from '../../components/ui/EmptyState';
@@ -5,10 +6,10 @@ import { PageHeader, Panel } from '../../components/ui/Panel';
 import { Segment, SegmentedControl } from '../../components/ui/SegmentedControl';
 import { SelectField } from '../../components/ui/SelectField';
 import { useToast } from '../../components/ui/toastContext';
+import { toApiError } from '../../lib/api/errors';
 import { useAuth } from '../auth/authContext';
-import { useDealValue } from '../auth/useDealValue';
 import { PipelinePanel, ReportSkeleton, SummaryStrip } from '../dashboard/ReportParts';
-import { downloadReportCsv, useReportSummary, useReportTrends } from './api';
+import { downloadReportCsv, type ReportExportKind, useReportSummary, useReportTrends } from './api';
 import {
   AgentPerformancePanel,
   SlaAndLostPanel,
@@ -20,36 +21,40 @@ import { TrendChartPanel } from './TrendChartPanel';
 export function ReportsPage() {
   const { state: authState } = useAuth();
   const currency = authState.status === 'authenticated' ? authState.user.tenant.currency : 'INR';
-  const dealValue = useDealValue();
   const toast = useToast();
 
   const { state: period, setMode, setYear, setMonth, setAgentId } = useReportPeriod();
+  const [exportKind, setExportKind] = useState<ReportExportKind>('agents');
+  const [exporting, setExporting] = useState(false);
+
   const summary = useReportSummary(period.range, period.agentId || undefined);
   const trends = useReportTrends(period.mode, period.range, period.agentId || undefined);
   const data = summary.data;
 
   const years = yearOptions();
 
-  const handleExport = () => {
-    if (!data) return;
+  const handleExport = async () => {
+    if (!data || exporting) return;
+    setExporting(true);
     try {
-      downloadReportCsv(data, {
+      await downloadReportCsv({
+        report: exportKind,
         mode: period.mode,
-        periodLabel: period.periodLabel,
-        currency,
-        showDealValue: dealValue.enabled,
-        trends: trends.data?.buckets,
+        periodKey: period.periodKey,
+        agentId: period.agentId || undefined,
       });
       toast({
         title: 'Report exported',
         body: `${period.periodLabel} CSV download started.`,
       });
-    } catch {
+    } catch (error) {
       toast({
         title: 'Export failed',
-        body: 'Could not generate the report CSV.',
+        body: toApiError(error).message,
         tone: 'warning',
       });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -134,13 +139,28 @@ export function ReportsPage() {
               </SelectField>
             )}
 
+            <SelectField
+              label="CSV report type"
+              hideLabel
+              value={exportKind}
+              onChange={(e) => {
+                setExportKind(e.target.value as ReportExportKind);
+              }}
+              className="w-36"
+            >
+              <option value="agents">Agents CSV</option>
+              <option value="sources">Sources CSV</option>
+              <option value="lostReasons">Lost reasons CSV</option>
+              <option value="periods">Periods CSV</option>
+            </SelectField>
+
             <Button
               variant="secondary"
-              disabled={!data || summary.isFetching}
-              onClick={handleExport}
+              disabled={!data || summary.isFetching || exporting}
+              onClick={() => void handleExport()}
             >
               <DownloadIcon className="size-4" />
-              Export CSV
+              {exporting ? 'Exporting…' : 'Export CSV'}
             </Button>
           </div>
         }
@@ -186,7 +206,12 @@ export function ReportsPage() {
             agentId={period.agentId || undefined}
           />
 
-          <SlaAndLostPanel data={data} range={period.range} agentId={period.agentId || undefined} />
+          <SlaAndLostPanel
+            data={data}
+            range={period.range}
+            periodLabel={period.periodLabel}
+            agentId={period.agentId || undefined}
+          />
         </div>
       )}
     </section>
