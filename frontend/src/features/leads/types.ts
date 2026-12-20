@@ -68,6 +68,9 @@ export interface LeadQuery {
   source?: string;
   lostReason?: string;
   assignedTo?: string;
+  /** Owner at the first contact / when it closed: an agent id or "unassigned". */
+  firstContactOwner?: string;
+  closedOwner?: string;
   flags?: string;
   search?: string;
   followUpDueBefore?: string;

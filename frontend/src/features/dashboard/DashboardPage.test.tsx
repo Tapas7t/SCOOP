@@ -151,14 +151,16 @@ describe('DashboardPage', () => {
     expect(href('Won: 4 leads. Show them')).toBe(leads({ status: 'won' }));
     expect(href('Qualified now: 5. Show them')).toBe(leads({ status: 'qualified' }));
 
-    // Agents table: every number, per agent (and the unassigned pool)
+    // Agents table: every number, per agent (and the unassigned pool), each by its own
+    // attribution: assigned by current owner, contacted by the owner at the first contact,
+    // Won / Lost by the owner when the lead closed (same as the numbers after a reassignment).
     const agents = screen.getByRole('table', { name: 'Agents' });
     expect(href('Priya Nair: 15 assigned', agents)).toBe(leads({ agent: 'a1' }));
     expect(href('Priya Nair: 12 contacted', agents)).toBe(
-      leads({ agent: 'a1', reached: 'contacted' }),
+      leads({ contactOwner: 'a1', reached: 'contacted' }),
     );
-    expect(href('Priya Nair: 3 won', agents)).toBe(closed({ agent: 'a1', status: 'won' }));
-    expect(href('Priya Nair: 2 lost', agents)).toBe(closed({ agent: 'a1', status: 'lost' }));
+    expect(href('Priya Nair: 3 won', agents)).toBe(closed({ closedOwner: 'a1', status: 'won' }));
+    expect(href('Priya Nair: 2 lost', agents)).toBe(closed({ closedOwner: 'a1', status: 'lost' }));
     expect(href('Unassigned: 5 assigned', agents)).toBe(leads({ agent: 'unassigned' }));
     expect(href('Priya Nair: 2 overdue now. Show these leads', agents)).toBe(
       norm('/admin/leads?agent=a1&flags=overdue'),

@@ -164,6 +164,29 @@ describe('AdminLeadsPage', () => {
     expect(await screen.findByRole('dialog', { name: /Aarav Sharma/ })).toBeInTheDocument();
   });
 
+  it("reads a report's owner-at-contact and owner-when-closed filters", async () => {
+    const { calls } = renderPage({
+      ui: <AdminLeadsPage />,
+      path: '/admin/leads',
+      url: '/admin/leads?contactOwner=a1&closedOwner=a1&status=won&from=2026-12-01&to=2026-12-15&dateField=closedAt',
+      handler: (call) => {
+        if (call.url === '/team') return paginated([agent]);
+        return paginated([makeLead({ id: 'lead3', name: 'Meera Iyer', status: 'won' })]);
+      },
+    });
+    await screen.findByRole('table', { name: 'Leads' });
+    expect(calls.filter((c: RecordedCall) => c.url === '/leads').at(-1)?.params).toMatchObject({
+      firstContactOwner: 'a1',
+      closedOwner: 'a1',
+      status: 'won',
+    });
+    const chips = screen.getByRole('list', { name: 'Active filters' });
+    expect(
+      await within(chips).findByText('Owner at first contact: Priya Agent'),
+    ).toBeInTheDocument();
+    expect(within(chips).getByText('Owner when closed: Priya Agent')).toBeInTheDocument();
+  });
+
   it('reads every filter from the URL, shows chips and removes them', async () => {
     const { calls, user } = renderPage({
       ui: <AdminLeadsPage />,

@@ -84,7 +84,7 @@ function AgentsPanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
       ),
       contacted: (
         <Num
-          to={link({ reached: 'contacted' })}
+          to={link({ reached: 'contacted', credit: 'firstContact' })}
           value={a.contacted}
           label={`${who}: ${String(a.contacted)} contacted`}
         />
@@ -116,6 +116,11 @@ function AgentsPanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
         <span
           className="tabular-nums text-gray-700"
           aria-label={`${who}: median first contact ${formatDuration(a.medianFirstContactMs)}`}
+          title={
+            a.medianFirstContactNotMeasured
+              ? `Working hours. ${String(a.medianFirstContactNotMeasured)} older first contact${a.medianFirstContactNotMeasured === 1 ? '' : 's'} without a recorded time not included.`
+              : 'Working hours from assignment to first contact.'
+          }
         >
           {formatDuration(a.medianFirstContactMs)}
         </span>

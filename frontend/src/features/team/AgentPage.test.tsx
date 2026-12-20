@@ -82,9 +82,10 @@ describe('AgentPage', () => {
     });
     const won = within(summary).getByRole('link', { name: 'Won: 3. Show these leads' });
     const params = new URLSearchParams(won.getAttribute('href')?.split('?')[1]);
+    // Won in the range counts by whose lead it was when it closed.
     expect(Object.fromEntries(params)).toEqual({
       status: 'won',
-      agent: A1,
+      closedOwner: A1,
       from: '2026-12-01',
       to: '2026-12-15',
       dateField: 'closedAt',

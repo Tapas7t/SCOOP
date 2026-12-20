@@ -12,8 +12,10 @@ export interface AgentRow {
   won: number;
   lost: number;
   conversion: number | null;
-  /** Median ms from assignment to first call / message (leads created in the period). */
+  /** Median WORKING time from assignment to first contact, recorded at that contact. */
   medianFirstContactMs: number | null;
+  /** First contacts without a recorded response time (older leads); not in the median. */
+  medianFirstContactNotMeasured?: number;
   /** Right now: the agent's leads flagged Overdue. */
   overdue: number;
 }

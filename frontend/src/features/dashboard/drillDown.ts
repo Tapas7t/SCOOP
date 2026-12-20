@@ -8,10 +8,17 @@ export interface Range {
   to: string;
 }
 
-/** Leads-list filters a dashboard number stands for. Agent: an id or "unassigned". */
+/**
+ * Leads-list filters a dashboard number stands for. Agent: an id or "unassigned".
+ * The agent is matched the way the number credits it (backend reports/populations.ts):
+ * Won / Lost (closed) by the owner when the lead closed; a contact credit ("credit:
+ * 'firstContact'", the agent table's Contacted) by the owner at the first contact; anything
+ * else by the current owner.
+ */
 export interface Drill {
   status?: string;
   agent?: string;
+  credit?: 'firstContact';
   reached?: 'contacted' | 'qualified';
   source?: string;
   lostReason?: string;
@@ -26,7 +33,14 @@ export const NO_VALUE = '(none)';
 export function leadsHref(range: Range, drill: Drill = {}): string {
   const params = new URLSearchParams();
   if (drill.status) params.set('status', drill.status);
-  if (drill.agent) params.set('agent', drill.agent);
+  if (drill.agent) {
+    const param = drill.closed
+      ? 'closedOwner'
+      : drill.credit === 'firstContact'
+        ? 'contactOwner'
+        : 'agent';
+    params.set(param, drill.agent);
+  }
   if (drill.reached) params.set('reached', drill.reached);
   if (drill.source) params.set('source', drill.source);
   if (drill.lostReason) params.set('lostReason', drill.lostReason);

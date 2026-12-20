@@ -239,7 +239,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                       </td>
                       <td className={`${TD} text-right tabular-nums`}>
                         <Link
-                          to={link({ reached: 'contacted' })}
+                          to={link({ reached: 'contacted', credit: 'firstContact' })}
                           className="hover:text-brand-700 hover:underline"
                         >
                           {num(a.contacted)}

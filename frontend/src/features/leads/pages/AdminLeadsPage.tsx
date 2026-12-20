@@ -103,11 +103,11 @@ export function AdminLeadsPage() {
   const [exporting, setExporting] = useState(false);
   const agents = useActiveAgents();
   const assign = useAssignLeads();
-  const agentInList = agents.data?.find((a) => a.id === filters.agent);
+  // One person at a time: the current owner, or a report's owner at contact / when closed.
+  const personId = filters.agent ?? filters.contactOwner ?? filters.closedOwner;
+  const agentInList = agents.data?.find((a) => a.id === personId);
   const agentLookup = useTeamMember(
-    filters.agent && filters.agent !== 'unassigned' && agents.data && !agentInList
-      ? filters.agent
-      : null,
+    personId && personId !== 'unassigned' && agents.data && !agentInList ? personId : null,
   );
   const leads = useLeads(toLeadQuery(filters));
 
@@ -165,7 +165,7 @@ export function AdminLeadsPage() {
   };
 
   const agentName =
-    filters.agent === 'unassigned'
+    personId === 'unassigned'
       ? 'Unassigned'
       : (agentInList?.name ?? agentLookup.data?.name ?? 'Selected agent');
 
@@ -186,6 +186,18 @@ export function AdminLeadsPage() {
     });
   if (filters.agent)
     chips.push({ key: 'agent', label: `Agent: ${agentName}`, clear: { agent: null } });
+  if (filters.contactOwner)
+    chips.push({
+      key: 'contactOwner',
+      label: `Owner at first contact: ${agentName}`,
+      clear: { contactOwner: null },
+    });
+  if (filters.closedOwner)
+    chips.push({
+      key: 'closedOwner',
+      label: `Owner when closed: ${agentName}`,
+      clear: { closedOwner: null },
+    });
   if (filters.source)
     chips.push({ key: 'source', label: `Source: ${filters.source}`, clear: { source: null } });
   if (filters.lostReason)
