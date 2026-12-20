@@ -2,6 +2,7 @@ import { type ComponentType, Suspense, type SVGProps, useEffect, useRef, useStat
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { PageSkeleton } from '../components/ui/Skeleton';
 import {
+  ChartIcon,
   CloseIcon,
   HomeIcon,
   InboxIcon,
@@ -30,6 +31,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { to: '/admin', label: 'Dashboard', icon: HomeIcon, end: true },
   { to: '/admin/leads', label: 'Leads', icon: InboxIcon },
+  { to: '/admin/reports', label: 'Reports', icon: ChartIcon },
   { to: '/admin/team', label: 'Team', icon: UsersIcon },
   { to: '/admin/imports', label: 'Imports', icon: UploadIcon },
   { to: '/admin/settings', label: 'Settings', icon: SettingsIcon },

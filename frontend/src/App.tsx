@@ -75,6 +75,9 @@ const ProfilePage = lazy(() =>
 const DashboardPage = lazy(() =>
   import('./features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 );
+const ReportsPage = lazy(() =>
+  import('./features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })),
+);
 const NotificationsPage = lazy(() =>
   import('./features/notifications/NotificationsPage').then((m) => ({
     default: m.NotificationsPage,
@@ -146,6 +149,7 @@ export function AppRoutes() {
           <Route element={<RequireRole roles={['admin']} />}>
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<DashboardPage />} />
+              <Route path="reports" element={<ReportsPage />} />
               <Route path="leads" element={<AdminLeadsPage />} />
               {/* Old lead links open the drawer on the Leads page. */}
               <Route path="leads/:id" element={<AdminLeadRedirect />} />
