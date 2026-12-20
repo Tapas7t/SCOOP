@@ -91,6 +91,8 @@ export function createLeadsRouter(deps: {
         meta: { filters: { ...query }, rows: count },
         ip: requestMeta(req).ip,
       });
+      // Only now: the client never sees a complete download that wasn't audited.
+      res.end();
     },
   );
 
