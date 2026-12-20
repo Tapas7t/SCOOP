@@ -1,5 +1,6 @@
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../../components/ui/Toast';
 import { ok, renderPage } from '../../test/renderPage';
 import type { ReportSummary } from './api';
 import { ReportsPage } from './ReportsPage';
@@ -112,7 +113,9 @@ describe('ReportsPage', () => {
             headers: {
               'content-disposition': 'attachment; filename="scoop-report-periods-2026.csv"',
             },
-            data: '\uFEFFPeriod,Leads\r\n2026,42\r\n',
+            data: new Blob(['\uFEFFPeriod,Leads,Source\r\n2026,42,Café\r\n'], {
+              type: 'text/csv;charset=utf-8',
+            }),
           };
         }
         return ok({});
@@ -160,11 +163,55 @@ describe('ReportsPage', () => {
       );
     });
     expect(createObjectUrl).toHaveBeenCalledTimes(1);
+    const downloadedBlob = createObjectUrl.mock.calls[0]?.[0] as Blob;
+    expect(downloadedBlob).toBeInstanceOf(Blob);
+    expect(downloadedBlob.type).toBe('text/csv;charset=utf-8');
+    const bytes = new Uint8Array(await downloadedBlob.arrayBuffer());
+    expect(Array.from(bytes.slice(0, 4))).toEqual([0xef, 0xbb, 0xbf, 0x50]);
     expect(clickSpy).toHaveBeenCalledTimes(1);
 
     clickSpy.mockRestore();
     createObjectUrl.mockRestore();
     revokeObjectUrl.mockRestore();
+  });
+
+  it('parses Blob JSON errors on /reports/export.csv failure', async () => {
+    const { user } = renderPage({
+      ui: (
+        <ToastProvider>
+          <ReportsPage />
+        </ToastProvider>
+      ),
+      path: '/admin/reports',
+      url: '/admin/reports?mode=monthly&year=2026&month=12',
+      handler: (call) => {
+        if (call.url === '/reports/summary') return ok(sampleSummary);
+        if (call.url === '/reports/trends') return { status: 404, data: {} };
+        if (call.url === '/reports/export.csv') {
+          return {
+            status: 429,
+            data: new Blob(
+              [
+                JSON.stringify({
+                  success: false,
+                  error: {
+                    code: 'RATE_LIMIT_EXCEEDED',
+                    message: 'Too many report downloads this hour. Try again later.',
+                  },
+                }),
+              ],
+              { type: 'application/json' },
+            ),
+          };
+        }
+        return ok({});
+      },
+    });
+
+    await user.click(await screen.findByRole('button', { name: /Export CSV/i }));
+    expect(
+      await screen.findByText('Too many report downloads this hour. Try again later.'),
+    ).toBeInTheDocument();
   });
 
   it('shows error state with retry when /reports/summary fails', async () => {

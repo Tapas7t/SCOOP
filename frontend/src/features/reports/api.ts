@@ -99,15 +99,25 @@ export async function downloadReportCsv(options: {
         };
 
   try {
-    const res = await client.get<string>('/reports/export.csv', {
+    const res = await client.get<Blob>('/reports/export.csv', {
       params,
-      responseType: 'text',
+      responseType: 'blob',
     });
     const disposition = String(res.headers['content-disposition'] ?? '');
     const fileName =
       /filename="([^"]+)"/.exec(disposition)?.[1] ??
       `scoop-report-${options.report}-${options.periodKey}.csv`;
-    const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv;charset=utf-8' }));
+    const rawBlob =
+      res.data instanceof Blob
+        ? res.data
+        : new Blob([String(res.data)], { type: 'text/csv;charset=utf-8' });
+    const head = new Uint8Array(await rawBlob.slice(0, 3).arrayBuffer());
+    const hasBom = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf;
+    const csvBlob = hasBom
+      ? new Blob([rawBlob], { type: 'text/csv;charset=utf-8' })
+      : new Blob(['\uFEFF', rawBlob], { type: 'text/csv;charset=utf-8' });
+
+    const url = URL.createObjectURL(csvBlob);
     const link = document.createElement('a');
     link.href = url;
     link.download = fileName;
@@ -116,11 +126,20 @@ export async function downloadReportCsv(options: {
     link.remove();
     URL.revokeObjectURL(url);
   } catch (error) {
-    if (isAxiosError(error) && typeof error.response?.data === 'string') {
-      try {
-        error.response.data = JSON.parse(error.response.data) as unknown;
-      } catch {
-        // Not JSON: toApiError reports a generic failure.
+    if (isAxiosError(error) && error.response) {
+      const raw = error.response.data as unknown;
+      if (raw instanceof Blob) {
+        try {
+          error.response.data = JSON.parse(await raw.text()) as unknown;
+        } catch {
+          // Not JSON: toApiError reports a generic failure.
+        }
+      } else if (typeof raw === 'string') {
+        try {
+          error.response.data = JSON.parse(raw) as unknown;
+        } catch {
+          // Not JSON: toApiError reports a generic failure.
+        }
       }
     }
     throw error;
