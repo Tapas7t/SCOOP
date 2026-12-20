@@ -1,5 +1,6 @@
 // /api/v1 router: mounts the feature modules.
 import { Router } from 'express';
+import type { SessionLimits } from '../middleware/security.js';
 import type { AuthConfig } from '../modules/auth/auth.config.js';
 import { createAuthRouter } from '../modules/auth/auth.routes.js';
 import type { AuthService } from '../modules/auth/auth.service.js';
@@ -26,6 +27,8 @@ export interface V1Deps {
   auth: AuthService;
   signup: SignupService;
   signupsPerHour?: number | undefined;
+  sessionLimits?: SessionLimits;
+  passwordChecksPerMinute?: number | undefined;
   platform: PlatformService;
   team: TeamService;
   leads: LeadsService;
@@ -47,6 +50,8 @@ export function createV1Router(deps: V1Deps): Router {
       signup: deps.signup,
       config: deps.config,
       signupsPerHour: deps.signupsPerHour,
+      sessionLimits: deps.sessionLimits,
+      passwordChecksPerMinute: deps.passwordChecksPerMinute,
     }),
   );
   const accessTokenSecret = deps.config.accessTokenSecret;

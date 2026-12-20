@@ -32,12 +32,21 @@ export interface AppConfig {
   /** Upload size / row caps and where uploads wait until processed (PRD IMP-1, IMP-9). */
   imports: ImportsConfig;
   /**
-   * Per-IP limits per minute (api 100, auth 10) and imports per business per hour (10),
-   * PRD §8. Tests raise them.
+   * PRD §8 limits: api 100/min (per signed-in user, else per IP), credential checks 10/min per
+   * IP, imports 10/h per business. The rest keep office networks (many people, one IP) from
+   * sharing one budget: see middleware/security.ts. Tests raise them.
    */
   rateLimits?: {
     apiPerMinute?: number;
+    /** Ceiling on all /api traffic from one IP (default 1,000/min). */
+    apiPerIpPerMinute?: number;
     authPerMinute?: number;
+    /** Refreshes per minute for one live session (default 20). */
+    refreshPerSessionPerMinute?: number;
+    /** Refreshes per minute per IP whose cookie matches no live session (default 10). */
+    unknownRefreshPerMinute?: number;
+    /** Ceiling on refresh + logout from one IP (default 300/min). */
+    sessionTrafficPerIpPerMinute?: number;
     importsPerHour?: number;
     exportsPerHour?: number;
     signupsPerHour?: number;
@@ -71,10 +80,19 @@ export function createApp(config: AppConfig): Express {
   // Health routes: outside /api, so outside every rate limit
   app.use(createHealthRouter({ isDatabaseReady: config.isDatabaseReady }));
 
-  // 6. Rate limits: global /api, stricter on tenant auth and platform login
-  app.use('/api', apiRateLimiter(config.rateLimits?.apiPerMinute));
-  app.use('/api/v1/auth', authRateLimiter(config.rateLimits?.authPerMinute));
-  app.use('/api/v1/platform/auth', authRateLimiter(config.rateLimits?.authPerMinute));
+  // 6. Rate limits: global /api (per signed-in user, else per IP, under a per-IP ceiling);
+  //    strict per-IP limit on credential checks (tenant auth, platform login). Session upkeep
+  //    under /auth (refresh, logout, signed-in routes) has its own limits in auth.routes.ts.
+  const limits = config.rateLimits ?? {};
+  app.use(
+    '/api',
+    apiRateLimiter(config.auth.accessTokenSecret, {
+      perMinute: limits.apiPerMinute,
+      perIpPerMinute: limits.apiPerIpPerMinute,
+    }),
+  );
+  app.use('/api/v1/auth', authRateLimiter(limits.authPerMinute, { exemptSessionTraffic: true }));
+  app.use('/api/v1/platform/auth', authRateLimiter(limits.authPerMinute));
 
   // 7. Versioned API. Per route: requireAuth → tenantContext → roleGuard → validate → controller
   const auth = createAuthService({ config: config.auth, mailer: config.mailer });
@@ -93,6 +111,12 @@ export function createApp(config: AppConfig): Express {
       auth,
       signup,
       signupsPerHour: config.rateLimits?.signupsPerHour,
+      sessionLimits: {
+        refreshPerSessionPerMinute: limits.refreshPerSessionPerMinute,
+        unknownRefreshPerMinute: limits.unknownRefreshPerMinute,
+        perIpPerMinute: limits.sessionTrafficPerIpPerMinute,
+      },
+      passwordChecksPerMinute: limits.authPerMinute,
       platform,
       team,
       leads,

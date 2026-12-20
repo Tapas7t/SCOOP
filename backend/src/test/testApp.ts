@@ -35,7 +35,11 @@ export function createTestApp(overrides: Partial<AppConfig> = {}) {
     // limits themselves are tested with their real values (app.test.ts, auth.test.ts).
     rateLimits: {
       apiPerMinute: 100_000,
+      apiPerIpPerMinute: 100_000,
       authPerMinute: 1_000,
+      refreshPerSessionPerMinute: 1_000,
+      unknownRefreshPerMinute: 1_000,
+      sessionTrafficPerIpPerMinute: 1_000,
       importsPerHour: 1_000,
       exportsPerHour: 1_000,
       signupsPerHour: 1_000,

@@ -1,4 +1,4 @@
-import axios, { type InternalAxiosRequestConfig } from 'axios';
+import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeAdapter } from '../../test/axiosMock';
 import { createTokenStore } from '../auth/tokenStore';
@@ -101,6 +101,35 @@ describe('refresh-on-401 interceptor', () => {
     await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 401 } });
     expect(store.get()).toBeNull();
     expect(onRefreshFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('when the refresh is only rate limited (429): keeps the session and rejects with the 429', async () => {
+    const store = createTokenStore();
+    store.set('old-token');
+    const onRefreshFailed = vi.fn();
+    const limited = new AxiosError(
+      'Too Many Requests',
+      AxiosError.ERR_BAD_REQUEST,
+      undefined,
+      null,
+      {
+        data: { success: false, error: { code: 'RATE_LIMIT_EXCEEDED', message: 'slow down' } },
+        status: 429,
+        statusText: '429',
+        headers: { 'retry-after': '30' },
+        config: { headers: new AxiosHeaders() },
+      },
+    );
+    const instance = axios.create({ adapter: fakeAdapter(() => EXPIRED) });
+    installRefreshInterceptor(instance, {
+      tokenStore: store,
+      refresh: () => Promise.reject(limited),
+      onRefreshFailed,
+    });
+    await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 429 } });
+    // Not signed out: no "session expired", and the stored token is left alone.
+    expect(onRefreshFailed).not.toHaveBeenCalled();
+    expect(store.get()).toBe('old-token');
   });
 
   it('retries only once: a second TOKEN_EXPIRED is not refreshed again', async () => {

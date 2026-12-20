@@ -325,6 +325,29 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     } satisfies IssuedTokens;
   }
 
+  /**
+   * Which live session a refresh token belongs to (its current token, or one rotated away
+   * within the grace window), without rotating anything: the refresh rate limit counts per
+   * session. null for anything else (unknown, expired, revoked or long-rotated tokens).
+   */
+  async function liveSessionIdForRefresh(refreshToken: string | undefined): Promise<string | null> {
+    if (!refreshToken) return null;
+    const hash = hashToken(refreshToken);
+    const now = new Date();
+    const session = await withoutTenantScope('refresh rate limit: find session by token hash', () =>
+      Session.findOne({
+        expiresAt: { $gt: now },
+        $or: [
+          { refreshTokenHash: hash },
+          { graceTokens: { $elemMatch: { hash, until: { $gt: now } } } },
+        ],
+      })
+        .select('_id')
+        .lean(),
+    );
+    return session ? session._id.toString() : null;
+  }
+
   async function logout(refreshToken: string | undefined): Promise<void> {
     if (!refreshToken) return;
     const hash = hashToken(refreshToken);
@@ -554,6 +577,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     login,
     changePassword,
     refresh,
+    liveSessionIdForRefresh,
     logout,
     listSessions,
     revokeSession,

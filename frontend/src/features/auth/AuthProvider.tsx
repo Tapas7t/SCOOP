@@ -3,13 +3,15 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toApiError } from '../../lib/api/errors';
 import { tenantSessionExpired } from '../../lib/auth/events';
-import { refreshAccessToken } from '../../lib/auth/session';
+import { refreshAtStartup } from '../../lib/auth/session';
 import { tenantTokenStore } from '../../lib/auth/tokenStore';
 import * as authApi from './api';
 import { AuthContext, type AuthContextValue, type AuthState } from './authContext';
 
 const SUSPENDED_NOTICE = 'This business account is suspended. Contact support.';
 const EXPIRED_NOTICE = 'Your session has expired. Please log in again.';
+const BUSY_NOTICE =
+  'Too many sign-in checks from your network right now. Wait a minute, then reload the page.';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -24,12 +26,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     started.current = true;
     void (async () => {
       try {
-        await refreshAccessToken();
+        // A 429 is retried as the server asks: it doesn't mean the session is gone.
+        await refreshAtStartup();
         const user = await authApi.fetchCurrentUser();
         setState({ status: 'authenticated', user });
       } catch (error) {
         tenantTokenStore.clear();
-        if (toApiError(error).code === 'TENANT_SUSPENDED') setNotice(SUSPENDED_NOTICE);
+        const code = toApiError(error).code;
+        if (code === 'TENANT_SUSPENDED') setNotice(SUSPENDED_NOTICE);
+        // Still limited after the retries: the session may well be valid (its cookie is
+        // kept), so say why instead of implying it expired.
+        if (code === 'RATE_LIMIT_EXCEEDED') setNotice(BUSY_NOTICE);
         setState({ status: 'anonymous', user: null });
       }
     })();

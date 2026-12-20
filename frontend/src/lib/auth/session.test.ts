@@ -1,7 +1,13 @@
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { refreshClient } from '../api/refreshClient';
-import { REFRESH_LOCK_NAME, refreshAccessToken } from './session';
+import {
+  REFRESH_LOCK_NAME,
+  refreshAccessToken,
+  refreshAtStartup,
+  STARTUP_MAX_WAIT_MS,
+  STARTUP_REFRESH_ATTEMPTS,
+} from './session';
 import { tenantTokenStore } from './tokenStore';
 
 afterEach(() => {
@@ -23,6 +29,16 @@ const refusedError = () =>
     status: 401,
     statusText: '401',
     headers: {},
+    config,
+  });
+
+/** 429 from the server's rate limiter, with its Retry-After (seconds). */
+const rateLimitedError = (retryAfter?: string) =>
+  new AxiosError('Too Many Requests', AxiosError.ERR_BAD_REQUEST, config, null, {
+    data: { success: false, error: { code: 'RATE_LIMIT_EXCEEDED', message: 'slow down' } },
+    status: 429,
+    statusText: '429',
+    headers: retryAfter === undefined ? {} : { 'retry-after': retryAfter },
     config,
   });
 
@@ -100,5 +116,52 @@ describe('refreshAccessToken', () => {
     await expect(refreshAccessToken()).rejects.toThrow('Network Error');
     expect(refused).toHaveBeenCalledTimes(2);
     expect(tenantTokenStore.get()).toBeNull();
+  });
+});
+
+describe('refreshAtStartup (rate-limited refresh is not a signed-out session)', () => {
+  it('waits as Retry-After asks after a 429, then signs in with the same session', async () => {
+    const post = vi
+      .spyOn(refreshClient, 'post')
+      .mockRejectedValueOnce(rateLimitedError('7'))
+      .mockResolvedValueOnce(ok('after-wait'));
+    const waits: number[] = [];
+    const token = await refreshAtStartup((ms) => {
+      waits.push(ms);
+      return Promise.resolve();
+    });
+    expect(token).toBe('after-wait');
+    expect(waits).toEqual([7_000]);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(tenantTokenStore.get()).toBe('after-wait');
+  });
+
+  it('caps the wait, and uses a default when Retry-After is missing', async () => {
+    vi.spyOn(refreshClient, 'post')
+      .mockRejectedValueOnce(rateLimitedError('3600'))
+      .mockRejectedValueOnce(rateLimitedError())
+      .mockResolvedValueOnce(ok('fresh'));
+    const waits: number[] = [];
+    await refreshAtStartup((ms) => {
+      waits.push(ms);
+      return Promise.resolve();
+    });
+    expect(waits).toEqual([STARTUP_MAX_WAIT_MS, 5_000]);
+  });
+
+  it(`gives up after ${String(STARTUP_REFRESH_ATTEMPTS)} rate-limited attempts with the 429`, async () => {
+    const post = vi.spyOn(refreshClient, 'post').mockRejectedValue(rateLimitedError('1'));
+    await expect(refreshAtStartup(() => Promise.resolve())).rejects.toMatchObject({
+      response: { status: 429 },
+    });
+    expect(post).toHaveBeenCalledTimes(STARTUP_REFRESH_ATTEMPTS);
+  });
+
+  it('does not wait or retry when the session is really gone (401)', async () => {
+    const post = vi.spyOn(refreshClient, 'post').mockRejectedValue(refusedError());
+    const wait = vi.fn(() => Promise.resolve());
+    await expect(refreshAtStartup(wait)).rejects.toMatchObject({ response: { status: 401 } });
+    expect(wait).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });

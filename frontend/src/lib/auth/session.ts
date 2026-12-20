@@ -1,5 +1,6 @@
 // Tenant-session refresh, shared by app bootstrap and the 401 interceptor.
 import { isAxiosError } from 'axios';
+import { rateLimitDelayMs } from '../api/errors';
 import { refreshClient } from '../api/refreshClient';
 import type { ApiSuccess, TokenResponse } from '../api/types';
 import { tenantTokenStore } from './tokenStore';
@@ -54,4 +55,30 @@ export function refreshAccessToken(): Promise<string> {
     inFlight = null;
   });
   return inFlight;
+}
+
+/** App start: how many refresh attempts a rate-limited (429) answer may cost, and the longest wait. */
+export const STARTUP_REFRESH_ATTEMPTS = 3;
+export const STARTUP_MAX_WAIT_MS = 20_000;
+
+/**
+ * The refresh at app start. A 429 means "too many requests from here right now", not "signed
+ * out": wait as the server asks (capped) and try again, instead of showing the login page to
+ * someone whose session is still valid. Other failures reject at once.
+ */
+export async function refreshAtStartup(
+  wait: (ms: number) => Promise<void> = (ms) =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    }),
+): Promise<string> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await refreshAccessToken();
+    } catch (error) {
+      const delay = rateLimitDelayMs(error);
+      if (delay === null || attempt >= STARTUP_REFRESH_ATTEMPTS) throw error;
+      await wait(Math.min(delay, STARTUP_MAX_WAIT_MS));
+    }
+  }
 }

@@ -29,7 +29,14 @@ import {
 } from './auth.schemas.js';
 import type { AuthService } from './auth.service.js';
 import type { SignupService } from './signup.service.js';
-import { signupRateLimiter } from '../../middleware/security.js';
+import {
+  refreshRateLimiter,
+  resolveRefreshSession,
+  type SessionLimits,
+  sessionTrafficIpLimiter,
+  signedInPasswordLimiter,
+  signupRateLimiter,
+} from '../../middleware/security.js';
 import { getSignupMode } from '../platform/platformSettings.model.js';
 import { INDUSTRIES, INDUSTRY_PRESETS } from '../tenants/industries.js';
 
@@ -61,10 +68,22 @@ export function createAuthRouter(deps: {
   signup: SignupService;
   config: AuthConfig;
   signupsPerHour?: number | undefined;
+  /** Refresh and logout limits (the strict credential limit in app.ts skips them). */
+  sessionLimits?: SessionLimits | undefined;
+  /** change-password checks per minute per signed-in user. */
+  passwordChecksPerMinute?: number | undefined;
 }): Router {
   const { auth, signup, config } = deps;
   const router = Router();
   const signupLimit = signupRateLimiter(deps.signupsPerHour);
+  // Session upkeep: a per-IP ceiling first (no database work), then refresh is counted per
+  // live session, or per IP with the strict budget when the cookie matches none.
+  const sessionIpLimit = sessionTrafficIpLimiter(deps.sessionLimits);
+  const refreshLimit = [
+    sessionIpLimit,
+    resolveRefreshSession((req) => auth.liveSessionIdForRefresh(readRefreshCookie(req))),
+    refreshRateLimiter(deps.sessionLimits),
+  ];
 
   const setRefreshCookie = (res: Response, token: string) => {
     res.cookie(REFRESH_COOKIE_NAME, token, {
@@ -91,7 +110,7 @@ export function createAuthRouter(deps: {
     });
   });
 
-  router.post('/refresh', async (req, res) => {
+  router.post('/refresh', ...refreshLimit, async (req, res) => {
     try {
       const result = await auth.refresh(readRefreshCookie(req), requestMeta(req));
       setRefreshCookie(res, result.refreshToken);
@@ -105,7 +124,7 @@ export function createAuthRouter(deps: {
     }
   });
 
-  router.post('/logout', async (req, res) => {
+  router.post('/logout', sessionIpLimit, async (req, res) => {
     await auth.logout(readRefreshCookie(req));
     clearRefreshCookie(res);
     res.status(200).json({ success: true, data: { loggedOut: true } });
@@ -199,6 +218,7 @@ export function createAuthRouter(deps: {
   router.post(
     '/change-password',
     ...signedIn,
+    signedInPasswordLimiter(deps.passwordChecksPerMinute),
     validate({ body: changePasswordBody }),
     async (req, res) => {
       const { currentPassword, newPassword } = req.body as ChangePasswordBody;

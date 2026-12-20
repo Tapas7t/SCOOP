@@ -672,13 +672,25 @@ describe('forgot and reset password', () => {
 
 // ── rate limit ─────────────────────────────────────────────────────────────
 describe('auth rate limit', () => {
-  it('allows 10 requests per minute on /api/v1/auth, then 429', async () => {
+  it('allows 10 credential requests per minute per IP on /api/v1/auth, then 429', async () => {
     const limited = createTestApp({ rateLimits: {} }).app;
     for (let i = 0; i < 10; i += 1) {
-      expect((await request(limited).post('/api/v1/auth/logout')).status).toBe(200);
+      const res = await request(limited)
+        .post('/api/v1/auth/login')
+        .send({ email: `unknown${String(i)}@a.example`, password: 'wrong-password' });
+      expect(res.status).toBe(401);
     }
-    const res = await request(limited).post('/api/v1/auth/logout');
+    const res = await request(limited)
+      .post('/api/v1/auth/login')
+      .send({ email: 'unknown@a.example', password: 'wrong-password' });
     expect(res.status).toBe(429);
     expect(errorCode(res)).toBe('RATE_LIMIT_EXCEEDED');
+  });
+
+  it('keeps logout out of the credential budget (session upkeep has its own limit)', async () => {
+    const limited = createTestApp({ rateLimits: {} }).app;
+    for (let i = 0; i < 15; i += 1) {
+      expect((await request(limited).post('/api/v1/auth/logout')).status).toBe(200);
+    }
   });
 });

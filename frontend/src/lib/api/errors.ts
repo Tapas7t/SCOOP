@@ -46,3 +46,18 @@ export function toApiError(error: unknown): ApiError {
   }
   return { status: null, code: 'UNKNOWN', message: 'Something went wrong' };
 }
+
+/** Used when a 429 carries no usable Retry-After. */
+const DEFAULT_RATE_LIMIT_WAIT_MS = 5_000;
+
+/**
+ * For a 429 RATE_LIMIT_EXCEEDED: how long the server asks us to wait (its Retry-After, in ms).
+ * null for any other error. A rate-limited request says nothing about the session: callers
+ * must not treat it as expired.
+ */
+export function rateLimitDelayMs(error: unknown): number | null {
+  if (!isAxiosError(error) || error.response?.status !== 429) return null;
+  const headers = error.response.headers as Record<string, unknown> | undefined;
+  const seconds = Number(headers?.['retry-after']);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : DEFAULT_RATE_LIMIT_WAIT_MS;
+}
