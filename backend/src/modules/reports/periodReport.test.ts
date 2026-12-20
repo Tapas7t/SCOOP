@@ -10,7 +10,7 @@ import {
   type TestUser,
 } from '../../test/fixtures.js';
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
-import { createTestApp } from '../../test/testApp.js';
+import { ALLOWED_ORIGIN, createTestApp } from '../../test/testApp.js';
 import { dateKeyIn } from '../../utils/timezone.js';
 import { Lead } from '../leads/lead.model.js';
 import { Tenant, type TenantDocument } from '../tenants/tenant.model.js';
@@ -393,6 +393,20 @@ describe('GET /reports/export.csv', () => {
       to: month,
     }).expect(200);
     expect(res.headers['content-type']).toMatch(/text\/csv/);
+    // The app (another origin) reads the file name from Content-Disposition.
+    const fromApp = await get(admin, 'export.csv', {
+      report: 'periods',
+      granularity: 'month',
+      from: month,
+      to: month,
+    })
+      .set('Origin', ALLOWED_ORIGIN)
+      .expect(200);
+    expect(fromApp.headers['access-control-allow-origin']).toBe(ALLOWED_ORIGIN);
+    expect(fromApp.headers['access-control-expose-headers']).toMatch(/Content-Disposition/i);
+    expect(fromApp.headers['content-disposition']).toBe(
+      `attachment; filename="scoop-report-periods-${month}_${month}.csv"`,
+    );
     expect(res.headers['content-disposition']).toContain(`scoop-report-periods-${month}_${month}`);
     const [header = [], row = [], total = []] = parseCsv(res.text);
     const cell = (cells: string[], name: string) => cells[header.indexOf(name)];

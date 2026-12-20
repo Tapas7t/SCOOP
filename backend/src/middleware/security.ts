@@ -19,7 +19,15 @@ export function corsOptions(allowedOrigins: readonly string[]): CorsOptions {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    exposedHeaders: ['X-Request-Id', 'RateLimit', 'RateLimit-Policy', 'Retry-After'],
+    // Response headers the allowed origins may read. Content-Disposition carries the file
+    // name of CSV downloads (leads and report exports), which the app reads cross-origin.
+    exposedHeaders: [
+      'X-Request-Id',
+      'RateLimit',
+      'RateLimit-Policy',
+      'Retry-After',
+      'Content-Disposition',
+    ],
   };
 }
 
