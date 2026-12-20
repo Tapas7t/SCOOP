@@ -12,6 +12,8 @@ import {
   type TestUser,
 } from '../../test/fixtures.js';
 import { inTransaction } from '../../db/transaction.js';
+import { addWorkingHours, workingMsBetween } from '../../utils/workingHours.js';
+import { rulesOf } from '../settings/rules.js';
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
 import { createTestApp } from '../../test/testApp.js';
 import { FollowUp } from '../followUps/followUp.model.js';
@@ -709,5 +711,122 @@ describe('first-contact credit', () => {
       }),
     );
     expect(contactedOf(await report(admin), owner.id)).toBe(1);
+  });
+});
+
+describe('response time and SLA, recorded at the first contact', () => {
+  /** Puts the lead's assignment at a known instant (as if assigned then). */
+  const assignedAtTime = (tenant: TenantDocument, id: string, when: Date) =>
+    inTenant(tenant, () => Lead.updateOne({ _id: id }, { $set: { assignedAt: when } }));
+
+  it("records the owner's working-time response and SLA from the assignment in force", async () => {
+    const { tenant, admin, agents } = await business(1);
+    const agent = at(agents, 0);
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Timed', phone: nextPhone(), assignedTo: agent.id }),
+    );
+    const assignedAt = new Date(Date.now() - 3 * 86_400_000);
+    await assignedAtTime(tenant, lead.id, assignedAt);
+    await logCall(admin, lead.id).expect(201);
+
+    const stored = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    const rules = rulesOf((await Tenant.findById(tenant._id).orFail()).settings);
+    const contactAt = stored.firstContactAt ?? new Date(0);
+    expect(stored.firstContactBy?.toString()).toBe(admin.id);
+    expect(stored.firstContactOwner?.toString()).toBe(agent.id);
+    expect(stored.firstContactAssignedAt?.getTime()).toBe(assignedAt.getTime());
+    expect(stored.firstContactResponseMs).toBe(
+      workingMsBetween(assignedAt, contactAt, rules.workingHours, tenant.timezone),
+    );
+    const due = addWorkingHours(
+      assignedAt,
+      rules.firstContactHours,
+      rules.workingHours,
+      tenant.timezone,
+    );
+    expect(stored.firstContactSlaDueAt?.getTime()).toBe(due.getTime());
+    expect(stored.firstContactSlaMet).toBe(contactAt <= due);
+  });
+
+  it('keeps the recorded values after a reassignment and a settings change', async () => {
+    const { tenant, admin, agents } = await business(2);
+    const [first, next] = [at(agents, 0), at(agents, 1)];
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Kept', phone: nextPhone(), assignedTo: first.id }),
+    );
+    await logCall(first, lead.id).expect(201);
+    const before = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    await assign(admin, [lead.id], next.id).expect(200);
+    await Tenant.updateOne({ _id: tenant._id }, { $set: { 'settings.firstContactHours': 1 } });
+    const after = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(after.assignedTo?.toString()).toBe(next.id);
+    for (const key of [
+      'firstContactOwner',
+      'firstContactAssignedAt',
+      'firstContactResponseMs',
+      'firstContactSlaDueAt',
+      'firstContactSlaMet',
+    ] as const) {
+      expect(String(after[key])).toBe(String(before[key]));
+    }
+  });
+
+  it('records no response time or SLA for a lead nobody owned', async () => {
+    const { tenant, admin } = await business(0);
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Pool', phone: nextPhone() }),
+    );
+    await logCall(admin, lead.id).expect(201);
+    const stored = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(stored).toMatchObject({
+      firstContactOwner: null,
+      firstContactAssignedAt: null,
+      firstContactResponseMs: null,
+      firstContactSlaDueAt: null,
+      firstContactSlaMet: null,
+    });
+  });
+
+  it('credits the owner after a reassignment that races the first contact', async () => {
+    const { tenant, admin, agents } = await business(2);
+    const [first, next] = [at(agents, 0), at(agents, 1)];
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Raced', phone: nextPhone(), assignedTo: first.id }),
+    );
+    const movedAt = new Date(Date.now() - 60_000);
+    // The holder's write, then the contact's first write at least twice (it conflicts, retries).
+    const writes = vi.spyOn(Lead, 'updateOne');
+    const held = holdWrite(
+      () =>
+        inTenant(tenant, () =>
+          Lead.updateOne(
+            { _id: lead.id },
+            { $set: { assignedTo: new Types.ObjectId(next.id), assignedAt: movedAt } },
+          ),
+        ),
+      () => writes.mock.calls.length >= 3,
+    );
+    await held.written;
+    const res = await logCall(admin, lead.id);
+    await held.done;
+    expect(res.status).toBe(201);
+    const stored = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(stored.firstContactOwner?.toString()).toBe(next.id);
+    expect(stored.firstContactAssignedAt?.getTime()).toBe(movedAt.getTime());
+  }, 30_000);
+
+  it('records when a lead first reached Qualified, and keeps it', async () => {
+    const { tenant, admin, agents } = await business(1);
+    const agent = at(agents, 0);
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Climb', phone: nextPhone(), assignedTo: agent.id }),
+    );
+    await logCall(agent, lead.id).expect(201);
+    await setStatus(agent, lead.id, { status: 'qualified' }).expect(200);
+    const qualified = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(qualified.reachedQualifiedAt).toBeInstanceOf(Date);
+    await setStatus(agent, lead.id, { status: 'lost', lostReason: 'Price' }).expect(200);
+    const lost = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(lost.reachedQualifiedAt?.getTime()).toBe(qualified.reachedQualifiedAt?.getTime());
   });
 });

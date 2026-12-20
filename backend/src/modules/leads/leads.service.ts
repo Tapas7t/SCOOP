@@ -9,6 +9,7 @@ import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { rangeBounds } from '../../utils/dateRange.js';
 import { normalisePhoneField } from '../../utils/phone.js';
+import { addWorkingHours, workingMsBetween } from '../../utils/workingHours.js';
 import type { AuthContext } from '../auth/auth.service.js';
 import { announceAssignments } from '../../realtime/announce.js';
 import { leadsChanged } from '../../realtime/hub.js';
@@ -19,7 +20,7 @@ import {
 } from '../distribution/distribution.service.js';
 import { FollowUp } from '../followUps/followUp.model.js';
 import { cancelPendingFollowUps, moveFollowUps } from '../followUps/followUps.service.js';
-import { dealValueOf } from '../settings/rules.js';
+import { dealValueOf, rulesOf } from '../settings/rules.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { Activity, type ActivityDocument } from './activity.model.js';
@@ -304,34 +305,67 @@ export async function leadListFilter(
 }
 
 /**
- * The first contact, once: who made it (firstContactBy) and whose lead it was at that moment
- * (firstContactOwner, read from the stored lead in the same atomic update, so a reassignment
- * can't slip in between). Both are kept when the lead changes hands. Guarded on
- * firstContactAt, so of two contacts at the same moment only the first counts.
+ * The first contact, once, inside the caller's transaction: who made it (firstContactBy), whose
+ * lead it was (firstContactOwner), and that owner's response time and first-contact SLA, all
+ * from the assignment in force right now and the business's current working hours. Stored, so
+ * later reassignments or settings changes never rewrite them. The update is guarded on the
+ * owner and assignment read here, so a reassignment racing it makes the transaction retry.
+ * `wasNew`: the lead was New before this contact (only New leads have a first-contact SLA,
+ * as in the rules job).
  */
 async function recordFirstContact(
   lead: LeadDocument,
   actorId: Types.ObjectId,
   now: Date,
+  wasNew: boolean,
 ): Promise<void> {
-  const first = await Lead.updateOne(
-    { _id: lead._id, firstContactAt: null },
-    [
-      {
-        $set: {
-          firstContactAt: now,
-          firstContactBy: actorId,
-          firstContactOwner: { $ifNull: ['$assignedTo', null] },
-        },
-      },
-    ],
-    { updatePipeline: true },
-  );
-  if (first.modifiedCount === 1) {
-    lead.firstContactAt = now;
-    lead.firstContactBy = actorId;
-    lead.firstContactOwner = lead.assignedTo ?? null;
+  const current = await Lead.findOne({ _id: lead._id, firstContactAt: null })
+    .select('assignedTo assignedAt createdAt doNotCall')
+    .lean();
+  if (!current) return;
+  const owner = current.assignedTo ?? null;
+  // Same start as the rules job (slaRules.ts): the assignment, or creation for older leads.
+  const assignedAt = owner ? (current.assignedAt ?? current.createdAt) : null;
+  let responseMs: number | null = null;
+  let slaDueAt: Date | null = null;
+  let slaMet: boolean | null = null;
+  if (assignedAt) {
+    const tenant = await currentTenant();
+    const rules = rulesOf(tenant.settings);
+    responseMs = workingMsBetween(assignedAt, now, rules.workingHours, tenant.timezone);
+    if (wasNew && !current.doNotCall) {
+      slaDueAt = addWorkingHours(
+        assignedAt,
+        rules.firstContactHours,
+        rules.workingHours,
+        tenant.timezone,
+      );
+      slaMet = now <= slaDueAt;
+    }
   }
+  const set = {
+    firstContactAt: now,
+    firstContactBy: actorId,
+    firstContactOwner: owner,
+    firstContactAssignedAt: assignedAt,
+    firstContactResponseMs: responseMs,
+    firstContactSlaDueAt: slaDueAt,
+    firstContactSlaMet: slaMet,
+  };
+  const first = await Lead.updateOne(
+    {
+      _id: lead._id,
+      firstContactAt: null,
+      assignedTo: owner,
+      assignedAt: current.assignedAt ?? null,
+    },
+    { $set: set },
+  );
+  if (first.modifiedCount !== 1) {
+    // Only reachable without transactions (development on a standalone server).
+    throw new AppError(409, 'CONFLICT', 'The lead changed while you were editing. Reload it.');
+  }
+  lead.set(set);
 }
 
 export function createLeadsService() {
@@ -603,7 +637,13 @@ export function createLeadsService() {
       if (!changedLead) {
         throw new AppError(409, 'CONFLICT', 'The lead changed while you were editing. Reload it.');
       }
-      if (to === 'contacted') await recordFirstContact(changedLead, actorId, now);
+      if (to === 'contacted') await recordFirstContact(changedLead, actorId, now, from === 'new');
+      if (to === 'qualified') {
+        await Lead.updateOne(
+          { _id: lead._id, reachedQualifiedAt: null },
+          { $set: { reachedQualifiedAt: now } },
+        );
+      }
       if (closing) {
         await cancelPendingFollowUps([lead._id]);
         changedLead.nextFollowUpAt = null;
@@ -653,7 +693,7 @@ export function createLeadsService() {
           },
         },
       );
-      if (isContact) await recordFirstContact(lead, actorId, now);
+      if (isContact) await recordFirstContact(lead, actorId, now, lead.status === 'new');
       const [entry] = await Activity.create([
         {
           leadId: lead._id,
