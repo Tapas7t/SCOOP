@@ -7,9 +7,14 @@ import { Segment, SegmentedControl } from '../../components/ui/SegmentedControl'
 import { SelectField } from '../../components/ui/SelectField';
 import { useToast } from '../../components/ui/toastContext';
 import { toApiError } from '../../lib/api/errors';
-import { useAuth } from '../auth/authContext';
 import { PipelinePanel, ReportSkeleton, SummaryStrip } from '../dashboard/ReportParts';
-import { downloadReportCsv, type ReportExportKind, useReportSummary, useReportTrends } from './api';
+import {
+  downloadReportCsv,
+  type ReportExportKind,
+  toSummaryView,
+  usePeriodDetail,
+  useReportTrends,
+} from './api';
 import {
   AgentPerformancePanel,
   SlaAndLostPanel,
@@ -19,17 +24,16 @@ import { MONTH_OPTIONS, useReportPeriod, yearOptions } from './period';
 import { TrendChartPanel } from './TrendChartPanel';
 
 export function ReportsPage() {
-  const { state: authState } = useAuth();
-  const currency = authState.status === 'authenticated' ? authState.user.tenant.currency : 'INR';
   const toast = useToast();
 
   const { state: period, setMode, setYear, setMonth, setAgentId } = useReportPeriod();
   const [exportKind, setExportKind] = useState<ReportExportKind>('agents');
   const [exporting, setExporting] = useState(false);
 
-  const summary = useReportSummary(period.range, period.agentId || undefined);
+  const detail = usePeriodDetail(period.periodKey, period.agentId || undefined);
   const trends = useReportTrends(period.mode, period.range, period.agentId || undefined);
-  const data = summary.data;
+  const data = detail.data;
+  const summaryView = data ? toSummaryView(data, period.range) : null;
 
   const years = yearOptions();
 
@@ -62,7 +66,7 @@ export function ReportsPage() {
     <section className="space-y-6">
       <PageHeader
         title="Reports"
-        description={`${period.periodLabel} (${period.range.from} to ${period.range.to}) · Monthly and yearly lead performance.`}
+        description={`${period.periodLabel} (${period.range.from} to ${period.range.to})${data?.partial ? ' · Partial period (in progress)' : ''} · Monthly and yearly lead performance.`}
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
             <SegmentedControl label="Report granularity">
@@ -156,7 +160,7 @@ export function ReportsPage() {
 
             <Button
               variant="secondary"
-              disabled={!data || summary.isFetching || exporting}
+              disabled={!data || detail.isFetching || exporting}
               onClick={() => void handleExport()}
             >
               <DownloadIcon className="size-4" />
@@ -166,23 +170,23 @@ export function ReportsPage() {
         }
       />
 
-      {!data ? (
-        summary.isError ? (
+      {!data || !summaryView ? (
+        detail.isError ? (
           <Panel>
-            <ErrorState error={summary.error} onRetry={() => void summary.refetch()} />
+            <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
           </Panel>
         ) : (
           <ReportSkeleton />
         )
       ) : (
         <div
-          className={`space-y-6 transition-opacity ${summary.isPlaceholderData ? 'opacity-60' : ''}`}
-          aria-busy={summary.isFetching}
+          className={`space-y-6 transition-opacity ${detail.isPlaceholderData ? 'opacity-60' : ''}`}
+          aria-busy={detail.isFetching}
         >
           <SummaryStrip
-            data={data}
+            data={summaryView}
             range={period.range}
-            currency={currency}
+            currency={data.currency.code}
             agent={period.agentId || undefined}
           />
 
@@ -196,9 +200,18 @@ export function ReportsPage() {
             onRetry={() => void trends.refetch()}
           />
 
-          <PipelinePanel data={data} range={period.range} agent={period.agentId || undefined} />
+          <PipelinePanel
+            data={summaryView}
+            range={period.range}
+            agent={period.agentId || undefined}
+          />
 
-          <AgentPerformancePanel agents={data.agents} range={period.range} />
+          <AgentPerformancePanel
+            agents={data.agents}
+            range={period.range}
+            currency={data.currency.code}
+            showDealValue={data.dealValue.enabled}
+          />
 
           <SourcePerformancePanel
             data={data}

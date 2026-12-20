@@ -5,15 +5,23 @@ import { Badge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Panel } from '../../components/ui/Panel';
 import { TableShell, TD, TH } from '../../components/ui/Table';
-import { formatDuration } from '../../lib/format';
+import { formatDuration, formatMoney } from '../../lib/format';
 import { type Drill, leadsHref, NO_VALUE, type Range } from '../dashboard/drillDown';
-import type { AgentRow, ReportSummary } from './api';
+import type { AgentDetailRow, PeriodDetail } from './api';
 
 const num = (v: number) => v.toLocaleString('en-IN');
 const pct = (v: number | null) => (v === null ? '—' : `${v.toLocaleString('en-IN')}%`);
 
 type AgentSortKey =
-  'assigned' | 'contacted' | 'won' | 'lost' | 'conversion' | 'medianFirstContactMs' | 'overdue';
+  | 'assigned'
+  | 'contacted'
+  | 'won'
+  | 'lost'
+  | 'wonValue'
+  | 'conversion'
+  | 'medianResponseMs'
+  | 'slaRate'
+  | 'overdueNow';
 
 function SortButton({
   label,
@@ -38,7 +46,17 @@ function SortButton({
   );
 }
 
-export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; range: Range }) {
+export function AgentPerformancePanel({
+  agents,
+  range,
+  currency,
+  showDealValue,
+}: {
+  agents: AgentDetailRow[];
+  range: Range;
+  currency: string;
+  showDealValue: boolean;
+}) {
   const [sortKey, setSortKey] = useState<AgentSortKey>('won');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
@@ -47,13 +65,36 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
       setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
     } else {
       setSortKey(key);
-      setSortDir(key === 'medianFirstContactMs' ? 'asc' : 'desc');
+      setSortDir(key === 'medianResponseMs' ? 'asc' : 'desc');
+    }
+  };
+
+  const sortValue = (row: AgentDetailRow, key: AgentSortKey): number | null => {
+    switch (key) {
+      case 'assigned':
+        return row.cohort.leadsCreated;
+      case 'contacted':
+        return row.cohort.contacted;
+      case 'won':
+        return row.outcomes.won;
+      case 'lost':
+        return row.outcomes.lost;
+      case 'wonValue':
+        return row.outcomes.wonValue;
+      case 'conversion':
+        return row.cohort.conversion;
+      case 'medianResponseMs':
+        return row.firstContact.medianResponseMs;
+      case 'slaRate':
+        return row.firstContactSla.rate;
+      case 'overdueNow':
+        return row.overdueNow;
     }
   };
 
   const sorted = [...agents].sort((a, b) => {
-    const val = (row: AgentRow): number => {
-      const v = row[sortKey];
+    const val = (row: AgentDetailRow): number => {
+      const v = sortValue(row, sortKey);
       if (v === null) return sortDir === 'asc' ? Number.MAX_SAFE_INTEGER : -1;
       return v;
     };
@@ -63,7 +104,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
   return (
     <Panel
       title="Agent Performance"
-      description="Assigned, contacted, and conversion count leads created in the period; won and lost count leads closed in it."
+      description="Leads created & cohort conversion credit the current owner; contacted credits the owner at first contact; won/lost/value credit the owner when closed. Overdue now is live."
       bodyClassName=""
     >
       {sorted.length === 0 ? (
@@ -95,36 +136,39 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                       {a.status === 'deactivated' && <Badge tone="slate">Deactivated</Badge>}
                     </div>
                     <span className="text-sm font-semibold text-gray-900 tabular-nums">
-                      {pct(a.conversion)}
+                      {pct(a.cohort.conversion)}
                     </span>
                   </div>
                   <dl className="grid grid-cols-4 gap-2 text-center text-xs text-gray-500">
                     <div className="rounded bg-gray-50 py-1.5">
                       <dd className="font-semibold text-gray-900 tabular-nums">
-                        {num(a.assigned)}
+                        {num(a.cohort.leadsCreated)}
                       </dd>
-                      <dt>Assigned</dt>
+                      <dt>Leads</dt>
                     </div>
                     <div className="rounded bg-gray-50 py-1.5">
                       <dd className="font-semibold text-gray-900 tabular-nums">
-                        {num(a.contacted)}
+                        {num(a.cohort.contacted)}
                       </dd>
                       <dt>Contacted</dt>
                     </div>
                     <div className="rounded bg-gray-50 py-1.5">
                       <dd className="font-semibold text-status-won-text tabular-nums">
-                        {num(a.won)}
+                        {num(a.outcomes.won)}
                       </dd>
                       <dt>Won</dt>
                     </div>
                     <div className="rounded bg-gray-50 py-1.5">
-                      <dd className="font-semibold text-gray-900 tabular-nums">{num(a.lost)}</dd>
+                      <dd className="font-semibold text-gray-900 tabular-nums">
+                        {num(a.outcomes.lost)}
+                      </dd>
                       <dt>Lost</dt>
                     </div>
                   </dl>
-                  <div className="flex justify-between text-xs text-gray-500">
-                    <span>First contact: {formatDuration(a.medianFirstContactMs)}</span>
-                    <span>Overdue now: {num(a.overdue)}</span>
+                  <div className="flex flex-wrap justify-between gap-2 text-xs text-gray-500">
+                    <span>First contact: {formatDuration(a.firstContact.medianResponseMs)}</span>
+                    <span>SLA: {pct(a.firstContactSla.rate)}</span>
+                    <span>Overdue now: {num(a.overdueNow)}</span>
                   </div>
                 </li>
               );
@@ -132,7 +176,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
           </ul>
 
           <div className="hidden sm:block">
-            <TableShell minWidth={760} label="Agent performance">
+            <TableShell minWidth={880} label="Agent performance">
               <thead className="border-b border-gray-100 bg-gray-50/70">
                 <tr>
                   <th scope="col" className={TH}>
@@ -140,7 +184,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                   </th>
                   <th scope="col" className={`${TH} text-right`}>
                     <SortButton
-                      label="Assigned"
+                      label="Leads"
                       active={sortKey === 'assigned'}
                       dir={sortDir}
                       onClick={() => {
@@ -178,6 +222,18 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                       }}
                     />
                   </th>
+                  {showDealValue && (
+                    <th scope="col" className={`${TH} text-right`}>
+                      <SortButton
+                        label="Won value"
+                        active={sortKey === 'wonValue'}
+                        dir={sortDir}
+                        onClick={() => {
+                          toggleSort('wonValue');
+                        }}
+                      />
+                    </th>
+                  )}
                   <th scope="col" className={`${TH} text-right`}>
                     <SortButton
                       label="Conversion"
@@ -191,20 +247,30 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                   <th scope="col" className={`${TH} text-right`}>
                     <SortButton
                       label="First contact"
-                      active={sortKey === 'medianFirstContactMs'}
+                      active={sortKey === 'medianResponseMs'}
                       dir={sortDir}
                       onClick={() => {
-                        toggleSort('medianFirstContactMs');
+                        toggleSort('medianResponseMs');
+                      }}
+                    />
+                  </th>
+                  <th scope="col" className={`${TH} text-right`}>
+                    <SortButton
+                      label="SLA rate"
+                      active={sortKey === 'slaRate'}
+                      dir={sortDir}
+                      onClick={() => {
+                        toggleSort('slaRate');
                       }}
                     />
                   </th>
                   <th scope="col" className={`${TH} text-right`}>
                     <SortButton
                       label="Overdue now"
-                      active={sortKey === 'overdue'}
+                      active={sortKey === 'overdueNow'}
                       dir={sortDir}
                       onClick={() => {
-                        toggleSort('overdue');
+                        toggleSort('overdueNow');
                       }}
                     />
                   </th>
@@ -214,6 +280,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                 {sorted.map((a) => {
                   const agentParam = a.agentId ?? 'unassigned';
                   const link = (drill: Drill) => leadsHref(range, { agent: agentParam, ...drill });
+                  const notMeasured = a.firstContact.responseNotMeasured;
                   return (
                     <tr key={agentParam} className="hover:bg-gray-50/60">
                       <th scope="row" className={`${TD} font-normal`}>
@@ -234,7 +301,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                       </th>
                       <td className={`${TD} text-right tabular-nums`}>
                         <Link to={link({})} className="hover:text-brand-700 hover:underline">
-                          {num(a.assigned)}
+                          {num(a.cohort.leadsCreated)}
                         </Link>
                       </td>
                       <td className={`${TD} text-right tabular-nums`}>
@@ -242,7 +309,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                           to={link({ reached: 'contacted', credit: 'firstContact' })}
                           className="hover:text-brand-700 hover:underline"
                         >
-                          {num(a.contacted)}
+                          {num(a.cohort.contacted)}
                         </Link>
                       </td>
                       <td
@@ -252,7 +319,7 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                           to={link({ status: 'won', closed: true })}
                           className="hover:underline"
                         >
-                          {num(a.won)}
+                          {num(a.outcomes.won)}
                         </Link>
                       </td>
                       <td className={`${TD} text-right tabular-nums`}>
@@ -260,22 +327,39 @@ export function AgentPerformancePanel({ agents, range }: { agents: AgentRow[]; r
                           to={link({ status: 'lost', closed: true })}
                           className="hover:text-brand-700 hover:underline"
                         >
-                          {num(a.lost)}
+                          {num(a.outcomes.lost)}
                         </Link>
                       </td>
+                      {showDealValue && (
+                        <td className={`${TD} text-right tabular-nums`}>
+                          {a.outcomes.wonValue === null
+                            ? '—'
+                            : formatMoney(a.outcomes.wonValue, currency)}
+                        </td>
+                      )}
                       <td className={`${TD} text-right font-semibold tabular-nums`}>
-                        {pct(a.conversion)}
+                        {pct(a.cohort.conversion)}
                       </td>
-                      <td className={`${TD} text-right tabular-nums text-gray-700`}>
-                        {formatDuration(a.medianFirstContactMs)}
+                      <td
+                        className={`${TD} text-right tabular-nums text-gray-700`}
+                        title={
+                          notMeasured > 0
+                            ? `Working hours. ${String(notMeasured)} legacy first contact${notMeasured === 1 ? '' : 's'} without recorded response time excluded.`
+                            : 'Working hours from assignment to first contact.'
+                        }
+                      >
+                        {formatDuration(a.firstContact.medianResponseMs)}
                       </td>
                       <td className={`${TD} text-right tabular-nums`}>
-                        {a.overdue > 0 ? (
+                        {pct(a.firstContactSla.rate)}
+                      </td>
+                      <td className={`${TD} text-right tabular-nums`}>
+                        {a.overdueNow > 0 ? (
                           <Link
                             to={`/admin/leads?agent=${agentParam}&flags=overdue`}
                             className="font-semibold text-status-lost-text hover:underline"
                           >
-                            {num(a.overdue)}
+                            {num(a.overdueNow)}
                           </Link>
                         ) : (
                           <span className="text-gray-400">0</span>
@@ -298,26 +382,27 @@ export function SourcePerformancePanel({
   range,
   agentId,
 }: {
-  data: ReportSummary;
+  data: PeriodDetail;
   range: Range;
   agentId?: string;
 }) {
-  const maxLeads = Math.max(...data.bySource.map((s) => s.leads), 1);
+  const maxLeads = Math.max(...data.sources.map((s) => s.leadsCreated), 1);
   const href = (source: string) =>
     leadsHref(range, { source, ...(agentId ? { agent: agentId } : {}) });
+  const showDealValue = data.dealValue.enabled;
 
   return (
     <Panel
       title="Lead Source Performance"
-      description="Volume and won conversion for leads created in this period, grouped by source."
+      description="Case-insensitive, whitespace-normalized source metrics for this period (matching CSV export)."
       bodyClassName=""
     >
-      {data.bySource.length === 0 ? (
+      {data.sources.length === 0 ? (
         <EmptyState title="No source data in this period">
           Leads created with a source will appear here.
         </EmptyState>
       ) : (
-        <TableShell minWidth={520} label="Lead source performance">
+        <TableShell minWidth={680} label="Lead source performance">
           <thead className="border-b border-gray-100 bg-gray-50/70">
             <tr>
               <th scope="col" className={TH}>
@@ -330,18 +415,28 @@ export function SourcePerformancePanel({
                 Leads
               </th>
               <th scope="col" className={`${TH} text-right`}>
-                Won
+                Won (period)
               </th>
               <th scope="col" className={`${TH} text-right`}>
-                Won rate
+                Lost (period)
+              </th>
+              {showDealValue && (
+                <th scope="col" className={`${TH} text-right`}>
+                  Won value
+                </th>
+              )}
+              <th scope="col" className={`${TH} text-right`}>
+                Cohort conv.
+              </th>
+              <th scope="col" className={`${TH} text-right`}>
+                SLA rate
               </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {data.bySource.map((src) => {
+            {data.sources.map((src) => {
               const key = src.source ?? NO_VALUE;
-              const label = src.source ?? 'No source';
-              const rate = src.leads > 0 ? Math.round((src.won / src.leads) * 1000) / 10 : null;
+              const label = src.source === null ? 'No source' : src.label;
               return (
                 <tr key={key} className="hover:bg-gray-50/60">
                   <th scope="row" className={`${TD} font-semibold text-gray-900`}>
@@ -349,20 +444,20 @@ export function SourcePerformancePanel({
                       {label}
                     </Link>
                   </th>
-                  <td className={`${TD} w-40`}>
+                  <td className={`${TD} w-32`}>
                     <span
                       className="block h-2 w-full overflow-hidden rounded-full bg-gray-100"
                       aria-hidden="true"
                     >
                       <span
                         className="block h-full rounded-full bg-brand-500"
-                        style={{ width: `${String((src.leads / maxLeads) * 100)}%` }}
+                        style={{ width: `${String((src.leadsCreated / maxLeads) * 100)}%` }}
                       />
                     </span>
                   </td>
                   <td className={`${TD} text-right tabular-nums`}>
                     <Link to={href(key)} className="hover:text-brand-700 hover:underline">
-                      {num(src.leads)}
+                      {num(src.leadsCreated)}
                     </Link>
                   </td>
                   <td
@@ -372,6 +467,7 @@ export function SourcePerformancePanel({
                       to={leadsHref(range, {
                         source: key,
                         status: 'won',
+                        closed: true,
                         ...(agentId ? { agent: agentId } : {}),
                       })}
                       className="hover:underline"
@@ -379,7 +475,28 @@ export function SourcePerformancePanel({
                       {num(src.won)}
                     </Link>
                   </td>
-                  <td className={`${TD} text-right font-semibold tabular-nums`}>{pct(rate)}</td>
+                  <td className={`${TD} text-right tabular-nums`}>
+                    <Link
+                      to={leadsHref(range, {
+                        source: key,
+                        status: 'lost',
+                        closed: true,
+                        ...(agentId ? { agent: agentId } : {}),
+                      })}
+                      className="hover:text-brand-700 hover:underline"
+                    >
+                      {num(src.lost)}
+                    </Link>
+                  </td>
+                  {showDealValue && (
+                    <td className={`${TD} text-right tabular-nums`}>
+                      {src.wonValue === null ? '—' : formatMoney(src.wonValue, data.currency.code)}
+                    </td>
+                  )}
+                  <td className={`${TD} text-right font-semibold tabular-nums`}>
+                    {pct(src.conversion)}
+                  </td>
+                  <td className={`${TD} text-right tabular-nums`}>{pct(src.slaRate)}</td>
                 </tr>
               );
             })}
@@ -396,7 +513,7 @@ export function SlaAndLostPanel({
   periodLabel,
   agentId,
 }: {
-  data: ReportSummary;
+  data: PeriodDetail;
   range: Range;
   periodLabel: string;
   agentId?: string;
@@ -404,20 +521,57 @@ export function SlaAndLostPanel({
   const timedAgents = data.agents
     .filter((a) => a.agentId !== null)
     .sort((a, b) => {
-      if (a.medianFirstContactMs === null) return 1;
-      if (b.medianFirstContactMs === null) return -1;
-      return a.medianFirstContactMs - b.medianFirstContactMs;
+      if (a.firstContact.medianResponseMs === null) return 1;
+      if (b.firstContact.medianResponseMs === null) return -1;
+      return a.firstContact.medianResponseMs - b.firstContact.medianResponseMs;
     });
 
-  const maxLost = Math.max(...data.byLostReason.map((r) => r.count), 1);
+  const maxLost = Math.max(...data.lostReasons.map((r) => r.count), 1);
+  const sla = data.totals.firstContactSla;
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <Panel
         title="First-Contact & Live Queue"
-        description="Historical period first-contact speed is separated below from live operational queue flags."
+        description="Historical period SLA and response speed are separated below from live open-lead flags."
       >
         <div className="space-y-5">
+          <div className="space-y-2">
+            <p className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
+              Historical first-contact SLA ({periodLabel})
+            </p>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5">
+                <p className="text-xs text-gray-500">SLA rate</p>
+                <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">{pct(sla.rate)}</p>
+              </div>
+              <div className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5">
+                <p className="text-xs text-gray-500">Met</p>
+                <p className="mt-1 text-xl font-bold text-status-won-text tabular-nums">
+                  {num(sla.met)}
+                </p>
+              </div>
+              <div className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5">
+                <p className="text-xs text-gray-500">Missed</p>
+                <p className="mt-1 text-xl font-bold text-status-lost-text tabular-nums">
+                  {num(sla.missed)}
+                </p>
+              </div>
+              <div className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5">
+                <p className="text-xs text-gray-500">Median response</p>
+                <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">
+                  {formatDuration(data.totals.firstContact.medianResponseMs)}
+                </p>
+              </div>
+            </div>
+            {(sla.notRecorded > 0 || data.totals.firstContact.responseNotMeasured > 0) && (
+              <p className="text-xs text-gray-500">
+                Legacy records without recorded response/SLA timing ({num(sla.notRecorded)} excluded
+                from rate) are shown separately rather than estimated.
+              </p>
+            )}
+          </div>
+
           <div className="space-y-2">
             <p className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
               Live operational status (right now, all open leads)
@@ -429,7 +583,7 @@ export function SlaAndLostPanel({
               >
                 <p className="text-xs text-gray-500">Overdue now</p>
                 <p className="mt-1 text-xl font-bold text-status-lost-text tabular-nums">
-                  {num(data.attention.overdue)}
+                  {num(data.now.overdue)}
                 </p>
               </Link>
               <Link
@@ -438,7 +592,7 @@ export function SlaAndLostPanel({
               >
                 <p className="text-xs text-gray-500">Stale now</p>
                 <p className="mt-1 text-xl font-bold text-accent-700 tabular-nums">
-                  {num(data.attention.stale)}
+                  {num(data.now.stale)}
                 </p>
               </Link>
               <Link
@@ -447,7 +601,7 @@ export function SlaAndLostPanel({
               >
                 <p className="text-xs text-gray-500">Needs agent</p>
                 <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">
-                  {num(data.attention.needsAssignment)}
+                  {num(data.now.needsAssignment)}
                 </p>
               </Link>
             </div>
@@ -468,7 +622,8 @@ export function SlaAndLostPanel({
                   >
                     <span className="font-medium text-gray-800">{a.name}</span>
                     <span className="font-semibold text-gray-900 tabular-nums">
-                      {formatDuration(a.medianFirstContactMs)}
+                      {formatDuration(a.firstContact.medianResponseMs)} · SLA{' '}
+                      {pct(a.firstContactSla.rate)}
                     </span>
                   </li>
                 ))}
@@ -482,13 +637,13 @@ export function SlaAndLostPanel({
         title="Lost Reasons"
         description="Leads closed as Lost during this period, grouped by reason."
       >
-        {data.byLostReason.length === 0 ? (
+        {data.lostReasons.length === 0 ? (
           <EmptyState title="No lost leads in this period">
             Closed-lost reasons for this period will appear here.
           </EmptyState>
         ) : (
           <ul className="-mx-2 space-y-1" aria-label="Lost reasons">
-            {data.byLostReason.map((r) => {
+            {data.lostReasons.map((r) => {
               const key = r.reason ?? NO_VALUE;
               const label = r.reason ?? 'No reason given';
               const to = leadsHref(range, {

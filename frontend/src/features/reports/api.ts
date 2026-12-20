@@ -2,10 +2,89 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { client } from '../../lib/api/client';
 import type { ApiSuccess } from '../../lib/api/types';
+import type { ReportSummary } from '../dashboard/api';
 import type { Range } from '../dashboard/drillDown';
+import type { LeadStatus } from '../leads/types';
 import type { ReportMode } from './period';
 
-export { useReportSummary, type AgentRow, type ReportSummary } from '../dashboard/api';
+export interface PeriodMetrics {
+  cohort: {
+    leadsCreated: number;
+    contacted: number;
+    qualified: number;
+    wonNow: number;
+    conversion: number | null;
+  };
+  outcomes: {
+    won: number;
+    lost: number;
+    wonValue: number | null;
+  };
+  contactWork: {
+    firstContactsMade: number;
+    callsLogged: number;
+    messagesLogged: number;
+  };
+  firstContact: {
+    owned: number;
+    medianResponseMs: number | null;
+    responseNotMeasured: number;
+  };
+  firstContactSla: {
+    met: number;
+    missed: number;
+    rate: number | null;
+    notApplicable: number;
+    notRecorded: number;
+  };
+  assignments: {
+    received: number;
+  };
+}
+
+export interface AgentDetailRow extends PeriodMetrics {
+  agentId: string | null;
+  name: string;
+  status: 'active' | 'invited' | 'deactivated' | null;
+  openNow: number;
+  overdueNow: number;
+}
+
+export interface SourceRow {
+  source: string | null;
+  label: string;
+  leadsCreated: number;
+  wonNow: number;
+  conversion: number | null;
+  won: number;
+  lost: number;
+  wonValue: number | null;
+  firstContactsOwned: number;
+  slaMet: number;
+  slaMissed: number;
+  slaRate: number | null;
+}
+
+export interface PeriodDetail {
+  timezone: string;
+  asOf: string;
+  boundaryNote: string;
+  currency: { code: string; minorUnits: number };
+  dealValue: { enabled: boolean; label: string };
+  period: string;
+  granularity: 'day' | 'month' | 'year';
+  partial: boolean;
+  start: string;
+  end: string;
+  filters: { agentId: string | null };
+  totals: PeriodMetrics;
+  funnel: { stage: 'new' | 'contacted' | 'qualified' | 'won'; count: number }[];
+  byStatus: Record<LeadStatus, number>;
+  agents: AgentDetailRow[];
+  sources: SourceRow[];
+  lostReasons: { reason: string | null; count: number }[];
+  now: { asOf: string; overdue: number; stale: number; needsAssignment: number };
+}
 
 export interface ReportTrendBucket {
   key: string;
@@ -32,8 +111,52 @@ interface ReportTrendsApiPayload {
 export type ReportExportKind = 'periods' | 'agents' | 'sources' | 'lostReasons';
 
 /**
+ * Fetches the single-source-of-truth monthly/yearly report from GET /reports/period-detail,
+ * matching GET /reports/export.csv and GET /reports/trends.
+ */
+export function usePeriodDetail(periodKey: string, agentId?: string) {
+  const params = {
+    period: periodKey,
+    ...(agentId ? { agentId } : {}),
+  };
+
+  return useQuery({
+    queryKey: ['reports', 'period-detail', params],
+    queryFn: async () =>
+      (await client.get<ApiSuccess<PeriodDetail>>('/reports/period-detail', { params })).data.data,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Adapts PeriodDetail into the ReportSummary shape expected by SummaryStrip and PipelinePanel. */
+export function toSummaryView(detail: PeriodDetail, range: Range): ReportSummary {
+  const open = detail.byStatus.new + detail.byStatus.contacted + detail.byStatus.qualified;
+  return {
+    range: { from: range.from, to: range.to, timezone: detail.timezone },
+    totals: {
+      leads: detail.totals.cohort.leadsCreated,
+      open,
+      won: detail.totals.outcomes.won,
+      lost: detail.totals.outcomes.lost,
+      wonValue: detail.totals.outcomes.wonValue ?? 0,
+      conversion: detail.totals.cohort.conversion,
+    },
+    byStatus: detail.byStatus,
+    funnel: detail.funnel,
+    agents: [],
+    bySource: [],
+    byLostReason: detail.lostReasons,
+    attention: {
+      overdue: detail.now.overdue,
+      stale: detail.now.stale,
+      needsAssignment: detail.now.needsAssignment,
+    },
+  };
+}
+
+/**
  * Fetches time-series trend buckets from GET /reports/trends.
- * If the route returns 404, returns { available: false, buckets: [] } so /reports/summary
+ * If the route returns 404, returns { available: false, buckets: [] } so period-detail
  * panels continue to render cleanly.
  */
 export function useReportTrends(mode: ReportMode, range: Range, agentId?: string) {
