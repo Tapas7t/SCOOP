@@ -26,6 +26,14 @@ import { User } from '../users/user.model.js';
 import { Activity, type ActivityDocument } from './activity.model.js';
 import { Lead, type LeadDocument } from './lead.model.js';
 import {
+  CONTACTED_FILTER,
+  closedOwnerIs,
+  firstContactOwnerIs,
+  leadsAssignedInRange,
+  legacyQualifiedLeadIds,
+  qualifiedFilter,
+} from '../reports/populations.js';
+import {
   isReopen,
   NOTE_EDIT_MINUTES,
   notePreview,
@@ -263,32 +271,39 @@ export async function leadListFilter(
     filter.nextFollowUpAt = { $ne: null, $lte: new Date(query.followUpDueBefore) };
     filter.status ??= { $in: [...OPEN_STATUSES] };
   }
+  const and = (filter.$and ??= []) as Record<string, unknown>[];
+  const owner = (value: string) => (value === 'unassigned' ? null : new Types.ObjectId(value));
+  let bounds: { $gte?: Date; $lte?: Date } | undefined;
   if (query.from || query.to) {
     const tenant = await currentTenant();
-    filter[query.dateField] = rangeBounds(tenant.timezone, query.from, query.to);
+    bounds = rangeBounds(tenant.timezone, query.from, query.to);
+  }
+  if (actor.role === 'admin') {
+    if (query.firstContactOwner) and.push(firstContactOwnerIs(owner(query.firstContactOwner)));
+    if (query.closedOwner) and.push(closedOwnerIs(owner(query.closedOwner)));
+    if (query.firstContactBy) filter.firstContactBy = new Types.ObjectId(query.firstContactBy);
+    if (query.assignedInRange) {
+      const ids = await leadsAssignedInRange(
+        new Types.ObjectId(query.assignedInRange),
+        bounds ?? {},
+      );
+      and.push({ _id: { $in: ids } });
+    }
+  }
+  if (query.sla) filter.firstContactSlaMet = query.sla === 'met';
+  // With assignedInRange the dates select the assignment events, not a field of the lead.
+  if (bounds && !(actor.role === 'admin' && query.assignedInRange)) {
+    filter[query.dateField] = bounds;
   }
   if (query.reached) {
-    // Same definitions as the dashboard funnel (reports.service).
-    const and = (filter.$and ??= []) as Record<string, unknown>[];
+    // Same definitions as the dashboard funnel (reports/populations.ts).
     if (query.reached === 'contacted') {
-      and.push({
-        $or: [
-          { firstContactAt: { $ne: null } },
-          { status: { $in: ['contacted', 'qualified', 'won'] } },
-        ],
-      });
+      and.push(CONTACTED_FILTER);
     } else {
-      // A Lost lead counts when its history shows it was Qualified first.
-      const lostAfterQualified = await Activity.distinct('leadId', {
-        type: 'status_changed',
-        'payload.to': 'qualified',
-      });
-      and.push({
-        $or: [
-          { status: { $in: ['qualified', 'won'] } },
-          { status: 'lost', _id: { $in: lostAfterQualified } },
-        ],
-      });
+      // Older Lost-after-Qualified leads are found in their history, bounded by the creation
+      // range start (as the dashboard); never an unbounded scan.
+      const since = query.dateField === 'createdAt' ? bounds?.$gte : undefined;
+      and.push(qualifiedFilter(await legacyQualifiedLeadIds(since)));
     }
   }
   if (query.search) {
@@ -297,10 +312,10 @@ export async function leadListFilter(
       filter.phoneE164 = new RegExp(escapeRegex(digits));
     } else {
       const pattern = new RegExp(escapeRegex(query.search), 'i');
-      const and = (filter.$and ??= []) as Record<string, unknown>[];
       and.push({ $or: [{ name: pattern }, { email: pattern }, { city: pattern }] });
     }
   }
+  if (and.length === 0) delete filter.$and; // MongoDB refuses an empty $and
   return filter;
 }
 

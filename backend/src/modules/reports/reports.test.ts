@@ -70,6 +70,8 @@ async function seed(tenant: TenantDocument, rows: Seed[]) {
               : {
                   assignedAt: new Date(row.createdAt),
                   firstContactAt: new Date(Date.parse(row.createdAt) + row.firstContactAfterMs),
+                  // As recorded at a first contact (working time; here the plain gap).
+                  firstContactResponseMs: row.firstContactAfterMs,
                 }),
           },
         },
@@ -251,6 +253,7 @@ describe('GET /reports/summary', () => {
         lost: 0,
         conversion: 0,
         medianFirstContactMs: null,
+        medianFirstContactNotMeasured: 0,
         overdue: 0,
       },
     ]);
@@ -352,8 +355,11 @@ describe('GET /reports/summary', () => {
     expect(await count({ reached: 'contacted' })).toBe(data.funnel[1]?.count);
     expect(await count({ reached: 'qualified' })).toBe(data.funnel[2]?.count);
     expect(await count({ assignedTo: asha.id })).toBe(ashaRow?.assigned);
-    expect(await count({ assignedTo: asha.id, reached: 'contacted' })).toBe(ashaRow?.contacted);
-    expect(await count({ assignedTo: asha.id, status: 'won', ...closed })).toBe(ashaRow?.won);
+    // Each agent number drills down by its own attribution (reports/populations.ts).
+    expect(await count({ firstContactOwner: asha.id, reached: 'contacted' })).toBe(
+      ashaRow?.contacted,
+    );
+    expect(await count({ closedOwner: asha.id, status: 'won', ...closed })).toBe(ashaRow?.won);
     expect(await count({ assignedTo: 'unassigned' })).toBe(1);
   });
 

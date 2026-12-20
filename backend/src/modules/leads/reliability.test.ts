@@ -14,6 +14,7 @@ import {
 import { inTransaction } from '../../db/transaction.js';
 import { addWorkingHours, workingMsBetween } from '../../utils/workingHours.js';
 import { rulesOf } from '../settings/rules.js';
+import { dateKeyIn } from '../../utils/timezone.js';
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
 import { createTestApp } from '../../test/testApp.js';
 import { FollowUp } from '../followUps/followUp.model.js';
@@ -828,5 +829,74 @@ describe('response time and SLA, recorded at the first contact', () => {
     await setStatus(agent, lead.id, { status: 'lost', lostReason: 'Price' }).expect(200);
     const lost = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
     expect(lost.reachedQualifiedAt?.getTime()).toBe(qualified.reachedQualifiedAt?.getTime());
+  });
+});
+
+describe('report drill-downs reproduce their numbers after a reassignment', () => {
+  it('first contact, closing owner, actor and assignment workload', async () => {
+    const { tenant, admin, agents } = await business(2);
+    const [asha, ravi] = [at(agents, 0), at(agents, 1)];
+    const moved = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Moves', phone: nextPhone(), assignedTo: asha.id }),
+    );
+    await createLead(admin, { name: 'Ravi own', phone: nextPhone(), assignedTo: ravi.id }).expect(
+      201,
+    );
+    await logCall(asha, moved.id).expect(201);
+    await assign(admin, [moved.id], ravi.id).expect(200);
+    await setStatus(ravi, moved.id, { status: 'lost', lostReason: 'Price' }).expect(200);
+
+    const day = dateKeyIn(tenant.timezone);
+    const range = { from: day, to: day };
+    const summary = async (agentId?: string) =>
+      dataOf<ReportSummary>(
+        await request(app)
+          .get('/api/v1/reports/summary')
+          .query({ ...range, ...(agentId ? { agentId } : {}) })
+          .set(admin.headers)
+          .expect(200),
+      );
+    const total = async (query: Record<string, string>) => {
+      const res = await request(app)
+        .get('/api/v1/leads')
+        .query({ ...range, ...query })
+        .set(admin.headers)
+        .expect(200);
+      return (res.body as { pagination: { total: number } }).pagination.total;
+    };
+    const rowOf = (r: ReportSummary, id: string) => r.agents.find((a) => a.agentId === id);
+
+    const team = await summary();
+    const ashaRow = rowOf(team, asha.id);
+    const raviRow = rowOf(team, ravi.id);
+    expect(ashaRow).toMatchObject({ assigned: 0, contacted: 1, lost: 0 });
+    expect(raviRow).toMatchObject({ assigned: 2, contacted: 0, lost: 1 });
+    // Each number's drill-down finds exactly its leads.
+    expect(await total({ firstContactOwner: asha.id, reached: 'contacted' })).toBe(1);
+    expect(await total({ firstContactOwner: ravi.id, reached: 'contacted' })).toBe(0);
+    expect(await total({ closedOwner: ravi.id, status: 'lost', dateField: 'closedAt' })).toBe(1);
+    expect(await total({ assignedTo: ravi.id })).toBe(raviRow?.assigned);
+    // The Agent page shows the same numbers as the agent's row (D2).
+    expect(rowOf(await summary(asha.id), asha.id)).toMatchObject({ contacted: 1, lost: 0 });
+    expect(rowOf(await summary(ravi.id), ravi.id)).toMatchObject({ contacted: 0, lost: 1 });
+    // Who actually made the contact, and the workload received (created-with-agent counts).
+    expect(await total({ firstContactBy: asha.id, dateField: 'firstContactAt' })).toBe(1);
+    expect(await total({ assignedInRange: asha.id })).toBe(1);
+    expect(await total({ assignedInRange: ravi.id })).toBe(2);
+  });
+
+  it('agents cannot use the report filters to reach other leads', async () => {
+    const { admin, agents } = await business(2);
+    const [asha, ravi] = [at(agents, 0), at(agents, 1)];
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Ravi only', phone: nextPhone(), assignedTo: ravi.id }),
+    );
+    await logCall(ravi, lead.id).expect(201);
+    const res = await request(app)
+      .get('/api/v1/leads')
+      .query({ firstContactOwner: ravi.id, assignedInRange: ravi.id })
+      .set(asha.headers)
+      .expect(200);
+    expect((res.body as { pagination: { total: number } }).pagination.total).toBe(0);
   });
 });

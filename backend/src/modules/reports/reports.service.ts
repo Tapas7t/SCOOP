@@ -3,11 +3,15 @@
 //     contacted, conversion (share of those leads that are Won now) and first-contact times.
 //   - Closed in the period (closedAt): Won and Lost counts, Won value and lost reasons.
 // Plus "right now" numbers that ignore the period: overdue / stale / needing an agent.
-// Agent attribution: "assigned" and conversion are by current owner (assignedTo); "contacted"
-// credits whose lead it was at the first contact (firstContactOwner, so an admin's call counts
-// for that agent; nobody's → Unassigned); Won / Lost credit whose lead it was when it closed
-// (closedOwner). Leads from before those fields existed fall back to assignedTo (unchanged
-// policy for older leads). Who actually did it stays in firstContactBy / closedBy and history.
+// Agent attribution (reports/populations.ts): "assigned" and conversion are by current owner
+// (assignedTo); "contacted" and the median response credit whose lead it was at the first
+// contact (firstContactOwner, so an admin's call counts for that agent; nobody's →
+// Unassigned), across the whole business also on the Agent page (?agentId); Won / Lost credit
+// whose lead it was when it closed (closedOwner). Leads from before those fields existed fall
+// back to assignedTo. Who actually did it stays in firstContactBy / closedBy and history.
+// Median first contact: the WORKING-time response recorded with each first contact; leads
+// without one (older, or nobody's at the time) are counted in medianFirstContactNotMeasured.
+// Won / Lost follow closedAt: a lead reopened later leaves the period it was closed in.
 // Aggregates start with the tenant $match the tenantScope plugin puts first. "Lost after being
 // Qualified" comes from one indexed query on the business's activities first (no per-lead
 // $lookup: that made the 90-day dashboard take seconds at 50,000 leads; see perf:check).
@@ -16,6 +20,15 @@ import { Types } from 'mongoose';
 import { AppError } from '../../utils/AppError.js';
 import { rangeBounds } from '../../utils/dateRange.js';
 import { Activity } from '../leads/activity.model.js';
+import {
+  CLOSED_OWNER,
+  CONTACTED_EXPR,
+  CONTACTED_FILTER,
+  FIRST_CONTACT_OWNER,
+  firstContactOwnerIs,
+  legacyQualifiedLeadIds,
+  qualifiedExpr,
+} from './populations.js';
 import { FollowUp } from '../followUps/followUp.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { LEAD_STATUSES, OPEN_STATUSES, type LeadStatus } from '../leads/lead.rules.js';
@@ -36,8 +49,13 @@ export interface AgentRow {
   lost: number;
   /** Of the leads assigned (created in the period), the share that is Won now. */
   conversion: number | null;
-  /** Median ms from assignment to first call/message, leads created in the period. */
+  /**
+   * Median WORKING ms from the assignment to the first call / message, recorded at that
+   * contact, for the first contacts credited to the agent (leads created in the period).
+   */
   medianFirstContactMs: number | null;
+  /** First contacts credited to the agent with no recorded response time. */
+  medianFirstContactNotMeasured: number;
   /** Right now: the agent's leads flagged Overdue. */
   overdue: number;
 }
@@ -80,14 +98,15 @@ export interface MyStats {
 interface CohortFacet {
   totals: { leads: number; contacted: number; qualified: number; won: number }[];
   byStatus: { _id: LeadStatus; count: number }[];
-  agents: {
-    _id: Types.ObjectId | null;
-    assigned: number;
-    won: number;
-    firstContact: number[];
-  }[];
+  agents: { _id: Types.ObjectId | null; assigned: number; won: number }[];
   bySource: { _id: string | null; leads: number; won: number }[];
-  contactedBy: { _id: Types.ObjectId | null; count: number }[];
+}
+
+/** First contacts per responsible owner, with their recorded response times. */
+interface ContactGroup {
+  _id: Types.ObjectId | null;
+  count: number;
+  responses: (number | null)[];
 }
 
 interface ClosedFacet {
@@ -109,18 +128,6 @@ function median(values: number[]): number | null {
 }
 
 const sum = (cond: unknown) => ({ $sum: { $cond: [cond, 1, 0] } });
-/** Whose first contact it is: the owner at that contact; assignedTo for leads from before. */
-const FIRST_CONTACT_OWNER = {
-  $cond: [
-    { $eq: [{ $type: '$firstContactOwner' }, 'missing'] },
-    '$assignedTo',
-    '$firstContactOwner',
-  ],
-};
-/** Whose closed lead it is: the owner when it closed; assignedTo for leads closed before that. */
-const CLOSED_OWNER = {
-  $cond: [{ $eq: [{ $type: '$closedOwner' }, 'missing'] }, '$assignedTo', '$closedOwner'],
-};
 
 export function createReportsService() {
   async function summary(tenantIdRaw: string, query: SummaryQuery): Promise<ReportSummary> {
@@ -142,145 +149,123 @@ export function createReportsService() {
         }
       : {};
 
-    // A Lost lead counts as having reached Qualified when its history says so. Such a change
-    // happens after the lead was created, so only activities since the range start matter.
-    const qualifiedBefore = await Activity.distinct('leadId', {
-      type: 'status_changed',
-      'payload.to': 'qualified',
-      createdAt: { $gte: bounds.$gte },
-    });
+    // Older Lost leads that were Qualified first, from their history since the range start.
+    const qualifiedBefore = await legacyQualifiedLeadIds(bounds.$gte);
 
-    const [cohortResult, closedResult, overdueByAgent, attention] = await Promise.all([
-      Lead.aggregate<CohortFacet>([
-        { $match: { isDeleted: false, createdAt: bounds, ...forAgent } },
-        {
-          $project: {
-            assignedTo: 1,
-            status: 1,
-            source: 1,
-            contactCredit: FIRST_CONTACT_OWNER,
-            contacted: {
-              $or: [
-                { $ne: [{ $ifNull: ['$firstContactAt', null] }, null] },
-                { $in: ['$status', ['contacted', 'qualified', 'won']] },
-              ],
+    const [cohortResult, contactGroups, closedResult, overdueByAgent, attention] =
+      await Promise.all([
+        Lead.aggregate<CohortFacet>([
+          { $match: { isDeleted: false, createdAt: bounds, ...forAgent } },
+          {
+            $project: {
+              assignedTo: 1,
+              status: 1,
+              source: 1,
+              contacted: CONTACTED_EXPR,
+              qualified: qualifiedExpr(qualifiedBefore),
+              won: { $eq: ['$status', 'won'] },
             },
-            qualified: {
-              $or: [
-                { $in: ['$status', ['qualified', 'won']] },
-                { $and: [{ $eq: ['$status', 'lost'] }, { $in: ['$_id', qualifiedBefore] }] },
-              ],
-            },
-            won: { $eq: ['$status', 'won'] },
-            firstContactMs: {
-              $cond: [
+          },
+          {
+            $facet: {
+              totals: [
                 {
-                  $and: [
-                    { $ne: [{ $ifNull: ['$firstContactAt', null] }, null] },
-                    { $ne: [{ $ifNull: ['$assignedAt', null] }, null] },
-                    { $gte: ['$firstContactAt', '$assignedAt'] },
-                  ],
+                  $group: {
+                    _id: null,
+                    leads: { $sum: 1 },
+                    contacted: sum('$contacted'),
+                    qualified: sum('$qualified'),
+                    won: sum('$won'),
+                  },
                 },
-                { $subtract: ['$firstContactAt', '$assignedAt'] },
-                null,
+              ],
+              byStatus: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
+              agents: [{ $group: { _id: '$assignedTo', assigned: { $sum: 1 }, won: sum('$won') } }],
+              bySource: [
+                {
+                  $group: {
+                    _id: { $ifNull: ['$source', null] },
+                    leads: { $sum: 1 },
+                    won: sum('$won'),
+                  },
+                },
+                { $sort: { leads: -1, _id: 1 } },
               ],
             },
           },
-        },
-        {
-          $facet: {
-            totals: [
-              {
-                $group: {
-                  _id: null,
-                  leads: { $sum: 1 },
-                  contacted: sum('$contacted'),
-                  qualified: sum('$qualified'),
-                  won: sum('$won'),
-                },
-              },
-            ],
-            byStatus: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
-            contactedBy: [
-              { $match: { contacted: true } },
-              { $group: { _id: '$contactCredit', count: { $sum: 1 } } },
-            ],
-            agents: [
-              {
-                $group: {
-                  _id: '$assignedTo',
-                  assigned: { $sum: 1 },
-                  won: sum('$won'),
-                  // $push skips missing values; nulls are filtered below.
-                  firstContact: { $push: '$firstContactMs' },
-                },
-              },
-            ],
-            bySource: [
-              {
-                $group: {
-                  _id: { $ifNull: ['$source', null] },
-                  leads: { $sum: 1 },
-                  won: sum('$won'),
-                },
-              },
-              { $sort: { leads: -1, _id: 1 } },
-            ],
+        ]),
+        // First contacts by the owner responsible at the time (all the business's leads created
+        // in the period, also on the Agent page), with their recorded working-time responses.
+        Lead.aggregate<ContactGroup>([
+          {
+            $match: {
+              isDeleted: false,
+              createdAt: bounds,
+              ...CONTACTED_FILTER,
+              ...(agentId ? { $and: [firstContactOwnerIs(agentId)] } : {}),
+            },
           },
-        },
-      ]),
-      Lead.aggregate<ClosedFacet>([
-        {
-          $match: {
-            isDeleted: false,
-            status: { $in: ['won', 'lost'] },
-            closedAt: bounds,
-            ...forClosedAgent,
+          {
+            $group: {
+              _id: FIRST_CONTACT_OWNER,
+              count: { $sum: 1 },
+              // $push skips missing values; nulls are filtered below.
+              responses: { $push: '$firstContactResponseMs' },
+            },
           },
-        },
-        {
-          $facet: {
-            totals: [
-              {
-                $group: {
-                  _id: null,
-                  won: sum({ $eq: ['$status', 'won'] }),
-                  lost: sum({ $eq: ['$status', 'lost'] }),
-                  wonValue: {
-                    $sum: {
-                      $cond: [{ $eq: ['$status', 'won'] }, { $ifNull: ['$wonValue', 0] }, 0],
+        ]),
+        Lead.aggregate<ClosedFacet>([
+          {
+            $match: {
+              isDeleted: false,
+              status: { $in: ['won', 'lost'] },
+              closedAt: bounds,
+              ...forClosedAgent,
+            },
+          },
+          {
+            $facet: {
+              totals: [
+                {
+                  $group: {
+                    _id: null,
+                    won: sum({ $eq: ['$status', 'won'] }),
+                    lost: sum({ $eq: ['$status', 'lost'] }),
+                    wonValue: {
+                      $sum: {
+                        $cond: [{ $eq: ['$status', 'won'] }, { $ifNull: ['$wonValue', 0] }, 0],
+                      },
                     },
                   },
                 },
-              },
-            ],
-            agents: [
-              {
-                $group: {
-                  _id: CLOSED_OWNER,
-                  won: sum({ $eq: ['$status', 'won'] }),
-                  lost: sum({ $eq: ['$status', 'lost'] }),
+              ],
+              agents: [
+                {
+                  $group: {
+                    _id: CLOSED_OWNER,
+                    won: sum({ $eq: ['$status', 'won'] }),
+                    lost: sum({ $eq: ['$status', 'lost'] }),
+                  },
                 },
-              },
-            ],
-            byLostReason: [
-              { $match: { status: 'lost' } },
-              { $group: { _id: { $ifNull: ['$lostReason', null] }, count: { $sum: 1 } } },
-              { $sort: { count: -1, _id: 1 } },
-            ],
+              ],
+              byLostReason: [
+                { $match: { status: 'lost' } },
+                { $group: { _id: { $ifNull: ['$lostReason', null] }, count: { $sum: 1 } } },
+                { $sort: { count: -1, _id: 1 } },
+              ],
+            },
           },
-        },
-      ]),
-      Lead.aggregate<{ _id: Types.ObjectId | null; count: number }>([
-        { $match: { isDeleted: false, 'flags.overdue': true, ...forAgent } },
-        { $group: { _id: '$assignedTo', count: { $sum: 1 } } },
-      ]),
-      Promise.all([
-        Lead.countDocuments({ isDeleted: false, 'flags.overdue': true, ...forAgent }),
-        Lead.countDocuments({ isDeleted: false, 'flags.stale': true, ...forAgent }),
-        agentId ? 0 : Lead.countDocuments({ isDeleted: false, 'flags.needsAssignment': true }),
-      ]),
-    ]);
+        ]),
+        Lead.aggregate<{ _id: Types.ObjectId | null; count: number }>([
+          { $match: { isDeleted: false, 'flags.overdue': true, ...forAgent } },
+          { $group: { _id: '$assignedTo', count: { $sum: 1 } } },
+        ]),
+        Promise.all([
+          Lead.countDocuments({ isDeleted: false, 'flags.overdue': true, ...forAgent }),
+          Lead.countDocuments({ isDeleted: false, 'flags.stale': true, ...forAgent }),
+          agentId ? 0 : Lead.countDocuments({ isDeleted: false, 'flags.needsAssignment': true }),
+        ]),
+      ]);
 
     const cohort = cohortResult[0];
     const closed = closedResult[0];
@@ -297,7 +282,7 @@ export function createReportsService() {
     const cohortBy = new Map((cohort?.agents ?? []).map((g) => [key(g._id), g]));
     const closedBy = new Map((closed?.agents ?? []).map((g) => [key(g._id), g]));
     const overdueBy = new Map(overdueByAgent.map((g) => [key(g._id), g.count]));
-    const contactedBy = new Map((cohort?.contactedBy ?? []).map((g) => [key(g._id), g.count]));
+    const contactedBy = new Map(contactGroups.map((g) => [key(g._id), g]));
     const ids = [...cohortBy.keys(), ...closedBy.keys(), ...overdueBy.keys()]
       .filter((k) => k !== 'none')
       .map((k) => new Types.ObjectId(k));
@@ -322,16 +307,19 @@ export function createReportsService() {
     const row = (k: string, base: Pick<AgentRow, 'agentId' | 'name' | 'status'>): AgentRow => {
       const g = cohortBy.get(k);
       const assigned = g?.assigned ?? 0;
+      const contacts = contactedBy.get(k);
+      const measured = (contacts?.responses ?? []).filter(
+        (v): v is number => typeof v === 'number',
+      );
       return {
         ...base,
         assigned,
-        contacted: contactedBy.get(k) ?? 0,
+        contacted: contacts?.count ?? 0,
         won: closedBy.get(k)?.won ?? 0,
         lost: closedBy.get(k)?.lost ?? 0,
         conversion: percent(g?.won ?? 0, assigned),
-        medianFirstContactMs: median(
-          (g?.firstContact ?? []).filter((v): v is number => typeof v === 'number'),
-        ),
+        medianFirstContactMs: median(measured),
+        medianFirstContactNotMeasured: (contacts?.count ?? 0) - measured.length,
         overdue: overdueBy.get(k) ?? 0,
       };
     };
