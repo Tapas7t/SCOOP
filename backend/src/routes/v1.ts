@@ -79,7 +79,14 @@ export function createV1Router(deps: V1Deps): Router {
     }),
   );
   router.use('/settings', createSettingsRouter({ accessTokenSecret }));
-  router.use('/reports', createReportsRouter({ reports: deps.reports, accessTokenSecret }));
+  router.use(
+    '/reports',
+    createReportsRouter({
+      reports: deps.reports,
+      accessTokenSecret,
+      ...(deps.exportsPerHour === undefined ? {} : { exportsPerHour: deps.exportsPerHour }),
+    }),
+  );
   router.use(
     '/platform',
     createPlatformRouter({

@@ -45,6 +45,8 @@ interface Case {
   attach?: boolean;
 }
 
+/** The current year: report periods may not be in the future. */
+const YEAR = String(new Date().getUTCFullYear());
 const future = () => new Date(Date.now() + 86_400_000).toISOString();
 const CASES: Case[] = [
   // Leads
@@ -321,6 +323,63 @@ const CASES: Case[] = [
     expect: 'denied',
   },
   { method: 'GET', route: '/reports/me', url: () => '/reports/me', who: 'agentB', expect: 'own' },
+  {
+    method: 'GET',
+    route: '/reports/periods',
+    url: () => `/reports/periods?granularity=year&from=${YEAR}&to=${YEAR}`,
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
+    method: 'GET',
+    route: '/reports/periods',
+    url: () => `/reports/periods?granularity=year&from=${YEAR}&to=${YEAR}&agentId=${agentA.id}`,
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'GET',
+    route: '/reports/period-detail',
+    url: () => `/reports/period-detail?period=${YEAR}`,
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
+    method: 'GET',
+    route: '/reports/period-detail',
+    url: () => `/reports/period-detail?period=${YEAR}&agentId=${agentA.id}`,
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'GET',
+    route: '/reports/trends',
+    url: () => `/reports/trends?granularity=month&from=${YEAR}-01-01&to=${YEAR}-12-31`,
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
+    method: 'GET',
+    route: '/reports/trends',
+    url: () =>
+      `/reports/trends?granularity=month&from=${YEAR}-01-01&to=${YEAR}-12-31&agentId=${agentA.id}`,
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'GET',
+    route: '/reports/export.csv',
+    url: () => `/reports/export.csv?report=agents&period=${YEAR}`,
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
+    method: 'GET',
+    route: '/reports/export.csv',
+    url: () => `/reports/export.csv?report=agents&period=${YEAR}&agentId=${agentA.id}`,
+    who: 'adminB',
+    expect: 'denied',
+  },
   // The signed-in user's own records
   { method: 'GET', route: '/users/me', url: () => '/users/me', who: 'agentB', expect: 'own' },
   {
