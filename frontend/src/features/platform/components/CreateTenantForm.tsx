@@ -1,26 +1,19 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
+import { BuildingIcon } from '../../../components/icons';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
-import { TextField } from '../../../components/ui/TextField';
 import { SelectField } from '../../../components/ui/SelectField';
-import { INDUSTRIES, INDUSTRY_LABELS } from '../../auth/industries';
+import { TextField } from '../../../components/ui/TextField';
 import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
+import { INDUSTRIES, INDUSTRY_LABELS } from '../../auth/industries';
 import { emailField } from '../../auth/schemas';
 import { useCreateTenant } from '../queries';
-import { BuildingIcon } from '../../../components/icons';
-
-function isTimeZone(value: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { TimezoneSelector } from './TimezoneSelector';
+import { isValidIanaTimeZone } from './timezones';
 
 const createTenantSchema = z.object({
   name: z
@@ -31,7 +24,7 @@ const createTenantSchema = z.object({
   timezone: z
     .string()
     .trim()
-    .refine(isTimeZone, { error: 'Use an IANA time zone, e.g. Asia/Kolkata' }),
+    .refine(isValidIanaTimeZone, { error: 'Select a valid IANA time zone, e.g. Asia/Kolkata' }),
   adminName: z
     .string()
     .trim()
@@ -44,7 +37,7 @@ type CreateTenantValues = z.input<typeof createTenantSchema>;
 
 const FIELDS = ['name', 'timezone', 'adminName', 'adminEmail', 'industry'] as const;
 
-export function CreateTenantForm() {
+export function CreateTenantForm({ onCreated }: { onCreated?: () => void }) {
   const createTenant = useCreateTenant();
   const [result, setResult] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -52,6 +45,8 @@ export function CreateTenantForm() {
     register,
     handleSubmit,
     reset,
+    control,
+    setValue,
     setError,
     formState: { errors, isSubmitting },
   } = useForm<CreateTenantValues>({
@@ -64,6 +59,8 @@ export function CreateTenantForm() {
       industry: 'other',
     },
   });
+
+  const timezoneValue = useWatch({ control, name: 'timezone' });
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
@@ -88,6 +85,7 @@ export function CreateTenantForm() {
             },
       );
       reset();
+      onCreated?.();
     } catch (error) {
       const apiError = toApiError(error);
       if (apiError.code === 'CONFLICT') {
@@ -100,57 +98,52 @@ export function CreateTenantForm() {
   });
 
   return (
-    <section
-      aria-labelledby="create-tenant-heading"
-      className="rounded-xl bg-white p-5 border border-gray-200 shadow-panel"
-    >
-      <h2 id="create-tenant-heading" className="text-base font-semibold">
-        Add a business
-      </h2>
-      <p className="mt-1 text-sm text-gray-600">
-        The first admin gets an email invite to set their password.
+    <form onSubmit={(event) => void onSubmit(event)} noValidate className="space-y-4">
+      <p className="text-sm text-gray-600">
+        Provision a new workspace and send an email invitation to its first business admin.
       </p>
-      <form onSubmit={(event) => void onSubmit(event)} noValidate className="mt-4 space-y-4">
-        {result && <Alert tone={result.tone}>{result.text}</Alert>}
-        {formError && <Alert tone="error">{formError}</Alert>}
-        <TextField label="Business name" error={errors.name?.message} {...register('name')} />
-        <SelectField
-          label="Industry"
-          hint="Sets up lead sources, lost reasons and the deal value name."
-          error={errors.industry?.message}
-          {...register('industry')}
-        >
-          {INDUSTRIES.map((value) => (
-            <option key={value} value={value}>
-              {INDUSTRY_LABELS[value]}
-            </option>
-          ))}
-        </SelectField>
-        <TextField
-          label="Time zone"
-          hint="IANA name, e.g. Asia/Kolkata"
-          error={errors.timezone?.message}
-          {...register('timezone')}
-        />
-        <TextField
-          label="Admin name"
-          autoComplete="off"
-          error={errors.adminName?.message}
-          {...register('adminName')}
-        />
-        <TextField
-          label="Admin email"
-          type="email"
-          autoComplete="off"
-          inputMode="email"
-          error={errors.adminEmail?.message}
-          {...register('adminEmail')}
-        />
-        <Button type="submit" fullWidth loading={isSubmitting}>
+      {result && <Alert tone={result.tone}>{result.text}</Alert>}
+      {formError && <Alert tone="error">{formError}</Alert>}
+      <TextField label="Business name" error={errors.name?.message} {...register('name')} />
+      <SelectField
+        label="Industry"
+        hint="Pre-fills lead sources, lost reasons, and the deal value label."
+        error={errors.industry?.message}
+        {...register('industry')}
+      >
+        {INDUSTRIES.map((value) => (
+          <option key={value} value={value}>
+            {INDUSTRY_LABELS[value]}
+          </option>
+        ))}
+      </SelectField>
+
+      <TimezoneSelector
+        value={timezoneValue}
+        onChange={(tz) => {
+          setValue('timezone', tz, { shouldValidate: true, shouldDirty: true });
+        }}
+        error={errors.timezone?.message}
+      />
+
+      <TextField
+        label="First admin name"
+        error={errors.adminName?.message}
+        {...register('adminName')}
+      />
+      <TextField
+        label="First admin email"
+        type="email"
+        autoComplete="off"
+        error={errors.adminEmail?.message}
+        {...register('adminEmail')}
+      />
+      <div className="pt-2">
+        <Button type="submit" loading={isSubmitting} className="w-full">
           <BuildingIcon className="size-4" />
-          Create business and send invite
+          Create business
         </Button>
-      </form>
-    </section>
+      </div>
+    </form>
   );
 }

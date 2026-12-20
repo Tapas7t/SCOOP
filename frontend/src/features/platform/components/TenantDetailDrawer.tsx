@@ -1,0 +1,304 @@
+import { useState } from 'react';
+import { BanIcon, CheckCircleIcon, MailIcon, PhoneIcon } from '../../../components/icons';
+import { Alert } from '../../../components/ui/Alert';
+import { Badge } from '../../../components/ui/Badge';
+import { Button } from '../../../components/ui/Button';
+import { Drawer } from '../../../components/ui/Drawer';
+import { toApiError } from '../../../lib/api/errors';
+import { formatPhone } from '../../../lib/format';
+import { INDUSTRY_LABELS } from '../../auth/industries';
+import { useApproveTenant, useUpdateTenantStatus } from '../queries';
+import type { TenantListItem, TenantStatus } from '../types';
+import { formatUtcOffset } from './timezones';
+
+const STATUS_TONE: Record<TenantStatus, 'green' | 'amber' | 'red' | 'slate'> = {
+  pending: 'amber',
+  active: 'green',
+  suspended: 'amber',
+  rejected: 'slate',
+  deleted: 'red',
+};
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+
+interface TenantDetailDrawerProps {
+  tenant: TenantListItem | null;
+  onClose: () => void;
+}
+
+export function TenantDetailDrawer({ tenant, onClose }: TenantDetailDrawerProps) {
+  const updateStatus = useUpdateTenantStatus();
+  const approve = useApproveTenant();
+  const [confirmSuspend, setConfirmSuspend] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+
+  const error = updateStatus.error ?? approve.error;
+
+  const handleClose = () => {
+    setConfirmSuspend(false);
+    setActionNotice(null);
+    onClose();
+  };
+
+  const verified = tenant?.signup ? tenant.signup.emailVerified : true;
+
+  return (
+    <Drawer
+      open={tenant !== null}
+      onClose={handleClose}
+      label="Business details"
+      title={
+        tenant ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="truncate text-base font-semibold text-gray-900">{tenant.name}</h2>
+            <Badge tone={STATUS_TONE[tenant.status]}>{tenant.status}</Badge>
+          </div>
+        ) : undefined
+      }
+    >
+      {tenant && (
+        <div className="space-y-5">
+          {actionNotice && <Alert tone="success">{actionNotice}</Alert>}
+          {error && <Alert tone="error">{toApiError(error).message}</Alert>}
+
+          {/* Business Profile */}
+          <section className="rounded-xl border border-gray-200 bg-white p-4">
+            <h3 className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
+              Business profile
+            </h3>
+            <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <dt className="text-xs text-gray-500">Slug</dt>
+                <dd className="mt-0.5 font-mono text-gray-900">{tenant.slug}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-gray-500">Industry</dt>
+                <dd className="mt-0.5 text-gray-900">
+                  {tenant.industry ? INDUSTRY_LABELS[tenant.industry] : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-gray-500">Country / Currency</dt>
+                <dd className="mt-0.5 text-gray-900">
+                  {tenant.country} · {tenant.currency}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-gray-500">Created</dt>
+                <dd className="mt-0.5 text-gray-900">
+                  {dateFormat.format(new Date(tenant.createdAt))}
+                </dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-xs text-gray-500">Time zone</dt>
+                <dd className="mt-0.5 font-medium text-gray-900">
+                  {tenant.timezone}{' '}
+                  <span className="text-xs font-normal text-gray-500 tabular-nums">
+                    ({formatUtcOffset(tenant.timezone)})
+                  </span>
+                </dd>
+                <p className="mt-0.5 text-xs text-gray-500">
+                  Determines reporting period boundaries, business dates, and SLA working hours.
+                </p>
+              </div>
+            </dl>
+          </section>
+
+          {/* Team & User Counts */}
+          <section className="rounded-xl border border-gray-200 bg-white p-4">
+            <h3 className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
+              Users &amp; roles
+            </h3>
+            <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-lg bg-gray-50 p-2.5">
+                <dd className="text-lg font-bold text-gray-900 tabular-nums">
+                  {tenant.userCounts.total}
+                </dd>
+                <dt className="text-xs text-gray-500">Total users</dt>
+              </div>
+              <div className="rounded-lg bg-gray-50 p-2.5">
+                <dd className="text-lg font-bold text-gray-900 tabular-nums">
+                  {tenant.userCounts.admins}
+                </dd>
+                <dt className="text-xs text-gray-500">Admins</dt>
+              </div>
+              <div className="rounded-lg bg-gray-50 p-2.5">
+                <dd className="text-lg font-bold text-gray-900 tabular-nums">
+                  {tenant.userCounts.agents}
+                </dd>
+                <dt className="text-xs text-gray-500">Agents</dt>
+              </div>
+              <div className="rounded-lg bg-gray-50 p-2.5">
+                <dd className="text-base font-semibold text-status-won-text tabular-nums">
+                  {tenant.userCounts.active}
+                </dd>
+                <dt className="text-xs text-gray-500">Active</dt>
+              </div>
+              <div className="rounded-lg bg-gray-50 p-2.5">
+                <dd className="text-base font-semibold text-brand-700 tabular-nums">
+                  {tenant.userCounts.invited}
+                </dd>
+                <dt className="text-xs text-gray-500">Invited</dt>
+              </div>
+              <div className="rounded-lg bg-gray-50 p-2.5">
+                <dd className="text-base font-semibold text-gray-600 tabular-nums">
+                  {tenant.userCounts.deactivated}
+                </dd>
+                <dt className="text-xs text-gray-500">Deactivated</dt>
+              </div>
+            </dl>
+          </section>
+
+          {/* Signup & Verification Status */}
+          <section className="rounded-xl border border-gray-200 bg-white p-4">
+            <h3 className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
+              Onboarding &amp; verification
+            </h3>
+            {tenant.signup ? (
+              <div className="mt-3 space-y-2.5 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={tenant.signup.emailVerified ? 'green' : 'amber'}>
+                    {tenant.signup.emailVerified ? 'Email verified' : 'Email not verified'}
+                  </Badge>
+                  {tenant.signup.decidedAt && (
+                    <span className="text-xs text-gray-500">
+                      Decided {dateFormat.format(new Date(tenant.signup.decidedAt))}
+                    </span>
+                  )}
+                </div>
+                {tenant.signup.owner && (
+                  <div className="space-y-1 text-gray-700">
+                    <p className="font-medium text-gray-900">{tenant.signup.owner.name}</p>
+                    {tenant.signup.owner.email && (
+                      <p className="flex items-center gap-1.5 text-xs text-gray-600">
+                        <MailIcon className="size-3.5" />
+                        {tenant.signup.owner.email}
+                      </p>
+                    )}
+                    {tenant.signup.owner.phone && (
+                      <p className="flex items-center gap-1.5 text-xs text-gray-600 tabular-nums">
+                        <PhoneIcon className="size-3.5" />
+                        {formatPhone(tenant.signup.owner.phone)}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {tenant.signup.rejectionReason && (
+                  <p className="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-700">
+                    <span className="font-semibold">Rejection note:</span>{' '}
+                    {tenant.signup.rejectionReason}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-gray-600">
+                Provisioned directly by a Platform Owner.
+              </p>
+            )}
+          </section>
+
+          {/* Management Actions */}
+          {tenant.status !== 'deleted' && (
+            <section className="rounded-xl border border-gray-200 bg-white p-4">
+              <h3 className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
+                Management actions
+              </h3>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {tenant.status === 'active' &&
+                  (!confirmSuspend ? (
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setConfirmSuspend(true);
+                        setActionNotice(null);
+                      }}
+                    >
+                      <BanIcon className="size-4" />
+                      Suspend business
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        variant="danger"
+                        loading={updateStatus.isPending}
+                        onClick={() => {
+                          updateStatus.mutate(
+                            { id: tenant.id, status: 'suspended' },
+                            {
+                              onSuccess: (res) => {
+                                setConfirmSuspend(false);
+                                setActionNotice(
+                                  `${tenant.name} suspended (${String(res.sessionsRevoked)} active session${res.sessionsRevoked === 1 ? '' : 's'} revoked).`,
+                                );
+                              },
+                            },
+                          );
+                        }}
+                      >
+                        <BanIcon className="size-4" />
+                        Confirm suspend
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          setConfirmSuspend(false);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  ))}
+
+                {tenant.status === 'suspended' && (
+                  <Button
+                    variant="secondary"
+                    loading={updateStatus.isPending}
+                    onClick={() => {
+                      updateStatus.mutate(
+                        { id: tenant.id, status: 'active' },
+                        {
+                          onSuccess: () => {
+                            setActionNotice(`${tenant.name} reactivated.`);
+                          },
+                        },
+                      );
+                    }}
+                  >
+                    <CheckCircleIcon className="size-4" />
+                    Reactivate business
+                  </Button>
+                )}
+
+                {(tenant.status === 'rejected' || tenant.status === 'pending') && (
+                  <div className="space-y-2">
+                    <Button
+                      loading={approve.isPending}
+                      disabled={!verified || approve.isPending}
+                      onClick={() => {
+                        approve.mutate(tenant.id, {
+                          onSuccess: (res) => {
+                            setActionNotice(
+                              `${tenant.name} approved.${res.emailSent ? ' Owner emailed.' : ''}`,
+                            );
+                          },
+                        });
+                      }}
+                    >
+                      <CheckCircleIcon className="size-4" />
+                      Approve business
+                    </Button>
+                    {!verified && (
+                      <p className="text-xs text-amber-800">
+                        Email verification is required before approval.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+    </Drawer>
+  );
+}

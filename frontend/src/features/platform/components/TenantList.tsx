@@ -1,12 +1,19 @@
 import { useState } from 'react';
+import { BanIcon, CheckCircleIcon, SearchIcon } from '../../../components/icons';
 import { Alert } from '../../../components/ui/Alert';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
+import { EmptyState } from '../../../components/ui/EmptyState';
+import { Pagination } from '../../../components/ui/Pagination';
+import { Panel } from '../../../components/ui/Panel';
+import { Segment, SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { Spinner } from '../../../components/ui/Spinner';
+import { TableShell, TD, TH } from '../../../components/ui/Table';
 import { toApiError } from '../../../lib/api/errors';
+import { INDUSTRY_LABELS } from '../../auth/industries';
 import { useApproveTenant, useTenants, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
-import { BanIcon, CheckCircleIcon } from '../../../components/icons';
+import { formatUtcOffset } from './timezones';
 
 const STATUS_TONE: Record<TenantStatus, 'green' | 'amber' | 'red' | 'slate'> = {
   pending: 'amber',
@@ -16,6 +23,14 @@ const STATUS_TONE: Record<TenantStatus, 'green' | 'amber' | 'red' | 'slate'> = {
   deleted: 'red',
 };
 
+const STATUS_FILTERS: { value: 'all' | TenantStatus; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'suspended', label: 'Suspended' },
+  { value: 'rejected', label: 'Rejected' },
+];
+
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 function StatusAction({ tenant }: { tenant: TenantListItem }) {
@@ -24,7 +39,6 @@ function StatusAction({ tenant }: { tenant: TenantListItem }) {
   const suspend = tenant.status === 'active';
   const error = update.error ? toApiError(update.error).message : null;
 
-  // Signups waiting for a decision are handled in the approval queue above.
   if (tenant.status === 'deleted' || tenant.status === 'pending') return null;
   if (tenant.status === 'rejected') return <ApproveRejected tenant={tenant} />;
   if (suspend && !confirming) {
@@ -42,7 +56,7 @@ function StatusAction({ tenant }: { tenant: TenantListItem }) {
   }
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {error && <span className="text-sm text-red-600">{error}</span>}
+      {error && <span className="text-xs text-red-600">{error}</span>}
       {suspend && (
         <Button
           variant="ghost"
@@ -75,13 +89,12 @@ function StatusAction({ tenant }: { tenant: TenantListItem }) {
   );
 }
 
-/** A business rejected earlier can still be approved. */
 function ApproveRejected({ tenant }: { tenant: TenantListItem }) {
   const approve = useApproveTenant();
   const error = approve.error ? toApiError(approve.error).message : null;
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {error && <span className="text-sm text-red-600">{error}</span>}
+      {error && <span className="text-xs text-red-600">{error}</span>}
       <Button
         variant="secondary"
         loading={approve.isPending}
@@ -97,9 +110,24 @@ function ApproveRejected({ tenant }: { tenant: TenantListItem }) {
   );
 }
 
-export function TenantList() {
+export function TenantList({
+  statusFilter,
+  onStatusFilterChange,
+  onSelectTenant,
+}: {
+  statusFilter: 'all' | TenantStatus;
+  onStatusFilterChange: (next: 'all' | TenantStatus) => void;
+  onSelectTenant: (tenant: TenantListItem) => void;
+}) {
   const [page, setPage] = useState(1);
-  const tenants = useTenants(page);
+  const [search, setSearch] = useState('');
+
+  const tenants = useTenants(page, 20, statusFilter === 'all' ? undefined : statusFilter);
+
+  const handleStatusChange = (next: 'all' | TenantStatus) => {
+    setPage(1);
+    onStatusFilterChange(next);
+  };
 
   if (tenants.isPending) {
     return (
@@ -114,72 +142,209 @@ export function TenantList() {
   }
 
   const { data, pagination } = tenants.data;
+  const q = search.trim().toLowerCase();
+  const visible = q
+    ? data.filter(
+        (t) =>
+          t.name.toLowerCase().includes(q) ||
+          t.slug.toLowerCase().includes(q) ||
+          t.timezone.toLowerCase().includes(q),
+      )
+    : data;
+
   return (
-    <section aria-labelledby="tenants-heading" className="space-y-3">
-      <div className="flex items-baseline justify-between">
-        <h2 id="tenants-heading" className="text-base font-semibold">
-          Businesses
-        </h2>
-        <span className="text-sm text-gray-500">{pagination.total} total</span>
+    <Panel
+      title="Businesses"
+      description={`${String(pagination.total)} ${statusFilter === 'all' ? 'total' : statusFilter} business${pagination.total === 1 ? '' : 'es'}.`}
+      bodyClassName=""
+      actions={
+        <div className="relative w-full sm:w-64">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-gray-400" />
+          <input
+            type="search"
+            value={search}
+            aria-label="Filter loaded businesses"
+            placeholder="Filter this page (name, slug, timezone)"
+            onChange={(e) => {
+              setSearch(e.target.value);
+            }}
+            className="min-h-9 w-full rounded-lg border border-gray-300 bg-white py-1.5 pr-3 pl-9 text-sm text-gray-900 focus:border-brand-500 focus:outline-none"
+          />
+        </div>
+      }
+    >
+      <div className="border-b border-gray-100 px-6 py-3">
+        <SegmentedControl label="Business status filter">
+          {STATUS_FILTERS.map((f) => (
+            <Segment
+              key={f.value}
+              pressed={statusFilter === f.value}
+              onClick={() => {
+                handleStatusChange(f.value);
+              }}
+            >
+              {f.label}
+            </Segment>
+          ))}
+        </SegmentedControl>
       </div>
 
-      {data.length === 0 ? (
-        <p className="rounded-xl bg-white p-6 text-center text-sm text-gray-600 ring-1 ring-gray-200">
-          No businesses yet. Add the first one.
-        </p>
+      {visible.length === 0 ? (
+        <div className="p-6">
+          <EmptyState title={q ? 'No matching businesses on this page' : 'No businesses found'}>
+            {q
+              ? 'Clear the search filter or check another page.'
+              : 'No workspaces match the selected status filter.'}
+          </EmptyState>
+        </div>
       ) : (
-        <ul className="divide-y divide-gray-200 overflow-hidden rounded-xl bg-white border border-gray-200 shadow-panel">
-          {data.map((tenant) => (
-            <li
-              key={tenant.id}
-              className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="truncate font-medium">{tenant.name}</p>
-                  <Badge tone={STATUS_TONE[tenant.status]}>{tenant.status}</Badge>
+        <>
+          {/* Mobile cards */}
+          <ul className="divide-y divide-gray-100 md:hidden" aria-label="Businesses">
+            {visible.map((tenant) => (
+              <li key={tenant.id} className="space-y-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectTenant(tenant);
+                        }}
+                        className="truncate text-left font-semibold text-gray-900 hover:text-brand-700 hover:underline"
+                      >
+                        {tenant.name}
+                      </button>
+                      <Badge tone={STATUS_TONE[tenant.status]}>{tenant.status}</Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      {tenant.slug}
+                      {tenant.industry ? ` · ${INDUSTRY_LABELS[tenant.industry]}` : ''}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      onSelectTenant(tenant);
+                    }}
+                    aria-label={`Details for ${tenant.name}`}
+                  >
+                    Details
+                  </Button>
                 </div>
-                <p className="mt-0.5 text-sm text-gray-500">
-                  {tenant.slug} · {tenant.timezone} · since{' '}
-                  {dateFormat.format(new Date(tenant.createdAt))}
-                </p>
-                <p className="mt-1 text-sm text-gray-700">
-                  {tenant.userCounts.admins} admin{tenant.userCounts.admins === 1 ? '' : 's'} ·{' '}
-                  {tenant.userCounts.agents} agent{tenant.userCounts.agents === 1 ? '' : 's'} ·{' '}
-                  {tenant.userCounts.active} active · {tenant.userCounts.invited} invited
-                </p>
-              </div>
-              <StatusAction tenant={tenant} />
-            </li>
-          ))}
-        </ul>
+
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600">
+                  <span>
+                    {tenant.timezone} ({formatUtcOffset(tenant.timezone)})
+                  </span>
+                  <span>
+                    {tenant.userCounts.admins} admin{tenant.userCounts.admins === 1 ? '' : 's'} ·{' '}
+                    {tenant.userCounts.agents} agent{tenant.userCounts.agents === 1 ? '' : 's'} ·{' '}
+                    {tenant.userCounts.total} users
+                  </span>
+                  <span>Since {dateFormat.format(new Date(tenant.createdAt))}</span>
+                </div>
+
+                <div className="flex justify-end">
+                  <StatusAction tenant={tenant} />
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {/* Desktop & tablet table */}
+          <div className="hidden md:block">
+            <TableShell minWidth={720} label="Businesses">
+              <thead className="border-b border-gray-100 bg-gray-50/70">
+                <tr>
+                  <th scope="col" className={TH}>
+                    Business
+                  </th>
+                  <th scope="col" className={TH}>
+                    Status
+                  </th>
+                  <th scope="col" className={TH}>
+                    Timezone
+                  </th>
+                  <th scope="col" className={`${TH} text-right`}>
+                    Users
+                  </th>
+                  <th scope="col" className={TH}>
+                    Created
+                  </th>
+                  <th scope="col" className={`${TH} text-right`}>
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {visible.map((tenant) => (
+                  <tr key={tenant.id} className="hover:bg-gray-50/60">
+                    <th scope="row" className={`${TD} font-normal`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectTenant(tenant);
+                        }}
+                        className="text-left font-semibold text-gray-900 hover:text-brand-700 hover:underline"
+                      >
+                        {tenant.name}
+                      </button>
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        {tenant.slug}
+                        {tenant.industry ? ` · ${INDUSTRY_LABELS[tenant.industry]}` : ''}
+                      </p>
+                    </th>
+                    <td className={TD}>
+                      <Badge tone={STATUS_TONE[tenant.status]}>{tenant.status}</Badge>
+                    </td>
+                    <td className={TD}>
+                      <span className="text-gray-900">{tenant.timezone}</span>
+                      <p className="text-xs text-gray-500 tabular-nums">
+                        {formatUtcOffset(tenant.timezone)}
+                      </p>
+                    </td>
+                    <td className={`${TD} text-right tabular-nums`}>
+                      <span className="font-semibold text-gray-900">{tenant.userCounts.total}</span>
+                      <p className="text-xs text-gray-500">
+                        {tenant.userCounts.admins}A · {tenant.userCounts.agents}G
+                      </p>
+                    </td>
+                    <td className={`${TD} whitespace-nowrap text-gray-600`}>
+                      {dateFormat.format(new Date(tenant.createdAt))}
+                    </td>
+                    <td className={`${TD} text-right`}>
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          variant="ghost"
+                          onClick={() => {
+                            onSelectTenant(tenant);
+                          }}
+                          aria-label={`Details for ${tenant.name}`}
+                        >
+                          Details
+                        </Button>
+                        <StatusAction tenant={tenant} />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableShell>
+          </div>
+        </>
       )}
 
       {pagination.totalPages > 1 && (
-        <nav aria-label="Pagination" className="flex items-center justify-between">
-          <Button
-            variant="secondary"
-            disabled={page <= 1}
-            onClick={() => {
-              setPage((p) => p - 1);
-            }}
-          >
-            Previous
-          </Button>
-          <span className="text-sm text-gray-600">
-            Page {pagination.page} of {pagination.totalPages}
-          </span>
-          <Button
-            variant="secondary"
-            disabled={page >= pagination.totalPages}
-            onClick={() => {
-              setPage((p) => p + 1);
-            }}
-          >
-            Next
-          </Button>
-        </nav>
+        <div className="border-t border-gray-100 px-6 py-4">
+          <Pagination
+            page={page}
+            totalPages={pagination.totalPages}
+            total={pagination.total}
+            onPage={setPage}
+          />
+        </div>
       )}
-    </section>
+    </Panel>
   );
 }

@@ -8,16 +8,36 @@ import {
   updateSignupMode,
   updateTenantStatus,
 } from './api';
-import type { CreateTenantInput, SignupMode } from './types';
+import type { CreateTenantInput, SignupMode, TenantStatus } from './types';
 
 const tenantsKey = ['platform', 'tenants'] as const;
 
-export function useTenants(page: number, limit = 20) {
+export function useTenants(page: number, limit = 20, status?: TenantStatus) {
   return useQuery({
-    queryKey: [...tenantsKey, { page, limit }],
-    queryFn: () => listTenants({ page, limit }),
+    queryKey: [...tenantsKey, { page, limit, status: status ?? 'all' }],
+    queryFn: () => listTenants({ page, limit, ...(status ? { status } : {}) }),
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * Queries exact server totals via pagination.total (limit=1) so overview metrics never
+ * miscount from a single paginated page.
+ */
+export function usePlatformOverviewCounts() {
+  const total = useQuery({
+    queryKey: [...tenantsKey, 'count', 'all'],
+    queryFn: () => listTenants({ page: 1, limit: 1 }),
+  });
+  const active = useQuery({
+    queryKey: [...tenantsKey, 'count', 'active'],
+    queryFn: () => listTenants({ page: 1, limit: 1, status: 'active' }),
+  });
+  const suspended = useQuery({
+    queryKey: [...tenantsKey, 'count', 'suspended'],
+    queryFn: () => listTenants({ page: 1, limit: 1, status: 'suspended' }),
+  });
+  return { total, active, suspended };
 }
 
 export function useCreateTenant() {

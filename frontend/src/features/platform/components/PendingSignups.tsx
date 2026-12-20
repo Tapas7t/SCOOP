@@ -111,17 +111,28 @@ function PendingRow({
           </div>
         )}
         <p className="text-xs text-gray-500">Signed up {formatRelative(tenant.createdAt)}</p>
+        {!verified && (
+          <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800">
+            Email verification is required before approval. The owner must confirm their email
+            first.
+          </p>
+        )}
         {error && <p className="text-sm text-red-600">{error}</p>}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 md:justify-end">
-        <Button variant="secondary" onClick={onReject} aria-label={`Reject ${tenant.name}`}>
+        <Button
+          variant="secondary"
+          disabled={approve.isPending}
+          onClick={onReject}
+          aria-label={`Reject ${tenant.name}`}
+        >
           <LostIcon className="size-4" />
           Reject
         </Button>
         <Button
           loading={approve.isPending}
-          disabled={!verified}
-          title={verified ? undefined : 'Approve once the owner has confirmed their email'}
+          disabled={!verified || approve.isPending}
+          title={verified ? undefined : 'Email verification is required before approval'}
           aria-label={`Approve ${tenant.name}`}
           onClick={() => {
             approve.mutate(tenant.id, {
