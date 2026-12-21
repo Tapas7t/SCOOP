@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import type { Types } from 'mongoose';
 import { runWithTenant, type TenantContext, withoutTenantScope } from '../../db/tenantContext.js';
 import { PURGE_AFTER_DAYS } from '../../jobs/purgeDeleted.js';
+import { disconnectTenant } from '../../realtime/hub.js';
 import { AppError } from '../../utils/AppError.js';
 import { decryptSecret, encryptSecret } from '../../utils/secretBox.js';
 import { generateTotpSecret, verifyTotp } from '../../utils/totp.js';
@@ -406,6 +407,8 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     if (status === 'suspended') {
       const result = await runWithTenant(systemContext(tenant._id), () => Session.deleteMany({}));
       sessionsRevoked = result.deletedCount;
+      // Access is refused at once (tenantContext); live connections close at once too.
+      disconnectTenant(tenant.id);
       logger.info('Tenant suspended; sessions revoked', {
         tenantId: tenant.id,
         sessionsRevoked,

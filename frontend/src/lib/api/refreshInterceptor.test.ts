@@ -74,18 +74,93 @@ describe('refresh-on-401 interceptor', () => {
     expect(refreshCalls).toHaveBeenCalledTimes(1);
   });
 
-  it('does not refresh on other 401s (e.g. TOKEN_INVALID)', async () => {
+  it('on TOKEN_INVALID (e.g. a deactivated account): no refresh, signs the user out', async () => {
     const store = createTokenStore();
+    store.set('old-token');
     const refresh = vi.fn(() => Promise.resolve('x'));
+    const onRefreshFailed = vi.fn();
     const instance = axios.create({
       adapter: fakeAdapter(() => ({
         status: 401,
         data: { success: false, error: { code: 'TOKEN_INVALID', message: 'x' } },
       })),
     });
-    installRefreshInterceptor(instance, { tokenStore: store, refresh, onRefreshFailed: vi.fn() });
+    installRefreshInterceptor(instance, { tokenStore: store, refresh, onRefreshFailed });
     await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 401 } });
     expect(refresh).not.toHaveBeenCalled();
+    expect(onRefreshFailed).toHaveBeenCalledTimes(1);
+    expect(store.get()).toBeNull();
+  });
+
+  it('a late TOKEN_INVALID for an earlier sign-in leaves the newer session alone', async () => {
+    const store = createTokenStore();
+    store.set('earlier-token');
+    const refresh = vi.fn(() => Promise.resolve('x'));
+    const onRefreshFailed = vi.fn();
+    const instance = axios.create({
+      adapter: fakeAdapter((config) => {
+        // While this request was in flight, someone signed in again in this tab.
+        expect(authHeader(config)).toBe('Bearer earlier-token');
+        store.set('newer-token');
+        return {
+          status: 401,
+          data: { success: false, error: { code: 'TOKEN_INVALID', message: 'x' } },
+        };
+      }),
+    });
+    installRefreshInterceptor(instance, { tokenStore: store, refresh, onRefreshFailed });
+    await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 401 } });
+    expect(onRefreshFailed).not.toHaveBeenCalled();
+    expect(store.get()).toBe('newer-token');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('a TOKEN_INVALID with no token held signs nobody out', async () => {
+    for (const before of [null, 'gone-token']) {
+      const store = createTokenStore();
+      if (before !== null) store.set(before);
+      const onRefreshFailed = vi.fn();
+      const instance = axios.create({
+        adapter: fakeAdapter(() => {
+          store.clear(); // e.g. signed out while the request was in flight
+          return {
+            status: 401,
+            data: { success: false, error: { code: 'TOKEN_INVALID', message: 'x' } },
+          };
+        }),
+      });
+      installRefreshInterceptor(instance, {
+        tokenStore: store,
+        refresh: vi.fn(() => Promise.resolve('x')),
+        onRefreshFailed,
+      });
+      await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 401 } });
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(store.get()).toBeNull();
+    }
+  });
+
+  it('leaves other errors alone (e.g. 401 UNAUTHORIZED, 403): no refresh, no sign-out', async () => {
+    for (const [status, code] of [
+      [401, 'UNAUTHORIZED'],
+      [403, 'FORBIDDEN'],
+    ] as const) {
+      const store = createTokenStore();
+      store.set('old-token');
+      const refresh = vi.fn(() => Promise.resolve('x'));
+      const onRefreshFailed = vi.fn();
+      const instance = axios.create({
+        adapter: fakeAdapter(() => ({
+          status,
+          data: { success: false, error: { code, message: 'x' } },
+        })),
+      });
+      installRefreshInterceptor(instance, { tokenStore: store, refresh, onRefreshFailed });
+      await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status } });
+      expect(refresh).not.toHaveBeenCalled();
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(store.get()).toBe('old-token');
+    }
   });
 
   it('when the refresh fails: clears the token, reports it and rejects', async () => {

@@ -3,6 +3,7 @@
 import { Types } from 'mongoose';
 import { getTenantContext, withoutTenantScope } from '../../db/tenantContext.js';
 import { inTransaction } from '../../db/transaction.js';
+import { disconnectUser } from '../../realtime/hub.js';
 import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { normalisePhoneField } from '../../utils/phone.js';
@@ -277,7 +278,10 @@ export function createTeamService(deps: { auth: AuthService }) {
     if (changed.length > 0) {
       await savePhoneChecked(user);
       // A new role must not ride on an old refresh token.
-      if (changed.includes('role')) await Session.deleteMany({ userId: user._id });
+      if (changed.includes('role')) {
+        await Session.deleteMany({ userId: user._id });
+        disconnectUser(user.id);
+      }
       await recordUserAudit({
         actorId: actor.userId,
         action: 'user.update',
@@ -394,6 +398,7 @@ export function createTeamService(deps: { auth: AuthService }) {
       Session.deleteMany({ userId: user._id }),
       Invite.deleteMany({ userId: user._id }),
     ]);
+    disconnectUser(user.id);
 
     await recordUserAudit({
       actorId: actor.userId,

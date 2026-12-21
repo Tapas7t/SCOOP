@@ -3,6 +3,7 @@
 // users who are no longer active.
 import type { Request, RequestHandler } from 'express';
 import { runWithTenant } from '../db/tenantContext.js';
+import { liveSessionExists } from '../modules/auth/sessionCheck.js';
 import { Tenant } from '../modules/tenants/tenant.model.js';
 import { User } from '../modules/users/user.model.js';
 import { AppError } from '../utils/AppError.js';
@@ -36,13 +37,22 @@ export function tenantContext(): RequestHandler {
 
     // The token is valid for up to 15 minutes; the database says whether the user may still act
     // now. A deactivated user is shut out at once, and a role change applies on the next request.
+    // The token's session must still be live too (M1): logout, signing a device out, password
+    // reset or change and theft detection delete sessions, and that ends their access tokens at
+    // once. Both reads run in this tenant's scope, in parallel.
     const ctx = { tenantId: auth.tenantId, userId: auth.userId, role: auth.role };
-    const user = await runWithTenant(ctx, () =>
-      User.findById(auth.userId).select('status role mustChangePassword').lean(),
+    const [user, sessionLive] = await runWithTenant(ctx, () =>
+      Promise.all([
+        User.findById(auth.userId).select('status role mustChangePassword').lean(),
+        liveSessionExists(auth.sessionId, auth.userId),
+      ]),
     );
     if (user?.status !== 'active') {
       throw new AppError(401, 'TOKEN_INVALID', 'Access token is invalid');
     }
+    // Answered as an expired token: the app then tries its refresh, which fails for a session
+    // that is gone, and shows the sign-in page.
+    if (!sessionLive) throw new AppError(401, 'TOKEN_EXPIRED', 'Access token expired');
     // TEAM-6: someone on a temporary password may only read their profile and change it.
     if (user.mustChangePassword && !ALLOWED_BEFORE_PASSWORD_CHANGE.has(routeKey(req))) {
       throw new AppError(

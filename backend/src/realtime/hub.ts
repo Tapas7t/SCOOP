@@ -38,6 +38,8 @@ export function setRealtimeServer(server: Server<Record<string, never>, ServerEv
 
 export const tenantRoom = (tenantId: string) => `tenant:${tenantId}`;
 export const userRoom = (userId: string) => `user:${userId}`;
+/** One sign-in session (one browser or device), from the token's sid. */
+export const sessionRoom = (sessionId: string) => `session:${sessionId}`;
 
 function currentTenantId(): string | null {
   return getTenantContext()?.tenantId ?? null;
@@ -74,8 +76,22 @@ export function disconnectTenant(tenantId: string) {
   io.in(tenantRoom(tenantId)).disconnectSockets(true);
 }
 
-/** Ends a person's live connections at once (deactivated, signed out everywhere). */
-export function disconnectUser(userId: string) {
+/**
+ * Ends a person's live connections at once (deactivated, password reset, role change, token
+ * theft). With `exceptSession`, that sign-in keeps its connection (password change keeps the
+ * device it was made on).
+ */
+export function disconnectUser(userId: string, exceptSession?: string) {
   if (!io) return;
-  io.in(userRoom(userId)).disconnectSockets(true);
+  const target = io.in(userRoom(userId));
+  (exceptSession === undefined
+    ? target
+    : target.except(sessionRoom(exceptSession))
+  ).disconnectSockets(true);
+}
+
+/** Ends the live connections of one sign-in session (logout, that device signed out). */
+export function disconnectSession(sessionId: string) {
+  if (!io) return;
+  io.in(sessionRoom(sessionId)).disconnectSockets(true);
 }

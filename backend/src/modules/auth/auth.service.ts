@@ -4,6 +4,7 @@
 // everything after the lookup runs in runWithTenant for the user's own tenant.
 import type { Types } from 'mongoose';
 import { runWithTenant, type TenantContext, withoutTenantScope } from '../../db/tenantContext.js';
+import { disconnectSession, disconnectUser } from '../../realtime/hub.js';
 import { inviteEmail, passwordResetEmail } from '../../services/emailTemplates.js';
 import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
@@ -300,6 +301,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
         await runWithTenant(systemContext(reused.tenantId, reused.userId), () =>
           Session.deleteMany({ userId: reused.userId }),
         );
+        disconnectUser(reused.userId.toString());
         logger.warn('Refresh token reuse detected; revoked all sessions for the user', {
           userId: reused.userId.toString(),
           tenantId: reused.tenantId.toString(),
@@ -315,6 +317,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     ]);
     if (user?.status !== 'active' || tenant?.status !== 'active') {
       await runWithTenant(ctx, () => Session.deleteOne({ _id: session._id }));
+      disconnectSession(session.id);
       throw tenant?.status === 'suspended' ? tenantSuspended() : refreshInvalid();
     }
 
@@ -352,14 +355,18 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     if (!refreshToken) return;
     const hash = hashToken(refreshToken);
     // A cookie that is a few seconds behind (just rotated by another tab) still logs out.
-    await withoutTenantScope('logout: delete session by token hash', () =>
-      Session.deleteOne({
+    const ended = await withoutTenantScope('logout: delete session by token hash', () =>
+      Session.findOneAndDelete({
         $or: [
           { refreshTokenHash: hash },
           { graceTokens: { $elemMatch: { hash, until: { $gt: new Date() } } } },
         ],
-      }),
+      })
+        .select('_id')
+        .lean(),
     );
+    // Only this sign-in's live connections close; the user's other devices stay connected.
+    if (ended) disconnectSession(ended._id.toString());
   }
 
   /** Runs in the request's tenant context (tenantContext middleware). */
@@ -385,6 +392,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
   async function revokeSession(auth: AuthContext, sessionId: string): Promise<void> {
     const session = await assertTenantResource(Session, sessionId, { userId: auth.userId });
     await Session.deleteOne({ _id: session._id });
+    disconnectSession(session.id);
   }
 
   /**
@@ -536,6 +544,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
         PasswordReset.deleteMany({ userId: reset.userId }),
       ]);
     });
+    disconnectUser(reset.userId.toString());
   }
 
   /**
@@ -564,6 +573,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     user.mustChangePassword = false;
     await user.save();
     await Session.deleteMany({ userId: user._id, _id: { $ne: auth.sessionId } });
+    disconnectUser(auth.userId, auth.sessionId);
     await recordUserAudit({
       actorId: auth.userId,
       action: 'user.password_change',

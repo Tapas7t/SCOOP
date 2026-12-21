@@ -594,7 +594,15 @@ describe('tenant isolation: another business token on every endpoint', () => {
     expect(agent).toMatchObject({ role: 'agent', status: 'active' });
     const note = await Notification.collection.findOne({ title: 'Secret notification A' });
     expect(note?.readAt ?? null).toBeNull();
-    expect(await Session.collection.countDocuments({ userId: agentA.user._id })).toBe(1);
+    // Both of agentA's sessions survive: the one under attack and their own sign-in.
+    const { Types } = await import('mongoose');
+    expect(
+      await Session.collection.countDocuments({
+        userId: agentA.user._id,
+        _id: { $in: [new Types.ObjectId(ids.session), new Types.ObjectId(agentA.sessionId)] },
+      }),
+    ).toBe(2);
+    expect(await Session.collection.countDocuments({ userId: agentA.user._id })).toBe(2);
     const tenant = await Tenant.findById(tenantA.id).orFail();
     expect(tenant.status).toBe('active');
     expect(tenant.settings?.openLeadCap ?? null).toBeNull();
