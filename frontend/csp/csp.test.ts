@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   apiConnectSources,
   assertDeployedApiUrl,
+  assertProxyTarget,
   contentSecurityPolicy,
   cspMetaPlugin,
 } from './csp';
@@ -37,6 +38,23 @@ describe('content security policy', () => {
       'https://api.scoop-example.com',
       'wss://api.scoop-example.com',
     ]);
+  });
+
+  it('adds the API host for live updates when it differs from the REST origin (C4)', () => {
+    const policy = contentSecurityPolicy(
+      'https://app.vercel.app',
+      'https://scoop-api.onrender.com',
+    );
+    expect(directive(policy, 'connect-src')).toEqual([
+      "'self'",
+      'https://app.vercel.app',
+      'wss://app.vercel.app',
+      'https://scoop-api.onrender.com',
+      'wss://scoop-api.onrender.com',
+    ]);
+    expectStrict(policy);
+    // The same origin twice is listed once.
+    expect(directive(contentSecurityPolicy(PROD_API, PROD_API), 'connect-src')).toHaveLength(3);
   });
 
   it('keeps a path or trailing slash in VITE_API_BASE_URL out of the origin', () => {
@@ -92,18 +110,34 @@ describe('content security policy', () => {
 });
 
 describe('vercel.json', () => {
-  interface Header {
-    key: string;
-    value: string;
+  interface Route {
+    src?: string;
+    dest?: string;
+    handle?: string;
+    continue?: boolean;
+    headers?: Record<string, string>;
+    transforms?: {
+      type: string;
+      op: string;
+      target: { key: string };
+      args: string;
+      env?: string[];
+    }[];
   }
-  const config = JSON.parse(readFileSync(VERCEL_JSON, 'utf8')) as {
-    headers: { source: string; headers: Header[] }[];
-    rewrites: { source: string; destination: string }[];
-  };
-  const all = config.headers.find((rule) => rule.source === '/(.*)');
-  const header = (key: string) => all?.headers.find((h) => h.key === key)?.value;
+  const raw = readFileSync(VERCEL_JSON, 'utf8');
+  const config = JSON.parse(raw) as { routes: Route[] } & Record<string, unknown>;
+  const all = config.routes.find((route) => route.src === '/(.*)');
+  const header = (key: string) => all?.headers?.[key];
+  const proxy = config.routes.find((route) => route.src === '/api/(.*)');
+
+  it('uses routes only (Vercel documents routes transforms; no mixing with rewrites)', () => {
+    expect(config.rewrites).toBeUndefined();
+    expect(config.headers).toBeUndefined();
+    expect(config.redirects).toBeUndefined();
+  });
 
   it('sends the security headers on every path', () => {
+    expect(all?.continue).toBe(true);
     const csp = header('Content-Security-Policy') ?? '';
     expect(directive(csp, 'frame-ancestors')).toEqual(["'none'"]);
     expect(csp).toContain('upgrade-insecure-requests');
@@ -117,17 +151,76 @@ describe('vercel.json', () => {
     ).toBeGreaterThanOrEqual(31_536_000);
   });
 
-  it('names no domain (the API origin comes from the build, never hard-coded)', () => {
-    const raw = readFileSync(VERCEL_JSON, 'utf8');
-    expect(raw).not.toMatch(/https?:\/\/(?!openapi\.vercel\.sh)/);
+  it('proxies /api with the origin lock set from a server-side variable, never cached (C1)', () => {
+    expect(proxy?.transforms).toEqual([
+      {
+        type: 'request.headers',
+        op: 'set',
+        target: { key: 'x-origin-lock' },
+        args: '$ORIGIN_LOCK_SECRET',
+        env: ['ORIGIN_LOCK_SECRET'],
+      },
+    ]);
+    expect(proxy?.headers?.['x-vercel-enable-rewrite-caching']).toBe('0');
+    expect(proxy?.headers?.['Cache-Control']).toBe('no-store');
+    // The secret is a server-side variable: never a VITE_ one (those end up in the bundle).
+    expect(raw).not.toContain('VITE_ORIGIN');
+    // Before the static files and the SPA fallback, so /api is never answered by index.html.
+    const order = config.routes.map((route) => route.src ?? route.handle);
+    expect(order.indexOf('/api/(.*)')).toBeLessThan(order.indexOf('filesystem'));
+    expect(order.indexOf('filesystem')).toBeLessThan(order.indexOf('/((?!assets/).*)'));
+  });
+
+  it('names no real host: the proxy target is a placeholder the Vercel build refuses', () => {
+    const urls = raw.match(/https?:\/\/[^"\s]+/g) ?? [];
+    expect(urls.filter((u) => !u.startsWith('https://openapi.vercel.sh/'))).toEqual([
+      'https://replace-with-render-service.invalid/api/$1',
+    ]);
+    expect(() => {
+      assertProxyTarget(raw, 'https://scoop-api.onrender.com');
+    }).toThrow(/dest/);
   });
 
   it('routes app paths to index.html, but lets a missing asset 404', () => {
-    const [rule] = config.rewrites;
-    expect(rule?.destination).toBe('/index.html');
-    const pattern = new RegExp(`^${rule?.source ?? ''}$`);
+    const fallback = config.routes.at(-1);
+    expect(fallback?.dest).toBe('/index.html');
+    const pattern = new RegExp(`^${fallback?.src ?? ''}$`);
     expect(pattern.test('/leads/123')).toBe(true);
     expect(pattern.test('/assets/missing-chunk.js')).toBe(false);
+  });
+});
+
+describe('the /api proxy target must be the API host (Vercel build check)', () => {
+  const withDest = (dest: string) =>
+    JSON.stringify({ routes: [{ src: '/api/(.*)', dest }, { handle: 'filesystem' }] });
+
+  it('accepts the realtime host + /api/$1', () => {
+    expect(() => {
+      assertProxyTarget(
+        withDest('https://scoop-api.onrender.com/api/$1'),
+        'https://scoop-api.onrender.com',
+      );
+    }).not.toThrow();
+  });
+
+  it('refuses another host, another path, a missing or local VITE_REALTIME_URL', () => {
+    const cases: [string, string | undefined][] = [
+      ['https://someone-else.onrender.com/api/$1', 'https://scoop-api.onrender.com'],
+      ['https://scoop-api.onrender.com/$1', 'https://scoop-api.onrender.com'],
+      ['https://scoop-api.onrender.com/api/$1', undefined],
+      ['http://localhost:5000/api/$1', 'http://localhost:5000'],
+    ];
+    for (const [dest, realtime] of cases) {
+      expect(() => {
+        assertProxyTarget(withDest(dest), realtime);
+      }, dest).toThrow();
+    }
+  });
+
+  it('has nothing to check without a proxy route (API on its own domain)', () => {
+    expect(() => {
+      assertProxyTarget(JSON.stringify({ routes: [] }), undefined);
+    }).not.toThrow();
   });
 });
 

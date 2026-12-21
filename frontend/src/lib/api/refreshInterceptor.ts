@@ -6,6 +6,7 @@
 import { type AxiosInstance, type InternalAxiosRequestConfig, isAxiosError } from 'axios';
 import type { TokenStore } from '../auth/tokenStore';
 import { apiErrorCode, rateLimitDelayMs } from './errors';
+import { ServerUnavailableError } from './warmup';
 
 interface RetryableConfig extends InternalAxiosRequestConfig {
   _retried?: boolean;
@@ -66,6 +67,8 @@ export function installRefreshInterceptor(
       // Too many refreshes right now: the session is fine, so stay signed in and let this
       // request fail with the 429 (the next one tries again).
       if (rateLimitDelayMs(refreshError) !== null) throw refreshError;
+      // The API didn't wake up: no refresh was sent, so the session isn't over either.
+      if (refreshError instanceof ServerUnavailableError) throw refreshError;
       options.tokenStore.clear();
       options.onRefreshFailed();
       throw error;

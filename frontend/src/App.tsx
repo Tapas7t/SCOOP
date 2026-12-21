@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ScrollToTop } from './components/ScrollToTop';
 import { FullPageSpinner } from './components/ui/Spinner';
 import { ToastProvider } from './components/ui/Toast';
+import { ServerWarmupNotice } from './components/ServerWarmupNotice';
 import { AuthProvider } from './features/auth/AuthProvider';
 import { RedirectIfAuthenticated, RequireAuth, RequireRole } from './features/auth/guards';
 import { LoginPage } from './features/auth/pages/LoginPage';
@@ -197,6 +198,7 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <ScrollToTop />
+          <ServerWarmupNotice />
           <AuthProvider>
             <PlatformAuthProvider>
               <ToastProvider>

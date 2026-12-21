@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ok, renderPage } from '../test/renderPage';
 import { ProfilePage } from './ProfilePage';
@@ -35,13 +35,14 @@ const sessions = [
   },
 ];
 
-function renderProfile(role: 'admin' | 'agent') {
+function renderProfile(role: 'admin' | 'agent', options: { demo?: boolean } = {}) {
   const base = role === 'admin' ? '/admin' : '/agent';
   return renderPage({
     ui: <ProfilePage />,
     path: `${base}/profile`,
     url: `${base}/profile`,
     role,
+    ...(options.demo === undefined ? {} : { tenant: { demo: options.demo } }),
     handler: (call) => {
       if (call.url === '/auth/sessions') return ok(sessions);
       if (call.method === 'DELETE') return ok({ revoked: true });
@@ -104,6 +105,28 @@ describe('ProfilePage', () => {
         '/auth/sessions/s3',
       ]);
     });
+  });
+
+  it('hides signed-in devices in a demo business and never asks for them', async () => {
+    for (const role of ['admin', 'agent'] as const) {
+      const { calls } = renderProfile(role, { demo: true });
+      expect(screen.getByRole('heading', { name: 'Account & security' })).toBeInTheDocument();
+      expect(screen.getByText('Your password.')).toBeInTheDocument();
+      // Let any query that would have started settle.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByText('Signed-in devices')).not.toBeInTheDocument();
+      expect(screen.queryByText('Chrome on Windows')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Sign out/ })).not.toBeInTheDocument();
+      expect(calls.some((c) => c.url.startsWith('/auth/sessions'))).toBe(false);
+      cleanup();
+    }
+  });
+
+  it('a real business (demo false) still lists its devices', async () => {
+    const { calls } = renderProfile('agent', { demo: false });
+    expect(await screen.findByText('Signed-in devices')).toBeInTheDocument();
+    expect(await screen.findByText('Safari on iPhone')).toBeInTheDocument();
+    expect(calls.some((c) => c.url === '/auth/sessions')).toBe(true);
   });
 
   it('emails a password reset link to your own address', async () => {

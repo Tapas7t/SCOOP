@@ -4,6 +4,7 @@ import axios, { isAxiosError } from 'axios';
 import { env } from '../env';
 import { platformSessionExpired } from '../auth/events';
 import { platformTokenStore } from '../auth/tokenStore';
+import { installWarmupGate } from './warmup';
 
 export const PLATFORM_LOGIN_PATH = '/platform/auth/login';
 
@@ -11,6 +12,7 @@ export const platformClient = axios.create({
   baseURL: `${env.apiBaseUrl}/api/v1`,
   timeout: 10_000,
 });
+installWarmupGate(platformClient);
 
 platformClient.interceptors.request.use((config) => {
   const token = platformTokenStore.get();

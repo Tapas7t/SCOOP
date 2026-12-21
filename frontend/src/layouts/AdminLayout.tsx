@@ -1,5 +1,6 @@
 import { type ComponentType, Suspense, type SVGProps, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
+import { DemoNotice } from '../components/DemoNotice';
 import { PageSkeleton } from '../components/ui/Skeleton';
 import {
   ChartIcon,
@@ -211,6 +212,7 @@ export function AdminLayout() {
       )}
 
       <main className="page-pad mx-auto w-full max-w-7xl min-w-0 flex-1 md:py-8">
+        <DemoNotice className="mb-4" />
         <SectionBack className="mb-4" />
         <Suspense fallback={<PageSkeleton />}>
           <Outlet />

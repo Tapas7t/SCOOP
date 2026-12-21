@@ -3,7 +3,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toApiError } from '../../lib/api/errors';
 import { tenantSessionExpired } from '../../lib/auth/events';
-import { refreshAtStartup } from '../../lib/auth/session';
+import { ServerUnavailableError, warmupEnabled } from '../../lib/api/warmup';
+import {
+  forgetSignedIn,
+  maybeSignedIn,
+  refreshAtStartup,
+  rememberSignedIn,
+} from '../../lib/auth/session';
 import { tenantTokenStore } from '../../lib/auth/tokenStore';
 import * as authApi from './api';
 import { AuthContext, type AuthContextValue, type AuthState } from './authContext';
@@ -15,14 +21,19 @@ const BUSY_NOTICE =
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [state, setState] = useState<AuthState>({ status: 'loading', user: null });
+  // Split deployment (C7): someone who never signed in here has no session to restore, so
+  // don't make them wait for a sleeping API before showing the public pages.
+  const [skipRestore] = useState(() => warmupEnabled() && !maybeSignedIn());
+  const [state, setState] = useState<AuthState>(
+    skipRestore ? { status: 'anonymous', user: null } : { status: 'loading', user: null },
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const started = useRef(false);
 
   useEffect(() => {
     // StrictMode runs effects twice in development; refreshAccessToken is single-flight too,
     // so the rotating refresh cookie is never sent twice.
-    if (started.current) return;
+    if (started.current || skipRestore) return;
     started.current = true;
     void (async () => {
       try {
@@ -31,8 +42,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const user = await authApi.fetchCurrentUser();
         setState({ status: 'authenticated', user });
       } catch (error) {
+        // The API never came up: nothing was sent, the session may well be fine. Stay on the
+        // loading screen; the warm-up notice offers a retry (no half-signed-in state).
+        if (error instanceof ServerUnavailableError) return;
         tenantTokenStore.clear();
         const code = toApiError(error).code;
+        if (code !== 'RATE_LIMIT_EXCEEDED') forgetSignedIn();
         if (code === 'TENANT_SUSPENDED') setNotice(SUSPENDED_NOTICE);
         // Still limited after the retries: the session may well be valid (its cookie is
         // kept), so say why instead of implying it expired.
@@ -40,11 +55,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setState({ status: 'anonymous', user: null });
       }
     })();
-  }, []);
+  }, [skipRestore]);
 
   useEffect(
     () =>
       tenantSessionExpired.subscribe(() => {
+        forgetSignedIn();
         queryClient.clear();
         setNotice(EXPIRED_NOTICE);
         setState({ status: 'anonymous', user: null });
@@ -55,6 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (identifier: string, password: string) => {
     const tokens = await authApi.login(identifier, password);
     tenantTokenStore.set(tokens.accessToken);
+    rememberSignedIn();
     const user = await authApi.fetchCurrentUser();
     setNotice(null);
     setState({ status: 'authenticated', user });
@@ -68,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Logging out locally is what matters; the server session expires on its own.
     } finally {
       tenantTokenStore.clear();
+      forgetSignedIn();
       queryClient.clear();
       setNotice(null);
       setState({ status: 'anonymous', user: null });

@@ -386,11 +386,17 @@ function Availability({ user }: { user: CurrentUser }) {
 }
 
 function Security({ user }: { user: CurrentUser }) {
+  // A demo account is shared by every visitor, so its sign-ins aren't theirs to see or end
+  // (the API refuses them too). The list isn't shown or even requested there.
+  const shared = user.tenant.demo === true;
   return (
-    <Panel title="Account & security" description="Your password and where you're signed in.">
+    <Panel
+      title="Account & security"
+      description={shared ? 'Your password.' : "Your password and where you're signed in."}
+    >
       <div className="divide-y divide-gray-100">
         <PasswordRow email={user.email} />
-        <Devices />
+        {!shared && <Devices />}
       </div>
     </Panel>
   );

@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import { Link, NavLink, Outlet } from 'react-router';
+import { DemoNotice } from '../components/DemoNotice';
 import { PageSkeleton } from '../components/ui/Skeleton';
 import { CalendarIcon, InboxIcon, UserIcon } from '../components/icons';
 import { Logo } from '../components/Logo';
@@ -50,6 +51,7 @@ export function AgentLayout() {
       </header>
 
       <main className="page-pad mx-auto max-w-3xl">
+        <DemoNotice className="mb-4" />
         <SectionBack className="mb-4" />
         <Suspense fallback={<PageSkeleton />}>
           <Outlet />

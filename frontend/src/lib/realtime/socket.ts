@@ -69,7 +69,7 @@ const AUTH_ERRORS = new Set(['TOKEN_EXPIRED', 'TOKEN_INVALID', 'UNAUTHORIZED']);
 const MAX_AUTH_RETRIES = 3;
 
 export function connectLive(): LiveSocket {
-  const socket: LiveSocket = io(env.apiBaseUrl, {
+  const socket: LiveSocket = io(env.realtimeUrl, {
     // A function, so every reconnect sends the current (possibly refreshed) token.
     auth: (cb) => {
       cb({ token: tenantTokenStore.get() ?? '' });

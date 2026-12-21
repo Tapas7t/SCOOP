@@ -5,8 +5,10 @@
 // back on its own, so 'unsafe-eval' is not needed. CSV downloads are blob: links that are
 // clicked, which CSP doesn't govern.
 //
-// The API origin is only known at build time (VITE_API_BASE_URL), and vercel.json can't read
-// environment variables, so this policy ships as a <meta> tag in index.html. What a <meta> CSP
+// The API origin is only known at build time (VITE_API_BASE_URL, and in the zero-cost deployment
+// VITE_REALTIME_URL for the API host itself: live updates and the cold-start check), and
+// vercel.json can't put environment variables into headers, so this policy ships as a <meta> tag
+// in index.html. What a <meta> CSP
 // can't carry (frame-ancestors) is sent, with upgrade-insecure-requests, as a second CSP header
 // from vercel.json. Browsers enforce both: a request must satisfy each policy.
 import type { Plugin } from 'vite';
@@ -29,24 +31,54 @@ export function apiConnectSources(apiBaseUrl: string): [string, string] {
  * public host: an http:// API would be blocked as mixed content, and would widen the policy to
  * plain http: and ws:. Local and CI builds may still use http://localhost.
  */
-export function assertDeployedApiUrl(apiBaseUrl: string): void {
+export function assertDeployedApiUrl(apiBaseUrl: string, name = 'VITE_API_BASE_URL'): void {
   const url = new URL(apiBaseUrl);
   const host = url.hostname;
   const local =
     host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]';
   if (url.protocol !== 'https:' || local) {
-    throw new Error('VITE_API_BASE_URL must be a public https:// URL in a Vercel build');
+    throw new Error(`${name} must be a public https:// URL in a Vercel build`);
   }
 }
 
-export function contentSecurityPolicy(apiBaseUrl: string): string {
+interface VercelRoute {
+  src?: string;
+  dest?: string;
+}
+
+/**
+ * The zero-cost deployment proxies /api/* from the web app's origin to the API host (C1). Its
+ * target is written in vercel.json (Vercel can't read it from a variable), so a Vercel build
+ * checks it: it must be exactly the API host the app talks to for live updates and the
+ * cold-start check (VITE_REALTIME_URL). This also stops a build that still has the placeholder.
+ */
+export function assertProxyTarget(vercelJson: string, realtimeUrl: string | undefined): void {
+  const config = JSON.parse(vercelJson) as { routes?: VercelRoute[] };
+  const proxy = (config.routes ?? []).find((route) => route.src === '/api/(.*)');
+  if (proxy === undefined) return; // no proxy: the API has its own domain
+  if (realtimeUrl === undefined) {
+    throw new Error('vercel.json proxies /api: set VITE_REALTIME_URL to the API host');
+  }
+  assertDeployedApiUrl(realtimeUrl, 'VITE_REALTIME_URL');
+  const target = new URL((proxy.dest ?? '').replace('$1', ''));
+  if (target.origin !== new URL(realtimeUrl).origin || target.pathname !== '/api/') {
+    throw new Error(
+      'vercel.json: the /api/(.*) route must point at VITE_REALTIME_URL + /api/$1 (edit its dest)',
+    );
+  }
+}
+
+export function contentSecurityPolicy(apiBaseUrl: string, realtimeUrl = apiBaseUrl): string {
+  const connect = [
+    ...new Set([...apiConnectSources(apiBaseUrl), ...apiConnectSources(realtimeUrl)]),
+  ];
   const directives: [string, ...string[]][] = [
     ['default-src', "'self'"],
     ['script-src', "'self'"],
     ['style-src', "'self'"],
     ['img-src', "'self'", 'data:', ...IMAGE_HOSTS],
     ['font-src', "'self'"],
-    ['connect-src', "'self'", ...apiConnectSources(apiBaseUrl)],
+    ['connect-src', "'self'", ...connect],
     ['manifest-src', "'self'"],
     ['worker-src', "'none'"],
     ['frame-src', "'none'"],
@@ -58,8 +90,8 @@ export function contentSecurityPolicy(apiBaseUrl: string): string {
 }
 
 /** Puts the policy first in <head> of the built index.html (build only: dev needs HMR). */
-export function cspMetaPlugin(apiBaseUrl: string): Plugin {
-  const content = contentSecurityPolicy(apiBaseUrl);
+export function cspMetaPlugin(apiBaseUrl: string, realtimeUrl?: string): Plugin {
+  const content = contentSecurityPolicy(apiBaseUrl, realtimeUrl);
   return {
     name: 'scoop-csp-meta',
     apply: 'build',

@@ -2,7 +2,8 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
-import { assertDeployedApiUrl, cspMetaPlugin } from './csp/csp';
+import { readFileSync } from 'node:fs';
+import { assertDeployedApiUrl, assertProxyTarget, cspMetaPlugin } from './csp/csp';
 
 function isHttpUrl(value: string | undefined): boolean {
   if (value === undefined) return false;
@@ -19,12 +20,18 @@ export default defineConfig(({ command, mode }) => {
   // validates again at runtime with Zod.
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   const apiBaseUrl = env.VITE_API_BASE_URL;
+  const realtimeUrl = env.VITE_REALTIME_URL;
   if (command === 'build' && (apiBaseUrl === undefined || !isHttpUrl(apiBaseUrl))) {
     throw new Error('VITE_API_BASE_URL must be set to an http(s) URL (see .env.example)');
   }
   // Vercel sets VERCEL=1 in every build it runs (production and preview).
+  if (command === 'build' && realtimeUrl !== undefined && !isHttpUrl(realtimeUrl)) {
+    throw new Error('VITE_REALTIME_URL must be an http(s) URL when set (see .env.example)');
+  }
   if (command === 'build' && process.env.VERCEL === '1' && apiBaseUrl !== undefined) {
     assertDeployedApiUrl(apiBaseUrl);
+    // The /api proxy in vercel.json must target the API host this build talks to (C1).
+    assertProxyTarget(readFileSync('vercel.json', 'utf8'), realtimeUrl);
   }
 
   return {
@@ -32,7 +39,9 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       react(),
       tailwindcss(),
-      ...(command === 'build' && apiBaseUrl !== undefined ? [cspMetaPlugin(apiBaseUrl)] : []),
+      ...(command === 'build' && apiBaseUrl !== undefined
+        ? [cspMetaPlugin(apiBaseUrl, realtimeUrl)]
+        : []),
     ],
     build: {
       // Fonts always ship as files, never inlined as data: URIs, so the CSP keeps

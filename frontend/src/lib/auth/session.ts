@@ -13,6 +13,38 @@ export const REFRESH_RETRY_DELAY_MS = 500;
 let inFlight: Promise<string> | null = null;
 
 /**
+ * Whether this browser may hold a refresh cookie (the cookie itself is HttpOnly). Only a hint:
+ * the server still decides. The split deployment uses it so a visitor who never signed in
+ * isn't kept waiting for a sleeping API on the landing page (C7). Never holds a secret.
+ */
+const SIGNED_IN_HINT_KEY = 'scoop:may-be-signed-in';
+
+export function rememberSignedIn(): void {
+  try {
+    localStorage.setItem(SIGNED_IN_HINT_KEY, '1');
+  } catch {
+    // Storage unavailable (private mode, disabled): the hint is optional.
+  }
+}
+
+export function forgetSignedIn(): void {
+  try {
+    localStorage.removeItem(SIGNED_IN_HINT_KEY);
+  } catch {
+    // As above.
+  }
+}
+
+/** False only when this browser has certainly never signed in (or signed out since). */
+export function maybeSignedIn(): boolean {
+  try {
+    return localStorage.getItem(SIGNED_IN_HINT_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Runs fn while holding the cross-tab refresh lock. The server rotates the refresh token (one
  * cookie shared by all tabs), so two tabs refreshing at once would send the same cookie twice.
  * Browsers without the Web Locks API run fn directly; the server's short grace window covers them.
@@ -50,6 +82,7 @@ export function refreshAccessToken(): Promise<string> {
       token = await postRefresh();
     }
     tenantTokenStore.set(token);
+    rememberSignedIn();
     return token;
   }).finally(() => {
     inFlight = null;
