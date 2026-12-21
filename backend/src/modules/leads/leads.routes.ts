@@ -51,6 +51,21 @@ function exportRateLimiter(perHour: number) {
   });
 }
 
+/**
+ * The export's filters as the audit log may keep them (PRD §8, audit L1): ids, enums and dates
+ * as they are, but never the free-text search, which is often a phone number, an email or a
+ * name. The log still shows that a search narrowed the export, and what kind of search it was.
+ */
+export function auditableFilters(query: ExportLeadsQuery): Record<string, unknown> {
+  const { search, ...rest } = query;
+  if (search === undefined || search === '') return { ...rest };
+  const kind = search.includes('@')
+    ? 'email'
+    : /^[+\d][\d\s()-]{5,}$/.test(search)
+      ? 'phone'
+      : 'text';
+  return { ...rest, search: { used: true, kind } };
+}
 export function createLeadsRouter(deps: {
   leads: LeadsService;
   followUps: FollowUpsService;
@@ -88,7 +103,7 @@ export function createLeadsRouter(deps: {
         actorId: auth.userId,
         action: 'leads.export',
         target: { type: 'tenant', id: new Types.ObjectId(auth.tenantId) },
-        meta: { filters: { ...query }, rows: count },
+        meta: { filters: auditableFilters(query), rows: count },
         ip: requestMeta(req).ip,
       });
       // Only now: the client never sees a complete download that wasn't audited.

@@ -48,6 +48,26 @@ When one instance is no longer enough:
   digests will land in spam.
 - Volume: invites, password resets, follow-up reminders (per due follow-up) and one digest per
   agent per working day.
+- Timeouts and retries (`backend/src/services/mailer.ts`): 5 s to connect, 5 s for the greeting,
+  15 s of silence mid-session. A send is retried (up to 3 attempts, within 8 s) only when the
+  server provably did not take the message: a 4xx reply, DNS failure, a refused or unreachable
+  host, or a connect or greeting timeout. A mid-session drop or idle timeout is not retried (the
+  message may have been accepted; no duplicates). An unreachable server costs a request about
+  11 s at most. Failures are logged as "Email not delivered" with codes only (no address, link or
+  server reply); an invite then answers `inviteEmailSent: false` and the admin can resend.
+
+## 3a. Passwords (Argon2id)
+
+- New and changed passwords are hashed with Argon2id (19 MiB, 2 passes, 1 lane: OWASP's
+  recommendation) by the `argon2` package, which ships prebuilt binaries for Linux x64/arm64
+  (glibc and musl), macOS and Windows: no compiler is needed on Render. If `npm ci` ever has to
+  build it from source, the host needs `python3`, `make` and a C++ compiler.
+- Hashing runs on libuv's thread pool (4 at once by default), so password work peaks at about
+  76 MiB of memory. Keep that in mind on a 512 MB instance.
+- Older bcrypt hashes keep working and are replaced with Argon2id at the user's next successful
+  sign-in. No one has to reset their password, and no migration script is needed.
+- Raising the Argon2id parameters later is safe: weaker hashes are upgraded on sign-in, and a hash
+  that is already stronger is never lowered.
 
 ## 4. Domains and cookies: `app.` and `api.` on one site (Vercel + Render)
 

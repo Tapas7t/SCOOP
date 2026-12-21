@@ -16,6 +16,7 @@ import { createTestApp } from '../../test/testApp.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { Notification } from '../notifications/notification.model.js';
+import { Import } from './import.model.js';
 import type { TenantDocument } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 
@@ -216,6 +217,53 @@ describe('import processing', () => {
       Notification.find({ userId: adminA.user._id, type: 'import_finished' }),
     );
     expect(done.length).toBeGreaterThan(0);
+  });
+
+  it('is never "completed" without its notification (audit L2)', async () => {
+    // A normal run. While the notification is being written, the import (as anyone else would
+    // read it, outside the transaction) must not already say "completed".
+    const insertMany = Notification.insertMany.bind(Notification);
+    const statusWhileNotifying: string[] = [];
+    const watching = vi.spyOn(Notification, 'insertMany').mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      const docs = args[0] as { importId?: unknown }[];
+      const importId = docs[0]?.importId;
+      if (importId) {
+        const row = await Import.collection.findOne({ _id: importId });
+        statusWhileNotifying.push(String(row?.status));
+      }
+      return (insertMany as (...a: unknown[]) => Promise<unknown>)(...args);
+    }) as never);
+    const ok = await runImport(adminA, 'Name,Phone\nNotified One,98200 70001\n');
+    watching.mockRestore();
+    expect(ok.status).toBe('completed');
+    expect(statusWhileNotifying.length).toBeGreaterThan(0);
+    expect(statusWhileNotifying).not.toContain('completed');
+    const note = await inTenant(tenantA, () =>
+      Notification.findOne({ importId: ok.id, type: 'import_finished' }),
+    );
+    expect(note?.userId.toString()).toBe(adminA.id);
+
+    // The notification can't be written: the import doesn't claim to be completed.
+    const failing = vi
+      .spyOn(Notification, 'insertMany')
+      .mockRejectedValueOnce(new Error('simulated notification failure'));
+    try {
+      const failed = await runImport(adminA, 'Name,Phone\nNotified Two,98200 70002\n');
+      expect(failed.status).toBe('failed');
+      expect(failing).toHaveBeenCalled();
+      const none = await inTenant(tenantA, () =>
+        Notification.countDocuments({ importId: failed.id }),
+      );
+      expect(none).toBe(0);
+      // The lead it created is kept (the failure message says so).
+      expect(
+        await inTenant(tenantA, () => Lead.countDocuments({ phoneE164: '+919820070002' })),
+      ).toBe(1);
+    } finally {
+      failing.mockRestore();
+    }
   });
 
   it('reports invalid rows and in-file duplicates in errors.csv (formula cells escaped)', async () => {

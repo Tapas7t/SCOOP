@@ -16,6 +16,7 @@ import { moveFollowUps } from '../followUps/followUps.service.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { OPEN_STATUSES } from '../leads/lead.rules.js';
+import { lockTeam } from '../tenants/teamLock.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { notifyAdmins } from '../notifications/notifications.service.js';
 import { User, type UserDocument } from '../users/user.model.js';
@@ -116,6 +117,30 @@ function memberView(user: UserDocument, openLeads: number): TeamMember {
     mustChangePassword: user.mustChangePassword,
     createdAt: user.createdAt,
   };
+}
+
+/**
+ * Writes the user's pending changes with one atomic update (not user.save(), whose dirty state
+ * a retried transaction would lose), turning a duplicate phone into a 409.
+ */
+async function writeChangesChecked(user: UserDocument): Promise<void> {
+  try {
+    await User.updateOne({ _id: user._id }, user.$getChanges(), { runValidators: true });
+  } catch (error) {
+    if (isDuplicateKey(error)) throw phoneTaken();
+    throw error;
+  }
+}
+
+/**
+ * The last-admin rule, race-safe: inside the transaction, lock the team (teamLock.ts) and count
+ * again from the database. Two admins demoting or deactivating each other at the same moment
+ * are serialised, and the second one sees that it would leave nobody.
+ */
+async function assertNotLastAdminLocked(userId: Types.ObjectId): Promise<void> {
+  await lockTeam();
+  const fresh = await User.findById(userId).orFail();
+  if (await isLastActiveAdmin(fresh)) throw lastAdmin();
 }
 
 /** Would `user` stop being an active admin leave the business with none? */
@@ -248,9 +273,12 @@ export function createTeamService(deps: { auth: AuthService }) {
   ) {
     const user = await assertTenantResource(User, id);
     const changed: string[] = [];
+    let demotesAdmin = false;
 
     if (input.role !== undefined && input.role !== user.role) {
+      // Fast answer here; the binding check runs again under the team lock below.
       if (input.role !== 'admin' && (await isLastActiveAdmin(user))) throw lastAdmin();
+      demotesAdmin = user.role === 'admin' && input.role !== 'admin';
       user.role = input.role;
       changed.push('role');
     }
@@ -276,7 +304,14 @@ export function createTeamService(deps: { auth: AuthService }) {
     }
 
     if (changed.length > 0) {
-      await savePhoneChecked(user);
+      if (demotesAdmin) {
+        await inTransaction(async () => {
+          await assertNotLastAdminLocked(user._id);
+          await writeChangesChecked(user);
+        });
+      } else {
+        await savePhoneChecked(user);
+      }
       // A new role must not ride on an old refresh token.
       if (changed.includes('role')) {
         await Session.deleteMany({ userId: user._id });
@@ -323,6 +358,15 @@ export function createTeamService(deps: { auth: AuthService }) {
     // The deactivation, the handover of their open leads and its history land together: no
     // deactivated agent left holding leads, no lead moved without its entry.
     const { leadIds, leftover } = await inTransaction(async () => {
+      // Under the team lock, re-check what was checked above: still not the last admin, and the
+      // chosen agent still active (both could have changed since). Then read their open leads,
+      // so an assignment that committed first is handed over too (teamLock.ts).
+      await assertNotLastAdminLocked(user._id);
+      if (toAgent && !(await User.exists({ _id: toAgent._id, role: 'agent', status: 'active' }))) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Validation failed', {
+          handover: ['Choose an active agent other than the one being deactivated'],
+        });
+      }
       const openLeads = await Lead.find({
         assignedTo: user._id,
         status: { $in: [...OPEN_STATUSES] },

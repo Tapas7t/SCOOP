@@ -21,6 +21,7 @@ import {
 import { FollowUp } from '../followUps/followUp.model.js';
 import { cancelPendingFollowUps, moveFollowUps } from '../followUps/followUps.service.js';
 import { dealValueOf, rulesOf } from '../settings/rules.js';
+import { lockTeam } from '../tenants/teamLock.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { Activity, type ActivityDocument } from './activity.model.js';
@@ -190,6 +191,19 @@ async function activeAgent(id: string, field: string) {
   const agent = await User.findOne({ _id: id, role: 'agent', status: 'active' });
   if (!agent) throw fieldError(field, 'Choose an active agent');
   return agent;
+}
+
+/**
+ * Inside the assignment's transaction: lock the team (teamLock.ts) and check again that the
+ * agent is still active, so a deactivation running at the same moment can't leave them
+ * holding the leads. Either the deactivation commits first and this fails, or this commits
+ * first and the deactivation (retried) hands these leads over too.
+ */
+async function claimActiveAgent(id: Types.ObjectId, field: string): Promise<void> {
+  await lockTeam();
+  if (!(await User.exists({ _id: id, role: 'agent', status: 'active' }))) {
+    throw fieldError(field, 'Choose an active agent');
+  }
 }
 
 /** 409 DUPLICATE_LEAD if another live lead has this phone or email. */
@@ -439,6 +453,8 @@ export function createLeadsService() {
     const lead = await guardDuplicate(
       () =>
         inTransaction(async () => {
+          // Also an agent creating their own lead: they may be deactivated this very moment.
+          if (assignedTo) await claimActiveAgent(assignedTo, 'assignedTo');
           const [created] = await Lead.create([
             {
               name: input.name,
@@ -810,6 +826,7 @@ export function createLeadsService() {
     const agent = await activeAgent(input.agentId, 'agentId');
     const now = new Date();
     const { leads, toMove } = await inTransaction(async () => {
+      await claimActiveAgent(agent._id, 'agentId');
       const found = await findLeads();
       const moving = found.filter((lead) => lead.assignedTo?.equals(agent._id) !== true);
       if (moving.length > 0) {

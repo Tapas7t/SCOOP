@@ -1,6 +1,7 @@
 // Notifications: written by services and jobs, read by each user for themselves.
 // Every function runs inside the caller's tenant context.
 import { Types } from 'mongoose';
+import { afterCommit } from '../../db/transaction.js';
 import { emitToUser } from '../../realtime/hub.js';
 import { User } from '../users/user.model.js';
 import {
@@ -26,8 +27,13 @@ export async function notifyUsers(
   const created = await Notification.insertMany(
     userIds.map((userId) => ({ userId: new Types.ObjectId(userId), ...notification })),
   );
-  // The bell updates at once (the 30 s poll is only a fallback).
-  for (const n of created) emitToUser(n.userId.toString(), 'notification:new', notificationView(n));
+  // The bell updates at once (the 30 s poll is only a fallback). Inside a transaction, only once
+  // it commits: never announce a notification that was rolled back.
+  await afterCommit(() => {
+    for (const n of created) {
+      emitToUser(n.userId.toString(), 'notification:new', notificationView(n));
+    }
+  });
 }
 
 /** Every active admin of the business (e.g. leads left unassigned, PRD DIST-5). */

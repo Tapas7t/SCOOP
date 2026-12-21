@@ -13,6 +13,7 @@ import { FollowUp } from '../followUps/followUp.model.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { OPEN_STATUSES } from '../leads/lead.rules.js';
+import { lockTeam } from '../tenants/teamLock.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 
@@ -136,8 +137,9 @@ async function distributeClaimed(
   options: Parameters<typeof distributeLeads>[1],
 ): Promise<DistributionResult> {
   const result: DistributionResult = { assigned: 0, unchanged: 0, leftover: [], perAgent: [] };
-  // Claim the rotation before reading it: a concurrent run now waits for this one to commit.
-  await Tenant.updateOne({ _id: tenantId() }, { $inc: { rrRevision: 1 } });
+  // Claim the rotation (and the team: see teamLock.ts) before reading it: a concurrent run, or
+  // a deactivation, now waits for this one to commit and then re-reads.
+  await lockTeam();
 
   const { agents, pointer } = await eligibleAgents();
   const order = rotate(agents, pointer);

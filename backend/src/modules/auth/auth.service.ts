@@ -17,7 +17,7 @@ import { User, type UserDocument } from '../users/user.model.js';
 import type { UserRole } from '../users/user.roles.js';
 import { type AuthDeps, LOCKOUT_MS, MAX_FAILED_LOGINS } from './auth.config.js';
 import { Invite, INVITE_TTL_HOURS } from './invite.model.js';
-import { hashPassword, verifyPassword } from './password.js';
+import { hashPassword, upgradeHashIfNeeded, verifyPassword } from './password.js';
 import { PASSWORD_RESET_TTL_MINUTES, PasswordReset } from './passwordReset.model.js';
 import {
   MAX_GRACE_TOKENS,
@@ -240,6 +240,19 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     await runWithTenant(contextFor(user), () =>
       User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockUntil: null } }),
     );
+    // Sign-in is the only moment the password is known: a bcrypt (or weaker Argon2id) hash is
+    // replaced with Argon2id here. Compare-and-swap on the old hash (see upgradeHashIfNeeded).
+    if (user.passwordHash) {
+      await upgradeHashIfNeeded(password, user.passwordHash, (oldHash, newHash) =>
+        runWithTenant(contextFor(user), async () => {
+          const result = await User.updateOne(
+            { _id: user._id, passwordHash: oldHash },
+            { $set: { passwordHash: newHash } },
+          );
+          return result.modifiedCount === 1;
+        }),
+      );
+    }
     await Tenant.updateOne({ _id: tenant._id }, { $set: { 'usage.lastActiveAt': new Date() } });
 
     const tokens = await startSession(user, meta);

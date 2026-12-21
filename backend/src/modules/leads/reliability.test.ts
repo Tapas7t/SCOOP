@@ -597,6 +597,7 @@ describe('retried transactions write everything again', () => {
       });
       leadIds.push(dataOf<{ id: string }>(made).id);
     }
+    const revisionBefore = (await Tenant.findById(tenant._id).orFail()).rrRevision;
     const claims = vi.spyOn(Tenant, 'updateOne');
     // Another transaction holds the business's rotation, so the deactivation's round-robin
     // (after it has already deactivated the agent in its first attempt) conflicts and retries.
@@ -625,8 +626,9 @@ describe('retried transactions write everything again', () => {
     expect(moves.every((m) => (m.payload as { to?: unknown }).to?.toString() === staying.id)).toBe(
       true,
     );
-    // The holder's increment and the deactivation's, nothing from the aborted attempts.
-    expect((await Tenant.findById(tenant._id).orFail()).rrRevision).toBe(2);
+    // The holder's increment and the deactivation's two (its team lock, then the round-robin's),
+    // nothing from the aborted attempts.
+    expect((await Tenant.findById(tenant._id).orFail()).rrRevision).toBe(revisionBefore + 3);
   }, 30_000);
 });
 

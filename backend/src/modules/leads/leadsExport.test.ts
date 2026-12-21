@@ -111,6 +111,30 @@ describe('GET /leads/export (REP-6)', () => {
     expect(JSON.stringify(entry.meta)).not.toContain('9800000002');
   });
 
+  it('never stores the search text in the audit log, only that a search was used (audit L1)', async () => {
+    const searches: [string, string][] = [
+      ['+919800000002', 'phone'],
+      ['98000 00002', 'phone'],
+      ['Meera@Example.com', 'email'],
+      ['Meera', 'text'],
+    ];
+    for (const [search, kind] of searches) {
+      const res = await exportCsv(admin, { search, source: 'Referral' });
+      expect(res.status).toBe(200);
+      const entry = await inTenant(tenant, () =>
+        AuditLog.findOne({ action: 'leads.export' }).sort({ _id: -1 }).orFail(),
+      );
+      // The other filters are kept as they were; the search only as "used, of this kind".
+      expect(entry.meta).toMatchObject({
+        filters: { source: 'Referral', search: { used: true, kind } },
+      });
+      const stored = JSON.stringify(entry.meta).toLowerCase();
+      expect(stored).not.toContain(search.toLowerCase());
+      expect(stored).not.toContain('9800000002');
+      expect(stored).not.toContain('meera');
+    }
+  });
+
   it('is for admins only, and only their own business', async () => {
     expect((await exportCsv(agent)).status).toBe(403);
     const other = await exportCsv(adminB);

@@ -1,7 +1,7 @@
 // `npm run db:seed`: demo data for development. Idempotent (upserts by slug / email), so it is
 // safe to run any number of times. Refuses to run when NODE_ENV=production.
 //
-// Passwords: every demo user gets the known dev password below (bcrypt-hashed in the database).
+// Passwords: every demo user gets the known dev password below (Argon2id-hashed in the database).
 // It is printed only when NODE_ENV=development. The demo platform owner gets it too; real
 // platform owners are created with `npm run platform:create-admin` (hidden prompt). Users seeded before auth existed (placeholder
 // hash) are upgraded; a demo user whose password was changed since is left alone.

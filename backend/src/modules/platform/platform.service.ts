@@ -14,7 +14,7 @@ import { recordPlatformAudit } from '../audit/audit.service.js';
 import { type AuthDeps, LOCKOUT_MS, MAX_FAILED_LOGINS } from '../auth/auth.config.js';
 import type { AuthService, RequestMeta } from '../auth/auth.service.js';
 import { Invite } from '../auth/invite.model.js';
-import { hashPassword, verifyPassword } from '../auth/password.js';
+import { hashPassword, upgradeHashIfNeeded, verifyPassword } from '../auth/password.js';
 import { Session } from '../auth/session.model.js';
 import { signPlatformAccessToken } from '../auth/tokens.js';
 import { Tenant, type TenantDocument, type TenantStatus } from '../tenants/tenant.model.js';
@@ -195,6 +195,16 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
       { _id: admin._id },
       { $set: { failedLogins: 0, lockUntil: null, lastLoginAt: new Date() } },
     );
+    // A bcrypt (or weaker Argon2id) hash becomes Argon2id now that the password is known.
+    if (admin.passwordHash) {
+      await upgradeHashIfNeeded(password, admin.passwordHash, async (oldHash, newHash) => {
+        const result = await PlatformAdmin.updateOne(
+          { _id: admin._id, passwordHash: oldHash },
+          { $set: { passwordHash: newHash } },
+        );
+        return result.modifiedCount === 1;
+      });
+    }
     await recordPlatformAudit({
       adminId: admin.id,
       action: 'platform.login',

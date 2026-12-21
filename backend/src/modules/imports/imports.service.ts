@@ -433,33 +433,40 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
 
   // File first: once the import reads "completed", the upload is gone (IMP-9).
   await removeFile(imp.storedPath);
-  const done = await Import.findByIdAndUpdate(
-    imp._id,
-    { $set: { status: 'completed', finishedAt: new Date(), storedPath: null } },
-    { returnDocument: 'after' },
-  ).orFail();
-
-  const c = done.counts;
-  emitToUser(uploader.toString(), 'import:progress', {
-    importId: done._id.toString(),
-    status: 'completed',
-    processed: c?.processed ?? 0,
-    total: done.totalRows,
-  });
-  await notifyUsers([uploader], {
-    type: 'import_finished',
-    title: `Import finished: ${done.fileName}`,
-    body: `${String(c?.created ?? 0)} created, ${String(c?.updated ?? 0)} updated, ${String(c?.duplicates ?? 0)} ${c?.duplicates === 1 ? 'duplicate' : 'duplicates'} skipped, ${String(c?.failed ?? 0)} failed.`,
-    importId: done._id,
-  });
-  if (mode === 'auto' && unassignedTotal > 0) {
-    await notifyAdmins({
-      type: 'no_eligible_agent',
-      title: `${String(unassignedTotal)} imported lead${unassignedTotal === 1 ? '' : 's'} need an agent`,
-      body: 'Every agent was away or at their lead cap. Assign them on the Leads page.',
-      importId: done._id,
+  // The notifications and "completed" land together (audit L2): nobody sees a finished import
+  // whose notification isn't written yet, and a failed notification leaves the import not
+  // completed (the queue then marks it failed; the leads created so far stay). Socket events go
+  // out only after the commit.
+  await inTransaction(async () => {
+    const current = await Import.findById(imp._id).orFail();
+    const c = current.counts;
+    await notifyUsers([uploader], {
+      type: 'import_finished',
+      title: `Import finished: ${current.fileName}`,
+      body: `${String(c?.created ?? 0)} created, ${String(c?.updated ?? 0)} updated, ${String(c?.duplicates ?? 0)} ${c?.duplicates === 1 ? 'duplicate' : 'duplicates'} skipped, ${String(c?.failed ?? 0)} failed.`,
+      importId: current._id,
     });
-  }
+    if (mode === 'auto' && unassignedTotal > 0) {
+      await notifyAdmins({
+        type: 'no_eligible_agent',
+        title: `${String(unassignedTotal)} imported lead${unassignedTotal === 1 ? '' : 's'} need an agent`,
+        body: 'Every agent was away or at their lead cap. Assign them on the Leads page.',
+        importId: current._id,
+      });
+    }
+    await Import.updateOne(
+      { _id: imp._id },
+      { $set: { status: 'completed', finishedAt: new Date(), storedPath: null } },
+    );
+    await afterCommit(() => {
+      emitToUser(uploader.toString(), 'import:progress', {
+        importId: current._id.toString(),
+        status: 'completed',
+        processed: c?.processed ?? 0,
+        total: current.totalRows,
+      });
+    });
+  });
 }
 
 export type ImportsService = ReturnType<typeof createImportsService>;
