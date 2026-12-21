@@ -27,6 +27,7 @@ import {
   type SessionDocument,
 } from './session.model.js';
 import { generateToken, hashToken, signTenantAccessToken } from './tokens.js';
+import { isDemoEmail, isDemoTenant } from '../demo/demoPolicy.js';
 
 export interface RequestMeta {
   ip: string | null;
@@ -39,6 +40,8 @@ export interface AuthContext {
   tenantId: string;
   role: UserRole;
   sessionId: string;
+  /** Set by tenantContext(): the business is a public demo (C8). Unset before it runs. */
+  demo?: boolean;
 }
 
 export interface IssuedTokens {
@@ -220,11 +223,19 @@ export function createAuthService({ config, mailer }: AuthDeps) {
       await verifyPassword(password, null); // same work as a real check
       throw invalidCredentials();
     }
-    if (user.lockUntil && user.lockUntil.getTime() > Date.now()) throw accountLocked();
+    // A published demo login (C8) is shared and its password is public: a per-account lockout
+    // would only let one visitor lock everyone else out. It isn't counted or locked; guessing
+    // stays bounded by the per-IP sign-in limit. Every other account keeps AUTH-7's lockout.
+    const publicDemo = isDemoEmail(user.email) && (await isDemoTenant(user.tenantId));
+    if (!publicDemo && user.lockUntil && user.lockUntil.getTime() > Date.now()) {
+      throw accountLocked();
+    }
 
     const passwordOk = await verifyPassword(password, user.passwordHash);
     if (!passwordOk) {
-      if (user.status === 'active' && (await registerFailedLogin(user))) throw accountLocked();
+      if (user.status === 'active' && !publicDemo && (await registerFailedLogin(user))) {
+        throw accountLocked();
+      }
       throw invalidCredentials();
     }
     if (user.status !== 'active') throw invalidCredentials();

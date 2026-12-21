@@ -22,7 +22,7 @@ export function tenantContext(): RequestHandler {
     const auth = req.auth;
     if (auth === undefined) throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
 
-    const tenant = await Tenant.findById(auth.tenantId).select('status').lean();
+    const tenant = await Tenant.findById(auth.tenantId).select('status demo').lean();
     // pending / rejected businesses never get tokens (login refuses them); refuse anyway.
     if (!tenant || (tenant.status !== 'active' && tenant.status !== 'suspended')) {
       throw new AppError(401, 'TOKEN_INVALID', 'Access token is invalid');
@@ -62,6 +62,10 @@ export function tenantContext(): RequestHandler {
       );
     }
     auth.role = user.role;
+    // Public demo (C8): the routes demo accounts may not use carry demoBlocked(), which reads this.
+    // Businesses created before the flag existed have no value (lean skips defaults): not a demo.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-boolean-literal-compare -- may be undefined at runtime
+    auth.demo = tenant.demo === true;
 
     // next() runs inside the AsyncLocalStorage scope, so every handler after this one (and all
     // their async work) sees the tenant context.

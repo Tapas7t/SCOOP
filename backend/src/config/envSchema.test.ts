@@ -94,11 +94,15 @@ describe('parseEnv', () => {
     ]);
   });
 
-  it('requires SMTP_HOST and EMAIL_FROM only in production', () => {
+  it('requires email settings and the origin lock secret only in production', () => {
     const result = parseEnv({ ...valid, ...httpsOrigins, NODE_ENV: 'production' });
     expect(result.success).toBe(false);
     if (result.success) return;
-    expect(result.problems.map((p) => p.name).sort()).toEqual(['EMAIL_FROM', 'SMTP_HOST']);
+    expect(result.problems.map((p) => p.name).sort()).toEqual([
+      'EMAIL_FROM',
+      'ORIGIN_LOCK_SECRET',
+      'SMTP_HOST',
+    ]);
   });
 });
 
@@ -113,6 +117,7 @@ const production = {
   NODE_ENV: 'production',
   SMTP_HOST: 'smtp.example.com',
   EMAIL_FROM: 'no-reply@example.com',
+  ORIGIN_LOCK_SECRET: 'origin-lock-secret-'.padEnd(40, 'x'),
 };
 
 function problemNames(source: Record<string, string>): string[] {
@@ -190,5 +195,88 @@ describe('a deployed CLIENT_URL requires NODE_ENV=production', () => {
     ]) {
       expect(parseEnv({ ...valid, CLIENT_URL: url, CORS_ORIGINS: url }).success, url).toBe(true);
     }
+  });
+});
+
+// ── Zero-cost deployment: origin lock, Brevo, demo ────────────────────────
+function without(source: Record<string, string>, name: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(source).filter(([key]) => key !== name));
+}
+
+describe('origin lock settings', () => {
+  it('production may opt out explicitly with ORIGIN_LOCK=off', () => {
+    const noSecret = without(production, 'ORIGIN_LOCK_SECRET');
+    expect(problemNames(noSecret)).toEqual(['ORIGIN_LOCK_SECRET']);
+    expect(parseEnv({ ...noSecret, ORIGIN_LOCK: 'off' }).success).toBe(true);
+  });
+
+  it('refuses short secrets and unresolved "$NAME" placeholders', () => {
+    expect(problemNames({ ...production, ORIGIN_LOCK_SECRET: 'short' })).toEqual([
+      'ORIGIN_LOCK_SECRET',
+    ]);
+    expect(
+      problemNames({ ...production, ORIGIN_LOCK_SECRET: '$ORIGIN_LOCK_SECRET'.padEnd(40, 'x') }),
+    ).toEqual(['ORIGIN_LOCK_SECRET']);
+  });
+
+  it('accepts a different previous secret for rotation, never the same one', () => {
+    const previous = 'previous-lock-secret-'.padEnd(40, 'y');
+    expect(parseEnv({ ...production, ORIGIN_LOCK_SECRET_PREVIOUS: previous }).success).toBe(true);
+    expect(
+      problemNames({ ...production, ORIGIN_LOCK_SECRET_PREVIOUS: production.ORIGIN_LOCK_SECRET }),
+    ).toEqual(['ORIGIN_LOCK_SECRET_PREVIOUS']);
+  });
+
+  it('the hop diagnostic needs the lock and a well-formed tester hash', () => {
+    expect(problemNames({ ...valid, ORIGIN_LOCK_HOP_DIAGNOSTIC: 'true' })).toEqual([
+      'ORIGIN_LOCK_HOP_DIAGNOSTIC',
+    ]);
+    expect(
+      problemNames({
+        ...production,
+        ORIGIN_LOCK_HOP_DIAGNOSTIC: 'true',
+        ORIGIN_LOCK_TESTER_IP_SHA256: 'not-a-hash',
+      }),
+    ).toEqual(['ORIGIN_LOCK_TESTER_IP_SHA256']);
+    expect(
+      parseEnv({
+        ...production,
+        ORIGIN_LOCK_HOP_DIAGNOSTIC: 'true',
+        ORIGIN_LOCK_TESTER_IP_SHA256: 'a'.repeat(64),
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe('Brevo email settings', () => {
+  it('production accepts BREVO_API_KEY instead of SMTP_HOST', () => {
+    const noSmtp = without(production, 'SMTP_HOST');
+    expect(parseEnv({ ...noSmtp, BREVO_API_KEY: 'xkeysib-'.padEnd(40, 'k') }).success).toBe(true);
+  });
+
+  it('refuses SMTP and Brevo together', () => {
+    expect(problemNames({ ...production, BREVO_API_KEY: 'xkeysib-'.padEnd(40, 'k') })).toEqual([
+      'BREVO_API_KEY',
+    ]);
+  });
+
+  it('never echoes the key in a problem', () => {
+    const key = 'xkeysib-short';
+    const result = parseEnv({ ...valid, BREVO_API_KEY: key });
+    expect(JSON.stringify(result)).not.toContain(key);
+  });
+});
+
+describe('DEMO_TENANT_IDS', () => {
+  it('parses a comma-separated list of ids', () => {
+    const result = parseEnv({
+      ...valid,
+      DEMO_TENANT_IDS: `${'a'.repeat(24)}, ${'b'.repeat(24)}`,
+    });
+    expect(result.success && result.env.DEMO_TENANT_IDS).toEqual(['a'.repeat(24), 'b'.repeat(24)]);
+  });
+
+  it('refuses anything that is not an id', () => {
+    expect(problemNames({ ...valid, DEMO_TENANT_IDS: 'acme-realty' })).toEqual(['DEMO_TENANT_IDS']);
   });
 });

@@ -9,6 +9,27 @@ const secret = (minLength: number) =>
 
 const httpUrl = z.url({ protocol: /^https?$/, error: 'must be an http(s) URL' });
 
+// A shared secret that a proxy sends in a header. Vercel leaves an unset "$NAME" reference as
+// literal text, so a value starting with "$" is refused rather than accepted as a secret.
+const lockSecret = z
+  .string()
+  .min(32, 'must be at least 32 characters')
+  .refine((value) => !value.startsWith('$'), { error: 'must not start with "$"' });
+
+const objectIdList = z
+  .string()
+  .transform((raw) =>
+    raw
+      .split(',')
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0),
+  )
+  .pipe(
+    z
+      .array(z.string().regex(/^[0-9a-f]{24}$/, 'each entry must be a 24-character hex id'))
+      .max(10, 'must list at most 10 ids'),
+  );
+
 const duration = z.string().regex(/^\d+[smhd]$/, 'must look like 15m, 12h or 7d');
 
 const originList = z
@@ -65,6 +86,21 @@ export const envSchema = z
       .regex(/^[0-5]$/, 'must be a whole number of proxy hops from 0 to 5')
       .transform(Number)
       .optional(),
+    // Origin lock (zero-cost deployment, docs/PHASE_3_ZERO_COST_DEPLOYMENT_PLAN.md, C2): the web
+    // app's proxy adds this secret to every /api request; requests without it are refused.
+    // Required in production unless ORIGIN_LOCK=off (an API on its own domain, no proxy).
+    ORIGIN_LOCK: z.enum(['on', 'off']).default('on'),
+    ORIGIN_LOCK_SECRET: lockSecret.optional(),
+    // The previous secret, accepted too while a rotation is under way. Remove it afterwards.
+    ORIGIN_LOCK_SECRET_PREVIOUS: lockSecret.optional(),
+    // Staging only: log X-Forwarded-For entry counts for locked requests, to measure TRUST_PROXY.
+    // With ORIGIN_LOCK_TESTER_IP_SHA256 (SHA-256 hex of the tester's own public IP) it also logs
+    // where that address sits. Addresses themselves are never logged.
+    ORIGIN_LOCK_HOP_DIAGNOSTIC: z.enum(['true', 'false']).default('false'),
+    ORIGIN_LOCK_TESTER_IP_SHA256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/, 'must be 64 lower-case hex characters')
+      .optional(),
     LOG_LEVEL: z
       .enum(['error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly'])
       .default('http'),
@@ -110,6 +146,14 @@ export const envSchema = z
     SMTP_USER: z.string().optional(),
     SMTP_PASS: z.string().optional(),
     EMAIL_FROM: z.email({ error: 'must be an email address' }).optional(),
+    // Brevo's HTTPS email API (zero-cost deployment, C5): used instead of SMTP when set, because
+    // free hosts such as Render block outgoing SMTP ports.
+    BREVO_API_KEY: z.string().min(20, 'must be at least 20 characters').optional(),
+
+    // ── Public demo (C8) ────────────────────────────────────────────────
+    // The demo businesses the nightly reset may touch. Each must also be marked demo in the
+    // database and hold only @demo.invalid users, or the reset refuses it.
+    DEMO_TENANT_IDS: objectIdList.optional(),
 
     // ── Push notifications ──────────────────────────────────────────────
     // TODO(Phase 5): browser push is out of scope for v1.
@@ -150,10 +194,27 @@ export const envSchema = z
       }
     });
     if (env.NODE_ENV === 'production') {
-      for (const name of ['SMTP_HOST', 'EMAIL_FROM'] as const) {
-        if (env[name] === undefined) {
-          ctx.addIssue({ code: 'custom', path: [name], message: 'is required in production' });
-        }
+      if (env.EMAIL_FROM === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['EMAIL_FROM'],
+          message: 'is required in production',
+        });
+      }
+      // Email goes out through SMTP or Brevo's HTTPS API; production needs one of them.
+      if (env.SMTP_HOST === undefined && env.BREVO_API_KEY === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SMTP_HOST'],
+          message: 'is required in production (or set BREVO_API_KEY)',
+        });
+      }
+      if (env.ORIGIN_LOCK === 'on' && env.ORIGIN_LOCK_SECRET === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['ORIGIN_LOCK_SECRET'],
+          message: 'is required in production (or set ORIGIN_LOCK=off)',
+        });
       }
       // Production serves over HTTPS only: links in emails and allowed origins too.
       if (!env.CLIENT_URL.startsWith('https://')) {
@@ -171,7 +232,32 @@ export const envSchema = z
           message: 'every origin must use https:// in production',
         });
       }
-    } else if (isDeployedUrl(env.CLIENT_URL)) {
+    }
+    if (env.SMTP_HOST !== undefined && env.BREVO_API_KEY !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BREVO_API_KEY'],
+        message: 'set either SMTP_HOST or BREVO_API_KEY, not both',
+      });
+    }
+    if (
+      env.ORIGIN_LOCK_SECRET_PREVIOUS !== undefined &&
+      env.ORIGIN_LOCK_SECRET_PREVIOUS === env.ORIGIN_LOCK_SECRET
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ORIGIN_LOCK_SECRET_PREVIOUS'],
+        message: 'must differ from ORIGIN_LOCK_SECRET',
+      });
+    }
+    if (env.ORIGIN_LOCK_HOP_DIAGNOSTIC === 'true' && env.ORIGIN_LOCK_SECRET === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ORIGIN_LOCK_HOP_DIAGNOSTIC'],
+        message: 'needs ORIGIN_LOCK_SECRET (it measures requests that passed the lock)',
+      });
+    }
+    if (env.NODE_ENV !== 'production' && isDeployedUrl(env.CLIENT_URL)) {
       // A public https:// CLIENT_URL means a real deployment. Without NODE_ENV=production the
       // API would run with insecure cookies, no proxy trust and emails written to the logs, so
       // refuse to start instead.

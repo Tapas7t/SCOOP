@@ -17,6 +17,7 @@ import { REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH } from '../auth/auth.config.js
 import { Session } from '../auth/session.model.js';
 import { HHMM, isTimeZone, Tenant, type TenantDocument } from '../tenants/tenant.model.js';
 import { dealValueOf, rulesOf } from './rules.js';
+import { DEMO_REFUSALS, demoBlocked } from '../demo/demoPolicy.js';
 
 const hhmm = z.string().regex(HHMM, { error: 'Use 24-hour time, e.g. 09:30' });
 const rulesBody = z
@@ -204,35 +205,40 @@ export function createSettingsRouter(deps: { accessTokenSecret: string }): Route
 
   // SET-4. The typed name must match (spaces at the ends and letter case are ignored). Every
   // session ends at once; the purge job deletes the data 30 days later.
-  router.post('/delete-business', validate({ body: deleteBusinessBody }), async (req, res) => {
-    const auth = getAuth(req);
-    const { confirmName } = req.body as DeleteBusinessBody;
-    const tenant = await Tenant.findById(auth.tenantId).orFail();
-    if (confirmName.trim().toLowerCase() !== tenant.name.trim().toLowerCase()) {
-      throw new AppError(400, 'CONFIRM_TEXT_MISMATCH', 'Type the business name exactly', {
-        confirmName: ['Does not match the business name'],
+  router.post(
+    '/delete-business',
+    demoBlocked(DEMO_REFUSALS.deleteBusiness),
+    validate({ body: deleteBusinessBody }),
+    async (req, res) => {
+      const auth = getAuth(req);
+      const { confirmName } = req.body as DeleteBusinessBody;
+      const tenant = await Tenant.findById(auth.tenantId).orFail();
+      if (confirmName.trim().toLowerCase() !== tenant.name.trim().toLowerCase()) {
+        throw new AppError(400, 'CONFIRM_TEXT_MISMATCH', 'Type the business name exactly', {
+          confirmName: ['Does not match the business name'],
+        });
+      }
+      tenant.status = 'deleted';
+      tenant.deletedAt = new Date();
+      await tenant.save();
+      // Inside this business's tenant context (set by tenantContext()).
+      const revoked = await Session.deleteMany({});
+      disconnectTenant(tenant.id);
+      await recordUserAudit({
+        actorId: auth.userId,
+        action: 'tenant.delete',
+        target: { type: 'tenant', id: tenant._id },
+        meta: { sessionsRevoked: revoked.deletedCount, purgeAfterDays: 30 },
+        ip: requestMeta(req).ip,
       });
-    }
-    tenant.status = 'deleted';
-    tenant.deletedAt = new Date();
-    await tenant.save();
-    // Inside this business's tenant context (set by tenantContext()).
-    const revoked = await Session.deleteMany({});
-    disconnectTenant(tenant.id);
-    await recordUserAudit({
-      actorId: auth.userId,
-      action: 'tenant.delete',
-      target: { type: 'tenant', id: tenant._id },
-      meta: { sessionsRevoked: revoked.deletedCount, purgeAfterDays: 30 },
-      ip: requestMeta(req).ip,
-    });
-    logger.info('Business deleted by its admin; purge in 30 days', { tenantId: tenant.id });
-    res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
-    res.status(200).json({
-      success: true,
-      data: { deletedAt: tenant.deletedAt.toISOString(), purgeAfterDays: 30 },
-    });
-  });
+      logger.info('Business deleted by its admin; purge in 30 days', { tenantId: tenant.id });
+      res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
+      res.status(200).json({
+        success: true,
+        data: { deletedAt: tenant.deletedAt.toISOString(), purgeAfterDays: 30 },
+      });
+    },
+  );
 
   return router;
 }

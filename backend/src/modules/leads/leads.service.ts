@@ -22,6 +22,7 @@ import { FollowUp } from '../followUps/followUp.model.js';
 import { cancelPendingFollowUps, moveFollowUps } from '../followUps/followUps.service.js';
 import { dealValueOf, rulesOf } from '../settings/rules.js';
 import { lockTeam } from '../tenants/teamLock.js';
+import { addLeadUsage } from '../demo/demoPolicy.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { Activity, type ActivityDocument } from './activity.model.js';
@@ -478,7 +479,8 @@ export function createLeadsService() {
               payload: { source: created.source ?? null, assignedTo },
             },
           ]);
-          await Tenant.updateOne({ _id: tenant._id }, { $inc: { 'usage.leads': 1 } });
+          // Refuses (and rolls back) when a demo business is full (C8).
+          await addLeadUsage(tenant._id, 1);
           return created;
         }),
       phone,

@@ -6,6 +6,7 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestId, requestLogger } from './middleware/requestContext.js';
+import { noStore, originLock, type OriginLockConfig } from './middleware/originLock.js';
 import { mongoSanitize } from './middleware/sanitize.js';
 import { apiRateLimiter, authRateLimiter, corsOptions } from './middleware/security.js';
 import type { AuthConfig } from './modules/auth/auth.config.js';
@@ -30,6 +31,12 @@ export interface AppConfig {
    * Default: 1 in production, 0 elsewhere. Never `true`: that would trust every forwarded hop.
    */
   trustProxyHops?: number;
+  /**
+   * Origin lock (zero-cost deployment, C2): when set, every request except GET/HEAD /health and
+   * /ready must carry one of these secrets in X-Origin-Lock (added by the web app's proxy).
+   * Unset: no lock (development, tests, and deployments where the API has its own domain).
+   */
+  originLock?: OriginLockConfig;
   /** Readiness probe for GET /ready (db.ts in production, a stub in tests). */
   isDatabaseReady: () => boolean;
   auth: AuthConfig;
@@ -82,6 +89,11 @@ export function createApp(config: AppConfig): Express {
 
   // 2. Security headers
   app.use(helmet());
+  // Origin lock before anything else reads the request: a request that didn't come through the
+  // web app's proxy gets no CORS answer, no parsing, no rate-limit bucket and no route.
+  if (config.originLock) app.use(originLock(config.originLock));
+  // API answers are per user and per moment: never cached by a browser, proxy or CDN (C6).
+  app.use('/api', noStore());
   // 3. CORS: explicit origins, credentials for the refresh cookie
   app.use(cors(corsOptions(config.corsOrigins)));
   // 4. Body parsing with size limits

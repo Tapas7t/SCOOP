@@ -40,6 +40,7 @@ import {
 } from '../../middleware/security.js';
 import { getSignupMode } from '../platform/platformSettings.model.js';
 import { INDUSTRIES, INDUSTRY_PRESETS } from '../tenants/industries.js';
+import { DEMO_REFUSALS, demoBlocked } from '../demo/demoPolicy.js';
 
 const FORGOT_PASSWORD_MESSAGE =
   'If an account exists for that email, we have sent a link to reset the password.';
@@ -226,6 +227,7 @@ export function createAuthRouter(deps: {
   router.post(
     '/change-password',
     ...signedIn,
+    demoBlocked(DEMO_REFUSALS.password),
     signedInPasswordLimiter(deps.passwordChecksPerMinute),
     validate({ body: changePasswordBody }),
     async (req, res) => {
@@ -235,16 +237,24 @@ export function createAuthRouter(deps: {
     },
   );
 
-  router.get('/sessions', ...signedIn, async (req, res) => {
+  // Demo accounts are shared: listing or ending "your" sign-ins would show or end other
+  // visitors' (with their addresses and browsers), so the demo can't use these (C8).
+  router.get('/sessions', ...signedIn, demoBlocked(DEMO_REFUSALS.sessions), async (req, res) => {
     const sessions = await auth.listSessions(getAuth(req));
     res.status(200).json({ success: true, data: sessions });
   });
 
-  router.delete('/sessions/:id', ...signedIn, validate({ params: idParams }), async (req, res) => {
-    const { id } = req.params as IdParams;
-    await auth.revokeSession(getAuth(req), id);
-    res.status(200).json({ success: true, data: { id, revoked: true } });
-  });
+  router.delete(
+    '/sessions/:id',
+    ...signedIn,
+    demoBlocked(DEMO_REFUSALS.sessions),
+    validate({ params: idParams }),
+    async (req, res) => {
+      const { id } = req.params as IdParams;
+      await auth.revokeSession(getAuth(req), id);
+      res.status(200).json({ success: true, data: { id, revoked: true } });
+    },
+  );
 
   return router;
 }

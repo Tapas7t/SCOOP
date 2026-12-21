@@ -24,6 +24,7 @@ import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { NOTE_MAX_LENGTH, notePreview } from '../leads/lead.rules.js';
 import { notifyAdmins, notifyUsers } from '../notifications/notifications.service.js';
+import { addLeadUsage, DEMO_MAX_IMPORT_ROWS, isDemoTenant } from '../demo/demoPolicy.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { csvLine, inspectCsv, readRows } from './csvFile.js';
@@ -403,9 +404,8 @@ async function runImport(importId: Types.ObjectId): Promise<void> {
       },
       { returnDocument: 'after', projection: { counts: 1, totalRows: 1 } },
     );
-    if (created.length > 0) {
-      await Tenant.updateOne({ _id: imp.tenantId }, { $inc: { 'usage.leads': created.length } });
-    }
+    // Refuses (and rolls this batch back) when a demo business would pass its cap (C8).
+    await addLeadUsage(imp.tenantId, created.length);
     await afterCommit(() => {
       // The progress bar moves live; the uploader's screen polls only as a fallback.
       emitToUser(uploader.toString(), 'import:progress', {
@@ -505,7 +505,11 @@ export function createImportsService(config: ImportsConfig) {
   async function upload(file: UploadedFile, actor: Actor) {
     let inspection;
     try {
-      inspection = await inspectCsv(file.path, config.maxRows);
+      // Public demo businesses take smaller files (C8).
+      const maxRows = (await isDemoTenant(actor.tenantId))
+        ? Math.min(config.maxRows, DEMO_MAX_IMPORT_ROWS)
+        : config.maxRows;
+      inspection = await inspectCsv(file.path, maxRows);
     } catch (error) {
       await removeFile(file.path);
       throw error;

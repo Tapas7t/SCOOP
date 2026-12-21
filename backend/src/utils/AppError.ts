@@ -38,6 +38,10 @@ export const ERROR_CODES = [
   'SIGNUP_CLOSED',
   // TEAM-6: a member created with a temporary password must set their own first
   'PASSWORD_CHANGE_REQUIRED',
+  // Public demo businesses (zero-cost deployment, C8): an action demo accounts may not take,
+  // and the demo's lead and import caps
+  'DEMO_RESTRICTED',
+  'DEMO_LIMIT',
   // Skeleton (transport level)
   'PAYLOAD_TOO_LARGE',
   'SERVICE_UNAVAILABLE',

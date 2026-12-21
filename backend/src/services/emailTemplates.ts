@@ -81,17 +81,24 @@ export function followUpReminderEmail(input: {
   timeZone: string;
   note: string | null;
   link: string;
+  /** Sent after the due time (C10: the server was asleep through the usual 15-minute notice). */
+  overdue?: boolean;
 }): MailMessage {
   const when = formatLocal(input.dueAt, input.timeZone);
   const lines = [
     `Hi ${input.agentName},`,
-    `Your follow-up with ${input.leadName} is due at ${when}.`,
+    input.overdue === true
+      ? `Your follow-up with ${input.leadName} was due at ${when}.`
+      : `Your follow-up with ${input.leadName} is due at ${when}.`,
     ...(input.note ? [`Note: ${input.note}`] : []),
     'You can turn these emails off in your Scoop profile.',
   ];
   return {
     to: input.to,
-    subject: `Follow up with ${input.leadName} at ${when}`,
+    subject:
+      input.overdue === true
+        ? `Overdue: follow up with ${input.leadName} (due ${when})`
+        : `Follow up with ${input.leadName} at ${when}`,
     text: `${lines.join('\n\n')}\n\n${input.link}\n`,
     html: layout(lines, input.link, 'Open the lead'),
   };

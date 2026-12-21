@@ -16,7 +16,7 @@ import { Tenant } from '../src/modules/tenants/tenant.model.js';
 import { User } from '../src/modules/users/user.model.js';
 import { Lead } from '../src/modules/leads/lead.model.js';
 import { Activity } from '../src/modules/leads/activity.model.js';
-import { seedDemoLeads } from './demoLeads.js';
+import { seedDemoLeads } from '../src/modules/demo/demoLeads.js';
 import type { UserRole } from '../src/modules/users/user.roles.js';
 import { configureLogger } from '../src/utils/logger.js';
 

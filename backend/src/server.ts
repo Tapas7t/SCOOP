@@ -13,6 +13,7 @@ import { assertTransactionSupport } from './db/transaction.js';
 import { withoutTenantScope } from './db/tenantContext.js';
 import { tmpdir } from 'node:os';
 import { startJobs } from './jobs/scheduler.js';
+import { logDemoResetOutcomes, resetDemoTenants } from './modules/demo/demoReset.js';
 import { ensureDuplicateGuard } from './modules/leads/leadIndexes.js';
 import { migrateRuleSettings } from './modules/settings/rules.js';
 import { attachRealtime } from './realtime/socketServer.js';
@@ -63,6 +64,25 @@ if (interrupted > 0) logger.warn('Marked interrupted imports as failed', { count
 const migrated = await withoutTenantScope('rules settings migration', () => migrateRuleSettings());
 if (migrated > 0) logger.info('Upgraded rule settings', { count: migrated });
 
+// Public demo (C8): reset the demo businesses before taking requests, when due (at most once
+// in 20 hours; checks in modules/demo/demoReset.ts). A free host wakes from sleep through here,
+// so visitors meet fresh demo data instead of losing their session to a reset mid-visit.
+const demoTenantIds = env.DEMO_TENANT_IDS ?? [];
+async function resetDemo(): Promise<number> {
+  const outcomes = await resetDemoTenants({ tenantIds: demoTenantIds });
+  logDemoResetOutcomes(outcomes);
+  return outcomes.filter((o) => o.result === 'reset').length;
+}
+if (demoTenantIds.length > 0) {
+  try {
+    await resetDemo();
+  } catch (error) {
+    logger.error('Demo reset at start-up failed', {
+      errorName: error instanceof Error ? error.name : typeof error,
+    });
+  }
+}
+
 const mailer = createMailer({
   nodeEnv: env.NODE_ENV,
   from: env.EMAIL_FROM,
@@ -70,7 +90,25 @@ const mailer = createMailer({
     env.SMTP_HOST === undefined
       ? undefined
       : { host: env.SMTP_HOST, port: env.SMTP_PORT, user: env.SMTP_USER, pass: env.SMTP_PASS },
+  brevo: env.BREVO_API_KEY === undefined ? undefined : { apiKey: env.BREVO_API_KEY },
 });
+logger.info('Email transport', {
+  transport:
+    env.BREVO_API_KEY !== undefined ? 'brevo-api' : env.SMTP_HOST !== undefined ? 'smtp' : 'log',
+});
+
+const originLockSecrets = [env.ORIGIN_LOCK_SECRET, env.ORIGIN_LOCK_SECRET_PREVIOUS].filter(
+  (s): s is string => s !== undefined,
+);
+const hopDiagnostic = env.ORIGIN_LOCK_HOP_DIAGNOSTIC === 'true';
+logger.info('Origin lock', {
+  enabled: env.ORIGIN_LOCK === 'on' && originLockSecrets.length > 0,
+  secrets: originLockSecrets.length,
+  hopDiagnostic,
+});
+if (hopDiagnostic) {
+  logger.warn('Proxy hop diagnostic is on: staging only, turn it off after measuring');
+}
 
 const trustProxyHops = effectiveTrustProxyHops({
   nodeEnv: env.NODE_ENV,
@@ -86,6 +124,16 @@ const app = createApp({
   nodeEnv: env.NODE_ENV,
   corsOrigins: env.CORS_ORIGINS,
   trustProxyHops,
+  ...(env.ORIGIN_LOCK === 'on' && originLockSecrets.length > 0
+    ? {
+        originLock: {
+          secrets: originLockSecrets,
+          ...(hopDiagnostic
+            ? { hopDiagnostic: { expectedIpSha256: env.ORIGIN_LOCK_TESTER_IP_SHA256 } }
+            : {}),
+        },
+      }
+    : {}),
   isDatabaseReady,
   auth: {
     accessTokenSecret: env.JWT_ACCESS_SECRET,
@@ -103,8 +151,8 @@ const app = createApp({
   },
   mailer,
 });
-if (env.SMTP_HOST === undefined) {
-  logger.warn('SMTP not configured: emails (invites, resets, reminders, digests) will be logged');
+if (env.SMTP_HOST === undefined && env.BREVO_API_KEY === undefined) {
+  logger.warn('Email not configured: emails (invites, resets, reminders, digests) will be logged');
 }
 
 const server = app.listen(env.PORT, (error?: Error) => {
@@ -123,6 +171,7 @@ const io = attachRealtime(server, {
 
 const stopJobs = startJobs({
   cleanupImports: () => expireUnconfirmedImports(),
+  ...(demoTenantIds.length > 0 ? { resetDemo } : {}),
   mailer,
   clientUrl: env.CLIENT_URL,
 });
