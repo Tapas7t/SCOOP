@@ -71,6 +71,10 @@ When one instance is no longer enough:
 
 ## 4. Domains and cookies: `app.` and `api.` on one site (Vercel + Render)
 
+This section is the custom-domain deployment. The zero-cost deployment (section 9) reaches the
+API through the web app's own `https://<app>.vercel.app` origin instead; its settings are in
+section 9.1, and where they differ from this section, section 9.1 applies to that deployment.
+
 - Serve the SPA at `https://app.<domain>` and the API at `https://api.<domain>`.
 - The refresh cookie is `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`. `SameSite=Strict`
   only sends it on **same-site** requests: `app.` and `api.` under one registrable domain are the
@@ -84,12 +88,13 @@ When one instance is no longer enough:
 
 ### 4.1 Vercel (web app) + Render (API): use custom domains
 
-**The default domains do not work with sign-in.** `vercel.app` and `onrender.com` are on the Public
-Suffix List, so every project subdomain is a site of its own: `scoop.vercel.app` calling
-`scoop-api.onrender.com` is **cross-site**. The refresh cookie is `SameSite=Strict`, so the browser
+**The default domains do not work with sign-in when the browser calls the API host directly.**
+`vercel.app` and `onrender.com` are on the Public Suffix List, so every project subdomain is a
+site of its own: `scoop.vercel.app` calling `scoop-api.onrender.com` is **cross-site**. The refresh cookie is `SameSite=Strict`, so the browser
 never sends it there, and every user is signed out when the 15-minute access token expires (and
 `CORS_ORIGINS` / the CSP would have to name those hosts too). Even two `vercel.app` subdomains are
-cross-site.
+cross-site. (The zero-cost deployment avoids this differently: the browser calls `/api` on the
+web app's own origin and Vercel forwards it to Render, so the cookie is first-party. Section 9.1.)
 
 **Do not "fix" this by relaxing the cookie** (`SameSite=None`): that opens the refresh route to
 cross-site requests and depends on third-party cookies, which browsers increasingly block. The
@@ -106,8 +111,12 @@ Vercel preview deployments (`*.vercel.app`):
 - They build too, so set `VITE_API_BASE_URL` for the **Preview** environment as well, or every
   preview build fails. A Vercel build (production or preview) refuses an `http://` or local API URL.
 - They can show pages but cannot sign in: the cookie is cross-site there, and the API's CORS (and
-  the refresh-route Origin check) only accept `CORS_ORIGINS`. Do not add `*.vercel.app` origins to
-  `CORS_ORIGINS` to make them work.
+  the refresh-route Origin check) only accept `CORS_ORIGINS`. Do not add preview origins (or any
+  `*.vercel.app` wildcard) to `CORS_ORIGINS` to make them work. The one exception is the
+  zero-cost deployment's single production origin, `https://<app>.vercel.app`, listed exactly
+  (section 9.1).
+- In the zero-cost deployment, set the Vercel `ORIGIN_LOCK_SECRET` for the Production environment
+  only, so preview deployments never reach the production API (section 9.2).
 - The CSP blocks Vercel's preview toolbar and comments script (`vercel.live`). Expect a console
   error there, or turn the toolbar off for the project; do not widen the policy for it.
 - For a staging pair that can sign in, use `app-staging.<domain>` + `api-staging.<domain>` with
@@ -243,8 +252,8 @@ without printing values.
 | `LOG_LEVEL` | no | `info`. |
 | `MONGODB_URI` | yes | Atlas SRV string for the restricted user. |
 | `DNS_SERVERS` | no | Only if the host's resolver can't do SRV lookups. |
-| `CLIENT_URL` | yes | `https://app.<domain>`. |
-| `CORS_ORIGINS` | yes | `https://app.<domain>` (comma-separated if more). |
+| `CLIENT_URL` | yes | `https://app.<domain>`. Zero-cost deployment: `https://<app>.vercel.app` (section 9.1). |
+| `CORS_ORIGINS` | yes | `https://app.<domain>` (comma-separated if more). Zero-cost deployment: exactly `https://<app>.vercel.app` (section 9.1). |
 | `JWT_ACCESS_SECRET` | yes | 64+ random characters; different from the other secrets. |
 | `JWT_REFRESH_SECRET` | yes | 64+ random characters (reserved; refresh tokens are opaque). |
 | `PLATFORM_JWT_SECRET` | yes | 64+ random characters; separate from tenant secrets. |
@@ -256,6 +265,12 @@ without printing values.
 | `DEFAULT_PHONE_COUNTRY` | no | Default for new businesses; each business can change it in Settings. |
 | `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` | later | Reserved for object storage (section 5). |
 | `GOOGLE_*`, `VAPID_*` | no | Reserved for later features (Google sign-in, push); unused in v1. |
+| `ORIGIN_LOCK` | no | `on` (default) or `off`. Section 9. Leave `on` unless the API has its own domain and no proxy. |
+| `ORIGIN_LOCK_SECRET` | yes in production while `ORIGIN_LOCK=on` | 32+ random characters (64 hex recommended). The same value is set as the Vercel project's `ORIGIN_LOCK_SECRET`. Never a `VITE_` variable. |
+| `ORIGIN_LOCK_SECRET_PREVIOUS` | no | Only during a rotation (section 9.3); must differ from the current secret. |
+| `ORIGIN_LOCK_HOP_DIAGNOSTIC`, `ORIGIN_LOCK_TESTER_IP_SHA256` | staging only | Hop measurement for `TRUST_PROXY` (section 9.4). Off afterwards. |
+| `BREVO_API_KEY` | instead of SMTP | Brevo HTTPS email API (section 9.5). Not together with `SMTP_HOST`. |
+| `DEMO_TENANT_IDS` | demo only | Comma-separated ids printed by `npm run db:seed-demo` (section 9.6). Turns on the nightly demo reset. |
 
 Generate secrets on the server, for example
 `node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"` (32 bytes for
@@ -266,3 +281,136 @@ Frontend (build-time, public: never put secrets here):
 | Variable | Required | Notes |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | yes | `https://api.<domain>`; the build fails without a valid http(s) URL. |
+| `VITE_REALTIME_URL` | zero-cost deployment only | The API host itself (`https://<service>.onrender.com`): live updates and the cold-start check go there directly. Setting it turns on the "Starting the demo server" gate. A Vercel build checks it matches the `/api/(.*)` route's `dest` in `vercel.json`. |
+
+Vercel project variable (server-side, not exposed to the browser): `ORIGIN_LOCK_SECRET`, the same
+value as on the API. It is used only by the `/api` route's header transform in `vercel.json`.
+
+## 9. Zero-cost deployment (Vercel Hobby + Render free + Atlas M0)
+
+The plan and its reasoning are in `docs/PHASE_3_ZERO_COST_DEPLOYMENT_PLAN.md`. This section is the
+operating procedure. Nothing here is verified on real infrastructure until the acceptance results
+are recorded below.
+
+### 9.1 Topology
+
+- The browser talks to one origin, `https://<app>.vercel.app` (the project's production domain;
+  never a preview URL). `vercel.json` serves the SPA and proxies `/api/*` to the Render API, so
+  the refresh cookie stays first-party and `SameSite=Strict` is unchanged.
+- Socket.io and `GET /ready` go straight to Render (`VITE_REALTIME_URL`); both are exempt from the
+  origin lock or outside Express, and carry no cookie.
+
+The one app origin, `https://<app>.vercel.app`, is used everywhere an origin is configured:
+
+| Setting | Value | What uses it |
+| --- | --- | --- |
+| `CLIENT_URL` (Render) | `https://<app>.vercel.app` | Links in emails: invites, password resets, signup verification, follow-up reminders and the digest. |
+| `CORS_ORIGINS` (Render) | `https://<app>.vercel.app`, exactly: no wildcard, no preview URLs | API CORS; the Origin check on refresh and logout (the browser sends the app origin, and Vercel must pass it through unchanged: section 9.8); Socket.io CORS (the browser connects to Render from the app origin); the cold-start `GET /ready` check. |
+| `VITE_API_BASE_URL` (Vercel build) | `https://<app>.vercel.app` | REST calls, through the `/api` proxy. |
+| `VITE_REALTIME_URL` (Vercel build) | `https://<service>.onrender.com` | Socket.io and the cold-start check; must match the `/api/(.*)` route's `dest`. |
+
+If the production origin changes (a custom domain later), change all four together and
+redeploy both. Preview deployments keep their own URLs and cannot sign in; that is expected.
+- Before deploying, replace `https://replace-with-render-service.invalid` in the `/api/(.*)`
+  route of `frontend/vercel.json` with the real Render URL. A Vercel build refuses the
+  placeholder or any host other than `VITE_REALTIME_URL`.
+
+### 9.2 Origin lock
+
+Every API request except exact `GET`/`HEAD` `/health` and `/ready` must carry `x-origin-lock`
+equal to `ORIGIN_LOCK_SECRET` (or the previous secret during a rotation); otherwise 403, before
+CORS and rate limits. Vercel sets the header from its own variable (`transforms`, op `set`).
+Rejections log the method and whether the header was present, never its value. API responses
+are `Cache-Control: no-store`.
+
+If the Vercel variable is missing, the transform sends the literal text `$ORIGIN_LOCK_SECRET`,
+which the API refuses (values starting with `$` are never accepted): the app fails closed.
+
+Set the Vercel `ORIGIN_LOCK_SECRET` for the **Production** environment only. Preview deployments
+then send the literal text and are refused, so a preview build of any branch can never call the
+production API.
+
+### 9.3 Rotating the origin-lock secret
+
+1. On Render: set `ORIGIN_LOCK_SECRET_PREVIOUS` to the current value and `ORIGIN_LOCK_SECRET` to
+   a new one; deploy.
+2. On Vercel: set `ORIGIN_LOCK_SECRET` to the new value; redeploy.
+3. On Render: remove `ORIGIN_LOCK_SECRET_PREVIOUS`; deploy.
+
+### 9.4 Measuring proxy hops before setting `TRUST_PROXY` (staging only)
+
+Do not change `TRUST_PROXY` without this measurement.
+
+1. Compute the SHA-256 of your own public IP (lower-case hex) on your machine. Set it as
+   `ORIGIN_LOCK_TESTER_IP_SHA256` and `ORIGIN_LOCK_HOP_DIAGNOSTIC=true` on the staging API.
+2. Send at least 10 requests through the Vercel URL, across several minutes and two networks if
+   possible.
+3. Read the log lines "Proxy hop diagnostic": `forwardedForEntries` and `clientHopFromRight`.
+   No IP is logged.
+4. If `clientHopFromRight` is the same in every line, set `TRUST_PROXY` to it. If it varies or is
+   missing, stop: keep the current value and use the plan's C2-B alternative (a client-IP header
+   set by Vercel). Record the results below.
+5. Turn the diagnostic off and remove the hash.
+
+### 9.5 Email over the Brevo API
+
+`BREVO_API_KEY` sends through `POST https://api.brevo.com/v3/smtp/email` (Render's free plan
+blocks SMTP ports). `EMAIL_FROM` must be a sender verified in Brevo.
+
+- Retried: 429, 502, 503 and connection failures before the request was sent. Not retried: a
+  timeout after sending, 500, 504 and other errors, because the email may already have gone.
+- Logs never contain recipients, tokens, links or Brevo's response body.
+- Addresses ending in `.invalid` (the demo accounts) are never sent to, in any environment.
+- **A 201 from Brevo means accepted, not delivered.** Before saying email works, send a real
+  signup verification, an invite and a password reset to an inbox you control and check they
+  arrive (and not in spam).
+
+### 9.6 Demo businesses
+
+- `npm run db:seed-demo -- --yes` creates or refreshes three demo businesses (`scoop-demo-1..3`)
+  with users at `@demo.invalid`, generates new passwords for the published admin and agent of
+  each, and prints them once with `DEMO_TENANT_IDS`. It refuses to touch a business with those
+  slugs that isn't marked demo, or demo addresses used elsewhere. `npm run db:seed` still refuses
+  production.
+- Run it only against the intended database, by someone who will store the printed passwords.
+- Demo users can't invite or add members, change names/emails/phones/roles, deactivate members,
+  change their own profile or password, or delete the business; emails to them are suppressed.
+  Each demo business holds at most 2,000 leads and imports at most 500 rows per file.
+- Reset: with `DEMO_TENANT_IDS` set, the API resets due demo businesses when it starts and at
+  03:55 UTC while awake, at most once per 20 hours (atomic claim, safe with several instances).
+  A reset revokes every demo session, deletes demo leads and activity, reseeds sample leads and
+  restores settings. Published passwords and the audit log are kept. Each id is checked first:
+  it must be marked demo, active, one of the demo slugs, and have only `@demo.invalid` users;
+  otherwise it is refused and nothing is changed.
+- Manual: `npm run db:reset-demo -- --dry-run` shows what would happen and changes nothing.
+  Resetting needs `--yes` (`npm run db:reset-demo -- --yes`); add `--force` to ignore the 20-hour
+  spacing. Without `--yes` the command only explains this and exits before reading `.env`.
+
+### 9.7 Missed reminders while the API sleeps (C10)
+
+Render's free plan sleeps after 15 minutes idle and nothing is set up to keep it awake. When it
+wakes, the scheduler runs each job once (in-app reminders, reminder emails, SLA alerts, digest).
+
+- Reminder emails cover follow-ups due in the last 2 hours; older ones are skipped (the in-app
+  overdue list still shows them). Late ones say "Overdue" and when they were due.
+- Each reminder is claimed atomically before sending, and the claim re-checks it is still open
+  and in the window, so overlapping runs or instances never send twice and a rescheduled or
+  closed follow-up is not emailed.
+- Limitation: while nobody uses the app, nothing is sent. A follow-up that falls due and is more
+  than 2 hours old by the next visit gets no email.
+
+### 9.8 Acceptance results (fill in on staging; nothing here is verified yet)
+
+| Check | Result |
+| --- | --- |
+| Login, refresh, rotation and logout through the Vercel proxy (Set-Cookie and Cookie forwarded, cookie flags kept) | not run |
+| `Origin` reaches the API unchanged; a foreign `Origin` gets 403 | not run |
+| Query strings reach the API unchanged (e.g. `GET /api/v1/leads?status=new&page=2&search=a%20b` returns the filtered page 2; repeated and encoded parameters survive) | not run |
+| A client-sent `x-origin-lock` is replaced by Vercel's value (or the request is refused) | not run |
+| Direct request to Render without the header gets 403 | not run |
+| `/api` responses not cached by Vercel (two users, `x-vercel-cache` absent or MISS) | not run |
+| Security headers present on app pages and assets | not run |
+| `routes` accepted by Vercel alongside the other settings | not run |
+| Proxy hops stable (section 9.4) | not run |
+| Cold start: notice shown, single refresh after `/ready`, no forced sign-out | not run |
+| Brevo: verification, invite and reset arrive in a real inbox | not run |
