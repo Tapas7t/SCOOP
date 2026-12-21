@@ -1,7 +1,7 @@
 // Entry point: validate env → configure logging → connect MongoDB → start HTTP → shut down gracefully.
 import { sentryEnabled } from './instrument.js'; // First: initialises Sentry before express loads.
 import * as Sentry from '@sentry/node';
-import { createApp } from './app.js';
+import { createApp, effectiveTrustProxyHops } from './app.js';
 import {
   connectDatabase,
   describeDbError,
@@ -72,9 +72,20 @@ const mailer = createMailer({
       : { host: env.SMTP_HOST, port: env.SMTP_PORT, user: env.SMTP_USER, pass: env.SMTP_PASS },
 });
 
+const trustProxyHops = effectiveTrustProxyHops({
+  nodeEnv: env.NODE_ENV,
+  trustProxyHops: env.TRUST_PROXY,
+});
+// Names and numbers only. Verify on the host that req.ip shows real client addresses.
+logger.info('Reverse proxy trust', {
+  trustProxyHops,
+  source: env.TRUST_PROXY === undefined ? 'default' : 'TRUST_PROXY',
+});
+
 const app = createApp({
   nodeEnv: env.NODE_ENV,
   corsOrigins: env.CORS_ORIGINS,
+  trustProxyHops,
   isDatabaseReady,
   auth: {
     accessTokenSecret: env.JWT_ACCESS_SECRET,

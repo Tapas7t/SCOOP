@@ -24,6 +24,8 @@ import type { ReportsService } from '../modules/reports/reports.service.js';
 
 export interface V1Deps {
   config: AuthConfig;
+  /** The SPA origins (CORS_ORIGINS): the only origins the refresh cookie routes accept. */
+  corsOrigins: readonly string[];
   auth: AuthService;
   signup: SignupService;
   signupsPerHour?: number | undefined;
@@ -49,6 +51,7 @@ export function createV1Router(deps: V1Deps): Router {
       auth: deps.auth,
       signup: deps.signup,
       config: deps.config,
+      corsOrigins: deps.corsOrigins,
       signupsPerHour: deps.signupsPerHour,
       sessionLimits: deps.sessionLimits,
       passwordChecksPerMinute: deps.passwordChecksPerMinute,

@@ -29,6 +29,19 @@ const originList = z
       .min(1, 'must list at least one origin'),
   );
 
+/** An https:// URL on a public host (not localhost or a .localhost / loopback address). */
+function isDeployedUrl(value: string): boolean {
+  const url = new URL(value);
+  if (url.protocol !== 'https:') return false;
+  const host = url.hostname;
+  return !(
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '127.0.0.1' ||
+    host === '[::1]'
+  );
+}
+
 function isOrigin(value: string): boolean {
   try {
     const url = new URL(value);
@@ -43,6 +56,15 @@ export const envSchema = z
     // ── Server ──────────────────────────────────────────────────────────
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
+    // How many reverse proxies sit in front of Node (Express `trust proxy` as a hop count).
+    // Only a whole number 0-5: `true`, IP lists or names are refused, because trusting every
+    // X-Forwarded-For hop lets any client pick its own IP (and its own rate-limit bucket).
+    // Unset: 1 in production (one host proxy), 0 elsewhere. See DEPLOYMENT_NOTES.md.
+    TRUST_PROXY: z
+      .string()
+      .regex(/^[0-5]$/, 'must be a whole number of proxy hops from 0 to 5')
+      .transform(Number)
+      .optional(),
     LOG_LEVEL: z
       .enum(['error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly'])
       .default('http'),
@@ -133,6 +155,31 @@ export const envSchema = z
           ctx.addIssue({ code: 'custom', path: [name], message: 'is required in production' });
         }
       }
+      // Production serves over HTTPS only: links in emails and allowed origins too.
+      if (!env.CLIENT_URL.startsWith('https://')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CLIENT_URL'],
+          message: 'must use https:// in production',
+        });
+      }
+      const insecure = env.CORS_ORIGINS.filter((origin) => !origin.startsWith('https://'));
+      if (insecure.length > 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CORS_ORIGINS'],
+          message: 'every origin must use https:// in production',
+        });
+      }
+    } else if (isDeployedUrl(env.CLIENT_URL)) {
+      // A public https:// CLIENT_URL means a real deployment. Without NODE_ENV=production the
+      // API would run with insecure cookies, no proxy trust and emails written to the logs, so
+      // refuse to start instead.
+      ctx.addIssue({
+        code: 'custom',
+        path: ['NODE_ENV'],
+        message: 'must be production when CLIENT_URL is a public https:// address',
+      });
     }
   });
 

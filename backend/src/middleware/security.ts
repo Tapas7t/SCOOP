@@ -217,3 +217,24 @@ export function signedInPasswordLimiter(limit = 10) {
 export function signupRateLimiter(limit = 5) {
   return limiter({ windowMs: 3_600_000, limit, key: (req) => `signup:${clientIp(req)}` });
 }
+
+/**
+ * The refresh cookie routes (refresh, logout) accept browser requests only from the SPA's own
+ * origins. SameSite=Strict already keeps the cookie off cross-site requests, but `app.` and a
+ * sibling subdomain are the same *site*, so a page on another subdomain could still make the
+ * browser send it (forcing a logout or a rotation). Browsers always send Origin on POST, so:
+ * - an Origin on the allowlist passes;
+ * - any other Origin, including "null" (sandboxed frames, file: pages), gets 403;
+ * - no Origin at all means no browser, hence no victim's cookie to abuse: it passes (and stays
+ *   subject to every rate limit).
+ */
+export function allowedOriginOnly(allowedOrigins: readonly string[]): RequestHandler {
+  const allowed = new Set(allowedOrigins);
+  return (req, _res, next) => {
+    const origin = req.headers.origin;
+    if (origin !== undefined && !allowed.has(origin)) {
+      throw new AppError(403, 'FORBIDDEN', 'Request origin not allowed');
+    }
+    next();
+  };
+}

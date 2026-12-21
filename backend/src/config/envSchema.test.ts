@@ -95,9 +95,100 @@ describe('parseEnv', () => {
   });
 
   it('requires SMTP_HOST and EMAIL_FROM only in production', () => {
-    const result = parseEnv({ ...valid, NODE_ENV: 'production' });
+    const result = parseEnv({ ...valid, ...httpsOrigins, NODE_ENV: 'production' });
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.problems.map((p) => p.name).sort()).toEqual(['EMAIL_FROM', 'SMTP_HOST']);
+  });
+});
+
+// ── Batch A: production configuration hardening ───────────────────────────
+const httpsOrigins = {
+  CLIENT_URL: 'https://app.example.com',
+  CORS_ORIGINS: 'https://app.example.com',
+};
+const production = {
+  ...valid,
+  ...httpsOrigins,
+  NODE_ENV: 'production',
+  SMTP_HOST: 'smtp.example.com',
+  EMAIL_FROM: 'no-reply@example.com',
+};
+
+function problemNames(source: Record<string, string>): string[] {
+  const result = parseEnv(source);
+  return result.success ? [] : result.problems.map((p) => p.name).sort();
+}
+
+describe('TRUST_PROXY', () => {
+  it('is optional (the app then trusts 1 hop in production, 0 elsewhere)', () => {
+    const result = parseEnv(valid);
+    expect(result.success && result.env.TRUST_PROXY).toBeUndefined();
+  });
+
+  it('accepts a hop count from 0 to 5', () => {
+    for (const hops of ['0', '1', '2', '5']) {
+      const result = parseEnv({ ...valid, TRUST_PROXY: hops });
+      expect(result.success && result.env.TRUST_PROXY).toBe(Number(hops));
+    }
+  });
+
+  it('refuses anything that could trust arbitrary forwarded headers, or is malformed', () => {
+    for (const bad of [
+      'true',
+      'false',
+      '6',
+      '-1',
+      '1.5',
+      '01',
+      ' 1x',
+      'loopback',
+      '10.0.0.0/8',
+      '2,3',
+    ]) {
+      expect(problemNames({ ...valid, TRUST_PROXY: bad }), bad).toEqual(['TRUST_PROXY']);
+    }
+  });
+});
+
+describe('production must be HTTPS', () => {
+  it('a complete production config with https origins is valid', () => {
+    expect(parseEnv(production).success).toBe(true);
+  });
+
+  it('refuses an http CLIENT_URL in production', () => {
+    expect(problemNames({ ...production, CLIENT_URL: 'http://app.example.com' })).toEqual([
+      'CLIENT_URL',
+    ]);
+  });
+
+  it('refuses any http origin in CORS_ORIGINS in production', () => {
+    expect(
+      problemNames({
+        ...production,
+        CORS_ORIGINS: 'https://app.example.com,http://admin.example.com',
+      }),
+    ).toEqual(['CORS_ORIGINS']);
+  });
+});
+
+describe('a deployed CLIENT_URL requires NODE_ENV=production', () => {
+  it('refuses a public https CLIENT_URL outside production (development, test or unset)', () => {
+    for (const nodeEnv of ['development', 'test', undefined]) {
+      const source: Record<string, string> = { ...valid, ...httpsOrigins };
+      if (nodeEnv !== undefined) source.NODE_ENV = nodeEnv;
+      expect(problemNames(source), String(nodeEnv)).toEqual(['NODE_ENV']);
+    }
+  });
+
+  it('still allows local https and plain http in development', () => {
+    for (const url of [
+      'https://localhost:5173',
+      'https://app.localhost:5173',
+      'https://127.0.0.1:5173',
+      'http://localhost:5173',
+    ]) {
+      expect(parseEnv({ ...valid, CLIENT_URL: url, CORS_ORIGINS: url }).success, url).toBe(true);
+    }
   });
 });

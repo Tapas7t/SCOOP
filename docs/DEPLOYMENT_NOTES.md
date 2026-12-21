@@ -49,7 +49,7 @@ When one instance is no longer enough:
 - Volume: invites, password resets, follow-up reminders (per due follow-up) and one digest per
   agent per working day.
 
-## 4. Domains and cookies: `app.` and `api.` on one site
+## 4. Domains and cookies: `app.` and `api.` on one site (Vercel + Render)
 
 - Serve the SPA at `https://app.<domain>` and the API at `https://api.<domain>`.
 - The refresh cookie is `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`. `SameSite=Strict`
@@ -60,12 +60,99 @@ When one instance is no longer enough:
 - Set `CLIENT_URL=https://app.<domain>` (links in emails) and
   `CORS_ORIGINS=https://app.<domain>` (API and Socket.io CORS).
 - Build the SPA with `VITE_API_BASE_URL=https://api.<domain>` (checked at build time).
-- HTTPS only. Helmet sends HSTS from the API; enable "always HTTPS" on the static host too.
-- The static host must serve `index.html` for unknown paths (SPA routing) and set the SPA's own
-  security headers: a Content-Security-Policy allowing scripts from self and `connect-src` to
-  `https://api.<domain>` and `wss://api.<domain>`, plus `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: strict-origin-when-cross-origin` and `frame-ancestors 'none'`.
-- Hashed assets (`/assets/*`) can be cached for a year; `index.html` must not be cached.
+- HTTPS only. Helmet sends HSTS from the API; the web app's headers come from `frontend/vercel.json` (below).
+
+### 4.1 Vercel (web app) + Render (API): use custom domains
+
+**The default domains do not work with sign-in.** `vercel.app` and `onrender.com` are on the Public
+Suffix List, so every project subdomain is a site of its own: `scoop.vercel.app` calling
+`scoop-api.onrender.com` is **cross-site**. The refresh cookie is `SameSite=Strict`, so the browser
+never sends it there, and every user is signed out when the 15-minute access token expires (and
+`CORS_ORIGINS` / the CSP would have to name those hosts too). Even two `vercel.app` subdomains are
+cross-site.
+
+**Do not "fix" this by relaxing the cookie** (`SameSite=None`): that opens the refresh route to
+cross-site requests and depends on third-party cookies, which browsers increasingly block. The
+fix is the domain strategy:
+
+| Where | Setting |
+| --- | --- |
+| Vercel project | Root Directory `frontend`. Custom domain `app.<domain>`. Environment variable `VITE_API_BASE_URL=https://api.<domain>` (Production). It is baked into the bundle **and the CSP** at build time: redeploy after changing it. |
+| Render web service | Custom domain `api.<domain>`. `NODE_ENV=production`, `CLIENT_URL=https://app.<domain>`, `CORS_ORIGINS=https://app.<domain>`, `TRUST_PROXY` per section 8 (verify the recorded client IP). |
+| DNS | `app` → Vercel, `api` → Render, both under the same registrable `<domain>`. |
+
+Vercel preview deployments (`*.vercel.app`):
+
+- They build too, so set `VITE_API_BASE_URL` for the **Preview** environment as well, or every
+  preview build fails. A Vercel build (production or preview) refuses an `http://` or local API URL.
+- They can show pages but cannot sign in: the cookie is cross-site there, and the API's CORS (and
+  the refresh-route Origin check) only accept `CORS_ORIGINS`. Do not add `*.vercel.app` origins to
+  `CORS_ORIGINS` to make them work.
+- The CSP blocks Vercel's preview toolbar and comments script (`vercel.live`). Expect a console
+  error there, or turn the toolbar off for the project; do not widen the policy for it.
+- For a staging pair that can sign in, use `app-staging.<domain>` + `api-staging.<domain>` with
+  their own build variable and the API's `CLIENT_URL` / `CORS_ORIGINS`.
+
+### 4.2 Web app security headers (`frontend/vercel.json` + build)
+
+- **Content-Security-Policy, two parts, both enforced by the browser:**
+  - a `<meta>` CSP that the build writes into `index.html` (`frontend/csp/csp.ts`):
+    `default-src 'self'`, scripts / styles / fonts from `'self'` only, images from `'self'`,
+    `data:` and `https://images.unsplash.com`, `connect-src 'self'` plus exactly the API origin from
+    `VITE_API_BASE_URL` and its `wss://` twin, and `object-src` / `frame-src` / `worker-src 'none'`.
+    No `unsafe-inline`, no `unsafe-eval`, no wildcards. (The API origin is only known at build
+    time, and `vercel.json` can't read variables, hence the meta tag.)
+  - a header CSP from `vercel.json` for what a meta tag can't carry: `frame-ancestors 'none'`, plus
+    `base-uri`, `object-src`, `form-action` and `upgrade-insecure-requests`.
+- `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Strict-Transport-Security: max-age=63072000; includeSubDomains`, and a `Permissions-Policy`
+  that turns off camera, microphone, geolocation, payment and USB.
+- **HSTS scope:** sent from `app.<domain>`, `includeSubDomains` covers only hosts *under*
+  `app.` (e.g. `x.app.<domain>`), not `api.` or other siblings; the API sends its own (helmet).
+  Browsers remember it for 2 years, so HTTPS on `app.` must never be switched off. There is no
+  `preload` and nothing is set on the apex domain: putting HSTS with `includeSubDomains` or
+  `preload` on `<domain>` itself would force HTTPS on every subdomain of the company and is a
+  separate decision. Vercel may add its own HSTS header; the check below makes sure one value
+  arrives.
+- **HTTPS redirect:** Vercel always redirects `http://` to `https://` on its domains (not
+  configurable); Render does the same for the API. Verify it below rather than assume it.
+- SPA routing: every path except `/assets/*` is served `index.html`; a missing asset answers 404
+  instead of the app. Hashed `/assets/*` files are cached for a year (`immutable`); `index.html`
+  keeps Vercel's default (revalidate on every load).
+- A new third-party resource (an image host, an analytics script, Sentry for the browser) must be
+  added to `frontend/csp/csp.ts` by exact origin, or the browser blocks it.
+
+### 4.3 Verify the deployed headers (after each first deploy, and after changing them)
+
+From PowerShell use `curl.exe` (plain `curl` is an alias for `Invoke-WebRequest` there):
+
+```powershell
+curl.exe -sI https://app.<domain>/
+curl.exe -sI https://app.<domain>/leads
+curl.exe -sI http://app.<domain>/
+curl.exe -sI https://app.<domain>/assets/does-not-exist.js
+curl.exe -s https://app.<domain>/ | Select-String -Pattern 'Content-Security-Policy'
+curl.exe -sI https://api.<domain>/health
+```
+
+Expect:
+
+1. `/` and `/leads`: `200`, with `content-security-policy` (`frame-ancestors 'none'`…),
+   `x-frame-options: DENY`, `x-content-type-options: nosniff`, `referrer-policy`,
+   `strict-transport-security` (exactly one, `max-age=63072000; includeSubDomains`) and
+   `permissions-policy`.
+2. `http://…`: a `308` redirect to `https://…`.
+3. The missing asset: `404` (not the app's HTML).
+4. The page source: the `<meta http-equiv="Content-Security-Policy">` tag, whose `connect-src`
+   names exactly `https://api.<domain>` and `wss://api.<domain>`.
+5. The API: `strict-transport-security` from helmet.
+6. Cookie: sign in on `https://app.<domain>`, then DevTools → Application → Cookies →
+   `https://api.<domain>` shows `scoop_rt` with HttpOnly, Secure, SameSite Strict, path
+   `/api/v1/auth` and **no Domain** (host-only on `api.`). Reload after 15 minutes: you stay signed
+   in (the refresh call carried the cookie).
+7. In the browser, signed in: open the dashboard, a lead (live updates connect) and a CSV export
+   with DevTools open; the console shows no "Content Security Policy" errors.
 
 ## 5. Files
 
@@ -130,7 +217,8 @@ without printing values.
 
 | Variable | Required | Notes |
 | --- | --- | --- |
-| `NODE_ENV` | yes | `production` (secure cookies, SMTP required, trust proxy). |
+| `NODE_ENV` | yes | `production` (secure cookies, SMTP required, trust proxy, https-only `CLIENT_URL` / `CORS_ORIGINS`). Start-up refuses a public `https://` `CLIENT_URL` without it. |
+| `TRUST_PROXY` | no | Reverse proxies in front of Node, as a hop count 0-5 (default 1 in production). Count every proxy that appends to `X-Forwarded-For` (host load balancer, plus a CDN if any). Start-up logs the value used; confirm on the host that the recorded session IP is a real client address. |
 | `PORT` | host | Usually injected by the host. |
 | `LOG_LEVEL` | no | `info`. |
 | `MONGODB_URI` | yes | Atlas SRV string for the restricted user. |

@@ -2,6 +2,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
+import { assertDeployedApiUrl, cspMetaPlugin } from './csp/csp';
 
 function isHttpUrl(value: string | undefined): boolean {
   if (value === undefined) return false;
@@ -16,16 +17,27 @@ function isHttpUrl(value: string | undefined): boolean {
 export default defineConfig(({ command, mode }) => {
   // Fail the build early (blueprint §8: VITE_* validated at build time). src/lib/env.ts
   // validates again at runtime with Zod.
-  if (command === 'build') {
-    const env = loadEnv(mode, process.cwd(), 'VITE_');
-    if (!isHttpUrl(env.VITE_API_BASE_URL)) {
-      throw new Error('VITE_API_BASE_URL must be set to an http(s) URL (see .env.example)');
-    }
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const apiBaseUrl = env.VITE_API_BASE_URL;
+  if (command === 'build' && (apiBaseUrl === undefined || !isHttpUrl(apiBaseUrl))) {
+    throw new Error('VITE_API_BASE_URL must be set to an http(s) URL (see .env.example)');
+  }
+  // Vercel sets VERCEL=1 in every build it runs (production and preview).
+  if (command === 'build' && process.env.VERCEL === '1' && apiBaseUrl !== undefined) {
+    assertDeployedApiUrl(apiBaseUrl);
   }
 
   return {
-    plugins: [react(), tailwindcss()],
+    // The CSP <meta> (build only) allows exactly this API origin: see csp/csp.ts.
+    plugins: [
+      react(),
+      tailwindcss(),
+      ...(command === 'build' && apiBaseUrl !== undefined ? [cspMetaPlugin(apiBaseUrl)] : []),
+    ],
     build: {
+      // Fonts always ship as files, never inlined as data: URIs, so the CSP keeps
+      // font-src 'self' (csp/csp.ts). Other small assets keep Vite's default inlining.
+      assetsInlineLimit: (filePath) => (/\.(woff2?|ttf|otf)$/i.test(filePath) ? false : undefined),
       rolldownOptions: {
         output: {
           // Routes are lazy-loaded (App.tsx). Libraries get chunks of their own so the entry

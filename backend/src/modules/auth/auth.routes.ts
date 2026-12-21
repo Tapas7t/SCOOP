@@ -30,6 +30,7 @@ import {
 import type { AuthService } from './auth.service.js';
 import type { SignupService } from './signup.service.js';
 import {
+  allowedOriginOnly,
   refreshRateLimiter,
   resolveRefreshSession,
   type SessionLimits,
@@ -67,6 +68,8 @@ export function createAuthRouter(deps: {
   auth: AuthService;
   signup: SignupService;
   config: AuthConfig;
+  /** The SPA origins: the only browser origins refresh and logout accept. */
+  corsOrigins: readonly string[];
   signupsPerHour?: number | undefined;
   /** Refresh and logout limits (the strict credential limit in app.ts skips them). */
   sessionLimits?: SessionLimits | undefined;
@@ -79,8 +82,13 @@ export function createAuthRouter(deps: {
   // Session upkeep: a per-IP ceiling first (no database work), then refresh is counted per
   // live session, or per IP with the strict budget when the cookie matches none.
   const sessionIpLimit = sessionTrafficIpLimiter(deps.sessionLimits);
+  // Cookie routes accept only the SPA's origins. The global CORS check already refuses other
+  // origins before any of this runs; this keeps refresh and logout safe even if that changes,
+  // and runs before any database work.
+  const spaOriginOnly = allowedOriginOnly(deps.corsOrigins);
   const refreshLimit = [
     sessionIpLimit,
+    spaOriginOnly,
     resolveRefreshSession((req) => auth.liveSessionIdForRefresh(readRefreshCookie(req))),
     refreshRateLimiter(deps.sessionLimits),
   ];
@@ -124,7 +132,7 @@ export function createAuthRouter(deps: {
     }
   });
 
-  router.post('/logout', sessionIpLimit, async (req, res) => {
+  router.post('/logout', sessionIpLimit, spaOriginOnly, async (req, res) => {
     await auth.logout(readRefreshCookie(req));
     clearRefreshCookie(res);
     res.status(200).json({ success: true, data: { loggedOut: true } });

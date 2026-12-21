@@ -25,6 +25,11 @@ import type { Mailer } from './services/mailer.js';
 export interface AppConfig {
   nodeEnv: 'development' | 'production' | 'test';
   corsOrigins: readonly string[];
+  /**
+   * Reverse proxies in front of Node (Express `trust proxy` hop count, from TRUST_PROXY).
+   * Default: 1 in production, 0 elsewhere. Never `true`: that would trust every forwarded hop.
+   */
+  trustProxyHops?: number;
   /** Readiness probe for GET /ready (db.ts in production, a stub in tests). */
   isDatabaseReady: () => boolean;
   auth: AuthConfig;
@@ -53,11 +58,21 @@ export interface AppConfig {
   };
 }
 
+/** The hop count createApp trusts (also logged at startup). */
+export function effectiveTrustProxyHops(config: Pick<AppConfig, 'nodeEnv' | 'trustProxyHops'>) {
+  const hops = config.trustProxyHops ?? (config.nodeEnv === 'production' ? 1 : 0);
+  if (!Number.isInteger(hops) || hops < 0 || hops > 5) {
+    throw new Error('trustProxyHops must be a whole number from 0 to 5');
+  }
+  return hops;
+}
+
 export function createApp(config: AppConfig): Express {
   const app = express();
   app.disable('x-powered-by');
-  // Render / Railway put one proxy hop in front of the API: trust it so rate limits see client IPs.
-  if (config.nodeEnv === 'production') app.set('trust proxy', 1);
+  // Trust exactly the configured number of proxy hops, so req.ip (rate limits, sessions, audit)
+  // is the client's address and a client can't choose its own by sending X-Forwarded-For.
+  app.set('trust proxy', effectiveTrustProxyHops(config));
 
   // 1. Sentry: initialised in instrument.ts (loaded before express); v11's expressIntegration
   //    captures 5xx errors itself, so no Sentry middleware is mounted here.
@@ -108,6 +123,7 @@ export function createApp(config: AppConfig): Express {
     '/api/v1',
     createV1Router({
       config: config.auth,
+      corsOrigins: config.corsOrigins,
       auth,
       signup,
       signupsPerHour: config.rateLimits?.signupsPerHour,
