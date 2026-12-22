@@ -315,7 +315,7 @@
             "description": "Sets name + password for an invited user and activates them (PRD AUTH-5). The token is the `#token=` part of the invite link (logged to the API console in dev when SMTP isn't set). Single use, 72 h. Error: 400 INVALID_REQUEST (generic) or VALIDATION_ERROR (password < 8 chars).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"token\": \"{{inviteToken}}\",\n  \"name\": \"New Admin\",\n  \"password\": \"choose-a-password\"\n}",
+              "raw": "{\n  \"token\": \"{{inviteToken}}\",\n  \"name\": \"New Admin\",\n  \"password\": \"Choose-a-password-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -393,7 +393,7 @@
             "description": "Sets a new password from the `#token=` part of the reset link, unlocks the account and signs the user out of every session (PRD AUTH-6). Error: 400 INVALID_REQUEST (generic).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"password\": \"a-new-password\"\n}",
+              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"password\": \"A-new-password-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -432,7 +432,7 @@
             "description": "Signed-in user changes their own password (PRD TEAM-6). Required first for a member created with a temporary password. Signs out every other device. Errors: 400 VALIDATION_ERROR on `currentPassword` (wrong) or `newPassword` (too short, or the same as now).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"currentPassword\": \"temp-pass-123\",\n  \"newPassword\": \"my-own-password-1\"\n}",
+              "raw": "{\n  \"currentPassword\": \"Temp-pass-123\",\n  \"newPassword\": \"My-own-password-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -503,7 +503,7 @@
             "description": "Public (PRD AUTH-10). Creates a PENDING business and its owner (an admin) and emails a verification link (24 h, single use; logged to the backend console without SMTP). Always 202 with the same message, also when the email or phone is taken (that person gets an email instead) or the hidden `website` honeypot is filled. Industry: real_estate | education | insurance | finance | other (pre-fills lead sources, lost reasons, deal value label). 5 per hour per IP. Errors: 400 VALIDATION_ERROR, 403 SIGNUP_CLOSED, 429.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"businessName\": \"Bright Future Academy\",\n  \"industry\": \"education\",\n  \"name\": \"Priya Sharma\",\n  \"email\": \"priya@brightfuture.example\",\n  \"phone\": \"98100 12345\",\n  \"password\": \"choose-a-password\"\n}",
+              "raw": "{\n  \"businessName\": \"Bright Future Academy\",\n  \"industry\": \"education\",\n  \"name\": \"Priya Sharma\",\n  \"email\": \"priya@brightfuture.example\",\n  \"phone\": \"98100 12345\",\n  \"password\": \"Choose-a-password-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1211,7 +1211,7 @@
             "description": "Admins only (PRD TEAM-6). Creates an ACTIVE member with a temporary password you hand over; they log in with their phone (or email) and must set their own password first (`mustChangePassword`). Phone required, email optional; both unique across Scoop. Errors: 409 CONFLICT with `fields.phone` / `fields.email`, 400 VALIDATION_ERROR.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Sunil Kumar\",\n  \"phone\": \"97300 12345\",\n  \"email\": \"\",\n  \"role\": \"agent\",\n  \"temporaryPassword\": \"temp-pass-123\"\n}",
+              "raw": "{\n  \"name\": \"Sunil Kumar\",\n  \"phone\": \"97300 12345\",\n  \"email\": \"\",\n  \"role\": \"agent\",\n  \"temporaryPassword\": \"Temp-pass-123\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

@@ -15,10 +15,8 @@ export const platformLoginBody = z.object({
 });
 export type PlatformLoginBody = z.output<typeof platformLoginBody>;
 
-/** Platform owners hold the keys to every business: 12+ characters. */
-export const platformPasswordSchema = passwordSchema.check(
-  z.minLength(12, 'Must be at least 12 characters'),
-);
+/** Platform owners follow the same policy as everyone else (passwordPolicy.ts). */
+export const platformPasswordSchema = passwordSchema;
 
 export const createTenantBody = z.object({
   name: z

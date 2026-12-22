@@ -128,7 +128,7 @@ describe('access tokens end with their session', () => {
     });
     const reset = await request(app)
       .post('/api/v1/auth/reset-password')
-      .send({ token: tokenFromMail(mails.at(-1)), password: 'a-brand-new-password' });
+      .send({ token: tokenFromMail(mails.at(-1)), password: 'A-brand-new-password-1' });
     expect(reset.status).toBe(200);
     await expectRevoked(a.token);
     await expectRevoked(b.token);
@@ -140,7 +140,7 @@ describe('access tokens end with their session', () => {
     const res = await request(app)
       .post('/api/v1/auth/change-password')
       .set('Authorization', `Bearer ${current.token}`)
-      .send({ currentPassword: PASSWORD, newPassword: 'changed-password-1' });
+      .send({ currentPassword: PASSWORD, newPassword: 'Changed-password-1' });
     expect(res.status).toBe(200);
     await expectRevoked(other.token);
     expect((await me(current.token)).status).toBe(200);

@@ -14,7 +14,7 @@ import { User } from '../users/user.model.js';
 import { signPlatformAccessToken } from './tokens.js';
 
 const { app, mails } = createTestApp();
-const PASSWORD = 'owner-pass-123';
+const PASSWORD = 'Owner-pass-123';
 
 let platformHeaders: { Authorization: string };
 let tenantAdmin: TestUser;

@@ -114,7 +114,7 @@ describe('a failed sign-up verification email', () => {
       name: 'Owner',
       email,
       phone: '98100 77001',
-      password: 'correct-horse-battery',
+      password: 'Correct-horse-battery-1',
     });
     expect(res.status).toBe(202);
     expect(attempted).toBe(before + 1); // one send (the mailer itself retries; no second call)

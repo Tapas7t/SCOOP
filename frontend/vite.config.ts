@@ -71,6 +71,8 @@ export default defineConfig(({ command, mode }) => {
                 test: /node_modules[\\/](socket\.io-client|socket\.io-parser|engine\.io-client|engine\.io-parser|@socket\.io)[\\/]/,
                 priority: 25,
               },
+              // The world's phone number formats: only the forms with a phone field load it.
+              { name: 'phone-data', test: /node_modules[\\/]libphonenumber-js[\\/]/, priority: 25 },
               { name: 'vendor', test: /node_modules[\\/]/, priority: 10 },
             ],
           },

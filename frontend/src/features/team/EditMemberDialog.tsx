@@ -9,24 +9,29 @@ import { SelectField } from '../../components/ui/SelectField';
 import { TextField } from '../../components/ui/TextField';
 import { toApiError } from '../../lib/api/errors';
 import { applyServerFieldErrors } from '../../lib/forms';
+import { optionalPhoneField } from '../../lib/phone';
+import { useAuth } from '../auth/authContext';
 import { useUpdateMember } from './api';
 import type { TeamMember } from './types';
 
-const editSchema = z.object({
-  name: z.string().trim().min(1, 'Enter a name').max(100, 'Use at most 100 characters'),
-  phone: z.string().trim().max(32, 'Too long'),
-  role: z.enum(['agent', 'admin']),
-  availability: z.enum(['available', 'away']),
-  leadCap: z
-    .string()
-    .trim()
-    .refine((v) => v === '' || (/^\d+$/.test(v) && Number(v) <= 10_000), {
-      error: 'A whole number up to 10,000, or empty for the business default',
-    }),
-});
-type EditValues = z.input<typeof editSchema>;
+const editSchema = (country: string, savedPhone: string | null) =>
+  z.object({
+    name: z.string().trim().min(1, 'Enter a name').max(100, 'Use at most 100 characters'),
+    phone: optionalPhoneField(country, savedPhone),
+    role: z.enum(['agent', 'admin']),
+    availability: z.enum(['available', 'away']),
+    leadCap: z
+      .string()
+      .trim()
+      .refine((v) => v === '' || (/^\d+$/.test(v) && Number(v) <= 10_000), {
+        error: 'A whole number up to 10,000, or empty for the business default',
+      }),
+  });
+type EditValues = z.input<ReturnType<typeof editSchema>>;
 
 export function EditMemberDialog({ member, onClose }: { member: TeamMember; onClose: () => void }) {
+  const { state } = useAuth();
+  const country = state.status === 'authenticated' ? state.user.tenant.country : 'IN';
   const update = useUpdateMember();
   const [formError, setFormError] = useState<string | null>(null);
   const {
@@ -35,7 +40,7 @@ export function EditMemberDialog({ member, onClose }: { member: TeamMember; onCl
     setError,
     formState: { errors, isSubmitting },
   } = useForm<EditValues>({
-    resolver: zodResolver(editSchema),
+    resolver: zodResolver(editSchema(country, member.phone)),
     defaultValues: {
       name: member.name,
       phone: member.phone ?? '',

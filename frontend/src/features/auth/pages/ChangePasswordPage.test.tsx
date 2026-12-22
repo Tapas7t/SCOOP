@@ -34,9 +34,9 @@ describe('ChangePasswordPage (TEAM-6)', () => {
     expect(
       await screen.findByRole('heading', { name: 'Set your own password' }),
     ).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Temporary password'), 'temp-pass-123');
-    await user.type(screen.getByLabelText('New password'), 'temp-pass-123');
-    await user.type(screen.getByLabelText('Confirm new password'), 'temp-pass-123');
+    await user.type(screen.getByLabelText('Temporary password'), 'Temp-pass-123');
+    await user.type(screen.getByLabelText('New password'), 'Temp-pass-123');
+    await user.type(screen.getByLabelText('Confirm new password'), 'Temp-pass-123');
     await user.click(screen.getByRole('button', { name: 'Save and continue' }));
     expect(
       await screen.findByText('Choose a password different from the current one'),
@@ -44,13 +44,13 @@ describe('ChangePasswordPage (TEAM-6)', () => {
 
     await user.clear(screen.getByLabelText('New password'));
     await user.clear(screen.getByLabelText('Confirm new password'));
-    await user.type(screen.getByLabelText('New password'), 'my-own-pass-1');
-    await user.type(screen.getByLabelText('Confirm new password'), 'my-own-pass-1');
+    await user.type(screen.getByLabelText('New password'), 'My-own-pass-1');
+    await user.type(screen.getByLabelText('Confirm new password'), 'My-own-pass-1');
     await user.click(screen.getByRole('button', { name: 'Save and continue' }));
     await waitFor(() => {
       expect(calls.find((c) => c.url === '/auth/change-password')?.body).toEqual({
-        currentPassword: 'temp-pass-123',
-        newPassword: 'my-own-pass-1',
+        currentPassword: 'Temp-pass-123',
+        newPassword: 'My-own-pass-1',
       });
     });
     await waitFor(() => {

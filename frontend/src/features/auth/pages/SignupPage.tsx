@@ -25,7 +25,8 @@ import { fetchSignupOptions, resendVerification, signup, type SignupOptions } fr
 import { AuthCard } from '../AuthCard';
 import { useAuth } from '../authContext';
 import { resendErrorMessage } from '../messages';
-import { type SignupValues, signupSchema } from '../schemas';
+import { ConfirmPasswordField, NewPasswordField } from '../NewPasswordFields';
+import { type SignupValues, signupSchema } from '../signupSchema';
 import { homePathFor, type Industry } from '../types';
 
 const INDUSTRY_ICONS: Record<Industry, ComponentType<IconProps>> = {
@@ -108,10 +109,14 @@ function SignupForm({
       email: '',
       phone: '',
       password: '',
+      confirmPassword: '',
       website: '',
     },
   });
-  const industry = useWatch({ control, name: 'industry' });
+  const [industry, password, confirmPassword] = useWatch({
+    control,
+    name: ['industry', 'password', 'confirmPassword'],
+  });
   const picked = industries.find((i) => i.value === industry);
 
   const onSubmit = handleSubmit(async (values) => {
@@ -257,13 +262,19 @@ function SignupForm({
               {...register('phone')}
             />
           </div>
-          <TextField
+          <NewPasswordField
             label="Password"
-            type="password"
-            autoComplete="new-password"
-            hint="At least 8 characters."
+            typed={password}
             error={errors.password?.message}
             {...register('password')}
+          />
+          {/* Checked here only: the API gets just the password. */}
+          <ConfirmPasswordField
+            label="Confirm password"
+            password={password}
+            typed={confirmPassword}
+            error={errors.confirmPassword?.message}
+            {...register('confirmPassword')}
           />
           {/* Honeypot: hidden from people and screen readers; bots fill it in. */}
           <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">

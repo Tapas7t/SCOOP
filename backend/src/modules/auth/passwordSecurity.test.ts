@@ -301,11 +301,11 @@ describe('password reset links (checklist #17)', () => {
         { $set: { expiresAt: new Date(Date.now() + 1_000) } },
       ),
     );
-    expect((await reset(token, 'a-brand-new-password')).status).toBe(200);
+    expect((await reset(token, 'A-brand-new-password-1')).status).toBe(200);
     const hash = await storedHash(user);
     expect(hashScheme(hash)).toBe('argon2id');
-    expect(await verifyPassword('a-brand-new-password', hash)).toBe(true);
-    expect((await login(address, 'a-brand-new-password')).status).toBe(200);
+    expect(await verifyPassword('A-brand-new-password-1', hash)).toBe(true);
+    expect((await login(address, 'A-brand-new-password-1')).status).toBe(200);
   });
 
   it('refuses a link past 15 minutes even while MongoDB has not deleted the record yet', async () => {
@@ -318,7 +318,7 @@ describe('password reset links (checklist #17)', () => {
         { $set: { expiresAt: new Date(Date.now() - 1) } },
       ),
     );
-    const res = await reset(token, 'a-brand-new-password');
+    const res = await reset(token, 'A-brand-new-password-1');
     expect(res.status).toBe(400);
     expect((res.body as { error: { code: string } }).error.code).toBe('INVALID_REQUEST');
     // The record is still there (TTL cleanup hasn't run), and the password is unchanged.
@@ -331,11 +331,11 @@ describe('password reset links (checklist #17)', () => {
     await makeUser(address, await hashPassword(PASSWORD));
     const first = await resetLink(address);
     const second = await resetLink(address); // a new request replaces the earlier link
-    expect((await reset(first, 'a-brand-new-password')).status).toBe(400);
-    expect((await reset(second, 'a-brand-new-password')).status).toBe(200);
-    expect((await reset(second, 'yet-another-password')).status).toBe(400);
-    expect((await reset('x'.repeat(43), 'yet-another-password')).status).toBe(400);
-    expect((await login(address, 'a-brand-new-password')).status).toBe(200);
+    expect((await reset(first, 'A-brand-new-password-1')).status).toBe(400);
+    expect((await reset(second, 'A-brand-new-password-1')).status).toBe(200);
+    expect((await reset(second, 'Yet-another-password-1')).status).toBe(400);
+    expect((await reset('x'.repeat(43), 'Yet-another-password-1')).status).toBe(400);
+    expect((await login(address, 'A-brand-new-password-1')).status).toBe(200);
   });
 
   it('concurrent uses of one link: exactly one succeeds', async () => {
@@ -343,14 +343,14 @@ describe('password reset links (checklist #17)', () => {
     const user = await makeUser(address, await hashPassword(PASSWORD));
     const token = await resetLink(address);
     const results = await Promise.all(
-      ['password-one-1', 'password-two-2', 'password-three-3', 'password-four-4'].map((p) =>
+      ['Password-one-1', 'Password-two-2', 'Password-three-3', 'Password-four-4'].map((p) =>
         reset(token, p),
       ),
     );
     const statuses = results.map((r) => r.status).sort();
     expect(statuses).toEqual([200, 400, 400, 400]);
     // The one that won is the password now; the link is gone.
-    const winner = ['password-one-1', 'password-two-2', 'password-three-3', 'password-four-4'][
+    const winner = ['Password-one-1', 'Password-two-2', 'Password-three-3', 'Password-four-4'][
       results.findIndex((r) => r.status === 200)
     ];
     expect(await verifyPassword(winner ?? '', await storedHash(user))).toBe(true);

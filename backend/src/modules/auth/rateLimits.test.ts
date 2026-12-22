@@ -4,7 +4,7 @@
 // the production values, so only the requests under test count.
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { makeMember, makeTenant, type TestUser } from '../../test/fixtures.js';
+import { errorOf, makeMember, makeTenant, type TestUser } from '../../test/fixtures.js';
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
 import { createTestApp } from '../../test/testApp.js';
 import type { TenantDocument } from '../tenants/tenant.model.js';
@@ -178,13 +178,17 @@ describe('credential checks stay strict per IP', () => {
     for (let i = 0; i < 5; i += 1) {
       const res = await request(limited)
         .post('/api/v1/auth/reset-password')
-        .send({ token: 'not-a-real-token-aaaaaaaaaaaa', password: 'a-new-password' });
+        .send({ token: 'not-a-real-token-aaaaaaaaaaaa', password: 'A-new-password-1' });
       expect(res.status).toBe(400);
+      // Past validation: it is the token that is refused.
+      expect(errorOf(res).code).toBe('INVALID_REQUEST');
+      expect(errorOf(res).fields).toBeUndefined();
     }
-    expect(
-      (await request(limited).post('/api/v1/auth/forgot-password').send({ email: 'y@o.example' }))
-        .status,
-    ).toBe(429);
+    const blocked = await request(limited)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: 'y@o.example' });
+    expect(blocked.status).toBe(429);
+    expect(errorOf(blocked).code).toBe('RATE_LIMIT_EXCEEDED');
     expect((await request(limited).post('/api/v1/auth/signup').send({})).status).toBe(429);
   });
 
@@ -205,11 +209,20 @@ describe('credential checks stay strict per IP', () => {
       request(limited)
         .post('/api/v1/auth/change-password')
         .set(who.headers)
-        .send({ currentPassword: 'not-my-password', newPassword: 'another-password-1' });
-    for (let i = 0; i < 3; i += 1) expect((await attempt(member)).status).toBe(400);
-    expect((await attempt(member)).status).toBe(429);
+        .send({ currentPassword: 'not-my-password', newPassword: 'Another-password-1' });
+    // Past validation: it is the current password that is wrong, and only that.
+    const expectWrongPassword = (res: request.Response) => {
+      expect(res.status).toBe(400);
+      expect(errorOf(res).fields).toEqual({
+        currentPassword: ['This is not your current password'],
+      });
+    };
+    for (let i = 0; i < 3; i += 1) expectWrongPassword(await attempt(member));
+    const blocked = await attempt(member);
+    expect(blocked.status).toBe(429);
+    expect(errorOf(blocked).code).toBe('RATE_LIMIT_EXCEEDED');
     // Per user, not per IP: a colleague is unaffected.
-    expect((await attempt(other)).status).toBe(400);
+    expectWrongPassword(await attempt(other));
   });
 });
 

@@ -87,7 +87,7 @@ describe('POST /team/invites', () => {
     expect(dataOf<{ member: { status: string } }>(res).member.status).toBe('invited');
     const accepted = await request(app)
       .post('/api/v1/auth/accept-invite')
-      .send({ token: tokenFromMail(mails.at(-1)), name: 'New Agent', password: 'agent-pass-1' });
+      .send({ token: tokenFromMail(mails.at(-1)), name: 'New Agent', password: 'Agent-pass-1' });
     expect(accepted.status).toBe(200);
     const audit = await inTenant(tenantA, () => AuditLog.findOne({ action: 'user.invite' }));
     expect(audit).not.toBeNull();

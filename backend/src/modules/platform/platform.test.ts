@@ -56,7 +56,7 @@ function createTenant(body: Record<string, unknown>, token = platformToken) {
 }
 
 /** Accepts the latest invite email and logs the new admin in. */
-async function acceptLatestInviteAndLogin(email: string, password = 'admin-password-1') {
+async function acceptLatestInviteAndLogin(email: string, password = 'Admin-password-1') {
   const token = tokenFromMail(mails.at(-1));
   const accepted = await request(app)
     .post('/api/v1/auth/accept-invite')
@@ -353,7 +353,7 @@ describe('PATCH /platform/tenants/:id', () => {
     expect(activate.status).toBe(200);
     const relogin = await request(app)
       .post('/api/v1/auth/login')
-      .send({ email: 'kavya@bright.example', password: 'admin-password-1' });
+      .send({ email: 'kavya@bright.example', password: 'Admin-password-1' });
     expect(relogin.status).toBe(200);
   });
 

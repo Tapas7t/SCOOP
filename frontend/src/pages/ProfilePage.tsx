@@ -36,6 +36,7 @@ import { EmailPrefsPanel } from '../features/profile/EmailPrefsPanel';
 import { setMyAvailability } from '../features/team/api';
 import { LogoutButton } from '../layouts/LogoutButton';
 import { toApiError } from '../lib/api/errors';
+import { isValidPhone, PHONE_ERROR } from '../lib/phone';
 import { formatDateTime, formatRelative } from '../lib/format';
 
 interface Section {
@@ -271,6 +272,11 @@ function DetailsForm({ user, onDone }: { user: CurrentUser; onDone: () => void }
       onDone();
       return;
     }
+    if (body.phone && !isValidPhone(body.phone, user.tenant.country)) {
+      setErrors({ phone: PHONE_ERROR });
+      document.getElementById('profile-phone')?.focus();
+      return;
+    }
     setSaving(true);
     setErrors({});
     try {
@@ -315,8 +321,10 @@ function DetailsForm({ user, onDone }: { user: CurrentUser; onDone: () => void }
           }}
         />
         <TextField
+          id="profile-phone"
           label="Phone"
           type="tel"
+          inputMode="tel"
           maxLength={32}
           autoComplete="tel"
           value={phone}

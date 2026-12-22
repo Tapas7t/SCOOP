@@ -281,7 +281,7 @@ describe('revocation closes live connections', () => {
     await request(app)
       .post('/api/v1/auth/change-password')
       .set('Authorization', `Bearer ${current.token}`)
-      .send({ currentPassword: PASSWORD, newPassword: 'socket-changed-pass-1' })
+      .send({ currentPassword: PASSWORD, newPassword: 'Socket-changed-pass-1' })
       .expect(200);
     expect(await closedOther).toBe('io server disconnect');
     expect(await closedCurrent).toBe('still connected');
@@ -320,7 +320,7 @@ describe('revocation closes live connections', () => {
     });
     await request(app)
       .post('/api/v1/auth/reset-password')
-      .send({ token: tokenFromMail(mails.at(-1)), password: 'socket-reset-pass-1' })
+      .send({ token: tokenFromMail(mails.at(-1)), password: 'Socket-reset-pass-1' })
       .expect(200);
     expect(await Promise.all(closed)).toEqual(['io server disconnect', 'io server disconnect']);
   });

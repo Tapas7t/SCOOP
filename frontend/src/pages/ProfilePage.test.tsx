@@ -48,7 +48,7 @@ function renderProfile(role: 'admin' | 'agent', options: { demo?: boolean } = {}
       if (call.method === 'DELETE') return ok({ revoked: true });
       if (call.method === 'PATCH' && call.url === '/users/me') {
         const body = call.body as { phone?: string | null };
-        if (body.phone === '12')
+        if (body.phone === '98111 22200')
           return {
             status: 400,
             data: {
@@ -157,8 +157,17 @@ describe('ProfilePage', () => {
     const name = screen.getByLabelText('Name');
     expect(name).toHaveValue('Asha Admin');
 
-    // A bad phone shows the server's message on the field and keeps the form open.
+    // A number that can't exist is caught before anything is sent.
     await user.type(screen.getByLabelText('Phone'), '12');
+    await user.click(screen.getByRole('button', { name: 'Save details' }));
+    expect(
+      await screen.findByText(/^Enter a valid phone number\. For another/),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Phone')).toHaveFocus();
+
+    // One the server refuses shows its message on the field and keeps the form open.
+    await user.clear(screen.getByLabelText('Phone'));
+    await user.type(screen.getByLabelText('Phone'), '98111 22200');
     await user.click(screen.getByRole('button', { name: 'Save details' }));
     expect(await screen.findByText('Enter a valid phone number')).toBeInTheDocument();
 
@@ -169,7 +178,7 @@ describe('ProfilePage', () => {
       expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
     });
     expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
-      { phone: '12' },
+      { phone: '98111 22200' },
       { phone: '98111 22233' },
     ]);
     expect(auth.reloadUser).toHaveBeenCalled();

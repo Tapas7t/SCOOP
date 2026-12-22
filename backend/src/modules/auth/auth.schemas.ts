@@ -1,20 +1,21 @@
 import { z } from 'zod';
 import { INDUSTRIES } from '../tenants/industries.js';
-
-const MAX_PASSWORD_BYTES = 72; // bcrypt ignores everything after 72 bytes
+import { PASSWORD_RULES } from './passwordPolicy.js';
 
 export const emailSchema = z
   .string({ error: 'Email is required' })
   .trim()
   .toLowerCase()
+  .min(1, 'Email is required')
   .pipe(z.email({ error: 'Must be a valid email address' }).max(254));
 
-/** Password rules for setting a password (PRD: minimum 8 characters). */
+/** For setting a password: every unmet rule is reported. Never trimmed or changed. */
 export const passwordSchema = z
   .string({ error: 'Password is required' })
-  .min(8, 'Must be at least 8 characters')
-  .refine((value) => Buffer.byteLength(value, 'utf8') <= MAX_PASSWORD_BYTES, {
-    error: 'Must be at most 72 bytes',
+  .superRefine((value, ctx) => {
+    for (const rule of PASSWORD_RULES) {
+      if (!rule.test(value)) ctx.addIssue({ code: 'custom', message: rule.message });
+    }
   });
 
 /** Login accepts any stored password: no strength rules, only a sanity cap. */

@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { Link, Navigate } from 'react-router';
 import { BackLink } from '../../../components/ui/BackLink';
 import { Alert } from '../../../components/ui/Alert';
@@ -14,6 +14,7 @@ import { applyServerFieldErrors } from '../../../lib/forms';
 import { acceptInvite, previewInvite } from '../api';
 import { AuthCard } from '../AuthCard';
 import { useAuth } from '../authContext';
+import { ConfirmPasswordField, NewPasswordField } from '../NewPasswordFields';
 import { type AcceptInviteValues, acceptInviteSchema } from '../schemas';
 import { useHashToken } from '../useHashToken';
 
@@ -100,8 +101,14 @@ export function AcceptInvitePage() {
     handleSubmit,
     setError,
     reset,
+    control,
     formState: { errors, isSubmitting },
-  } = useForm<AcceptInviteValues>({ resolver: zodResolver(acceptInviteSchema), mode: 'onTouched' });
+  } = useForm<AcceptInviteValues>({
+    resolver: zodResolver(acceptInviteSchema),
+    mode: 'onTouched',
+    defaultValues: { name: '', password: '', confirmPassword: '' },
+  });
+  const [password, confirmPassword] = useWatch({ control, name: ['password', 'confirmPassword'] });
 
   // Pre-fill the name the admin typed in the invite; the person can still change it.
   const invitedName = preview.data?.name;
@@ -183,18 +190,16 @@ export function AcceptInvitePage() {
           error={errors.name?.message}
           {...register('name')}
         />
-        <TextField
+        <NewPasswordField
           label="Password"
-          type="password"
-          autoComplete="new-password"
-          hint="At least 8 characters."
+          typed={password}
           error={errors.password?.message}
           {...register('password')}
         />
-        <TextField
+        <ConfirmPasswordField
           label="Confirm password"
-          type="password"
-          autoComplete="new-password"
+          password={password}
+          typed={confirmPassword}
           error={errors.confirmPassword?.message}
           {...register('confirmPassword')}
         />

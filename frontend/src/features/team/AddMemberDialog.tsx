@@ -3,7 +3,7 @@
 // invite step). A temporary password has to be changed at first login.
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -14,7 +14,10 @@ import { TextField } from '../../components/ui/TextField';
 import { toApiError } from '../../lib/api/errors';
 import { applyServerFieldErrors } from '../../lib/forms';
 import { formatPhone } from '../../lib/format';
-import { emailField, newPasswordField, phoneField } from '../auth/schemas';
+import { phoneField } from '../../lib/phone';
+import { useAuth } from '../auth/authContext';
+import { NewPasswordField } from '../auth/NewPasswordFields';
+import { emailField, newPasswordField } from '../auth/schemas';
 import { useCreateMember, useInviteMember } from './api';
 import { generateTemporaryPassword } from './tempPassword';
 
@@ -30,29 +33,39 @@ const roleField = z.enum(['agent', 'admin']);
 const inviteSchema = z.object({ name: nameField, email: emailField, role: roleField });
 type InviteValues = z.input<typeof inviteSchema>;
 
-const passwordSchema = z.object({
-  name: nameField,
-  phone: phoneField,
-  email: z.union([z.literal(''), emailField]),
-  role: roleField,
-  temporaryPassword: newPasswordField,
-});
-type PasswordValues = z.input<typeof passwordSchema>;
+const optionalEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((v) => v === '' || emailField.safeParse(v).success, {
+    error: 'Enter a valid email address',
+  });
+const memberSchema = (country: string) =>
+  z.object({
+    name: nameField,
+    phone: phoneField(country),
+    email: optionalEmail,
+    role: roleField,
+    temporaryPassword: newPasswordField,
+  });
+type PasswordValues = z.input<ReturnType<typeof memberSchema>>;
 
+/** Mounted only while open, so closing it drops everything typed, temporary password included. */
 export function AddMemberDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return open ? <OpenAddMemberDialog onClose={onClose} /> : null;
+}
+
+function OpenAddMemberDialog({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<Mode>('invite');
   const [done, setDone] = useState(false);
-  const close = () => {
-    setMode('invite');
-    setDone(false);
-    onClose();
-  };
+  const invite = useInviteMember();
+  const create = useCreateMember();
   const formId = mode === 'invite' ? 'invite-form' : 'temp-password-form';
 
   return (
     <Dialog
-      open={open}
-      onClose={close}
+      open
+      onClose={onClose}
       title="Add a team member"
       description={
         mode === 'invite'
@@ -63,8 +76,9 @@ export function AddMemberDialog({ open, onClose }: { open: boolean; onClose: () 
         <FooterButtons
           formId={formId}
           done={done}
+          saving={invite.isPending || create.isPending}
           submitLabel={mode === 'invite' ? 'Send invite' : 'Add member'}
-          onClose={close}
+          onClose={onClose}
         />
       }
     >
@@ -91,12 +105,14 @@ export function AddMemberDialog({ open, onClose }: { open: boolean; onClose: () 
         </SegmentedControl>
         {mode === 'invite' ? (
           <InviteForm
+            invite={invite}
             onDone={() => {
               setDone(true);
             }}
           />
         ) : (
           <TemporaryPasswordForm
+            create={create}
             onDone={() => {
               setDone(true);
             }}
@@ -110,11 +126,13 @@ export function AddMemberDialog({ open, onClose }: { open: boolean; onClose: () 
 function FooterButtons({
   formId,
   done,
+  saving,
   submitLabel,
   onClose,
 }: {
   formId: string;
   done: boolean;
+  saving: boolean;
   submitLabel: string;
   onClose: () => void;
 }) {
@@ -123,15 +141,20 @@ function FooterButtons({
       <Button variant="secondary" onClick={onClose}>
         {done ? 'Done' : 'Cancel'}
       </Button>
-      <Button type="submit" form={formId}>
+      <Button type="submit" form={formId} loading={saving}>
         {submitLabel}
       </Button>
     </>
   );
 }
 
-function InviteForm({ onDone }: { onDone: () => void }) {
-  const invite = useInviteMember();
+function InviteForm({
+  invite,
+  onDone,
+}: {
+  invite: ReturnType<typeof useInviteMember>;
+  onDone: () => void;
+}) {
   const [result, setResult] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const {
@@ -202,8 +225,15 @@ function InviteForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-function TemporaryPasswordForm({ onDone }: { onDone: () => void }) {
-  const create = useCreateMember();
+function TemporaryPasswordForm({
+  create,
+  onDone,
+}: {
+  create: ReturnType<typeof useCreateMember>;
+  onDone: () => void;
+}) {
+  const { state } = useAuth();
+  const country = state.status === 'authenticated' ? state.user.tenant.country : 'IN';
   const [created, setCreated] = useState<{
     name: string;
     login: string;
@@ -217,11 +247,13 @@ function TemporaryPasswordForm({ onDone }: { onDone: () => void }) {
     reset,
     setError,
     setValue,
+    control,
     formState: { errors },
   } = useForm<PasswordValues>({
-    resolver: zodResolver(passwordSchema),
+    resolver: zodResolver(memberSchema(country)),
     defaultValues: { name: '', phone: '', email: '', role: 'agent', temporaryPassword: '' },
   });
+  const temporaryPassword = useWatch({ control, name: 'temporaryPassword' });
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
@@ -255,6 +287,9 @@ function TemporaryPasswordForm({ onDone }: { onDone: () => void }) {
       ) {
         setFormError(apiError.message);
       }
+    } finally {
+      // The finished request still holds the password it sent.
+      create.reset();
     }
   });
 
@@ -324,21 +359,19 @@ function TemporaryPasswordForm({ onDone }: { onDone: () => void }) {
         />
       </div>
       <RoleField error={errors.role?.message} {...register('role')} />
-      <div>
-        <div className="flex items-end gap-2">
-          <div className="min-w-0 flex-1">
-            <TextField
-              label="Temporary password"
-              type="text"
-              autoComplete="new-password"
-              spellCheck={false}
-              error={errors.temporaryPassword?.message}
-              {...register('temporaryPassword')}
-            />
-          </div>
+      <div className="space-y-2">
+        <NewPasswordField
+          label="Temporary password"
+          spellCheck={false}
+          typed={temporaryPassword}
+          error={errors.temporaryPassword?.message}
+          {...register('temporaryPassword')}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-gray-500">They must change it when they first log in.</p>
           <Button
             variant="secondary"
-            className={errors.temporaryPassword ? 'mb-5' : ''}
+            size="sm"
             onClick={() => {
               setValue('temporaryPassword', generateTemporaryPassword(), {
                 shouldValidate: true,
@@ -348,11 +381,6 @@ function TemporaryPasswordForm({ onDone }: { onDone: () => void }) {
             Generate
           </Button>
         </div>
-        {!errors.temporaryPassword && (
-          <p className="mt-1 text-xs text-gray-500">
-            At least 8 characters. They must change it when they first log in.
-          </p>
-        )}
       </div>
     </form>
   );
