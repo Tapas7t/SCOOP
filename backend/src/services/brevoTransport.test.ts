@@ -3,6 +3,7 @@
 // to an undeliverable demo address.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { logger } from '../utils/logger.js';
+import { sanitizeProviderMessage } from './brevoError.js';
 import {
   BREVO_ENDPOINT,
   brevoSender,
@@ -30,7 +31,7 @@ function scriptedFetch(...steps: Step[]) {
     if (step === undefined) throw new Error('unexpected extra request');
     if (step instanceof Error) return Promise.reject(step);
     if (typeof step === 'function') return step();
-    // Error bodies can quote the address: the transport must not read them into logs.
+    // Error bodies can quote the address: it must never reach the logs.
     const body = JSON.stringify({ code: 'invalid_parameter', message: `bad ${RECIPIENT}` });
     return Promise.resolve(
       new Response(step === 201 ? '{"messageId":"<m@x>"}' : body, { status: step }),
@@ -191,18 +192,13 @@ describe('Brevo transport: what is retried', () => {
 });
 
 describe('Brevo transport: logs and suppression', () => {
-  it('logs codes only: never the key, recipient, link or Brevo’s answer', async () => {
+  it('logs codes and a cleaned reason: never the key, recipient or link', async () => {
     const spies = [vi.spyOn(logger, 'warn'), vi.spyOn(logger, 'error'), vi.spyOn(logger, 'info')];
     await failureOf(mailerWith(scriptedFetch(429, 400)).mailer.send(message));
     const logged = JSON.stringify(spies.flatMap((spy) => spy.mock.calls));
     expect(logged).toContain('EREJECTED');
-    for (const secret of [
-      API_KEY,
-      RECIPIENT,
-      SECRET_LINK,
-      'SECRET-TOKEN-456',
-      'invalid_parameter',
-    ]) {
+    expect(logged).toContain('invalid_parameter');
+    for (const secret of [API_KEY, RECIPIENT, SECRET_LINK, 'SECRET-TOKEN-456']) {
       expect(logged).not.toContain(secret);
     }
   });
@@ -226,5 +222,155 @@ describe('Brevo transport: logs and suppression', () => {
     expect(() =>
       createMailer({ nodeEnv: 'production', from: 'a@b.example', smtp: undefined }),
     ).toThrow(/BREVO_API_KEY/);
+  });
+});
+
+/** A fetch that always refuses with this status and body. */
+function refusingFetch(status: number, body: string | null) {
+  return vi.fn<typeof fetch>(() => Promise.resolve(new Response(body, { status })));
+}
+
+/** Sends once against a refusing Brevo; returns the failure and everything that was logged. */
+async function refusedWith(status: number, body: string | null) {
+  const spies = (['debug', 'info', 'warn', 'error'] as const).map((l) => vi.spyOn(logger, l));
+  const fetchImpl = refusingFetch(status, body);
+  const { failure } = await failureOf(mailerWith(fetchImpl).mailer.send(message));
+  return { failure, fetchImpl, logged: JSON.stringify(spies.flatMap((spy) => spy.mock.calls)) };
+}
+
+describe('Brevo transport: why an email was refused', () => {
+  it('tells causes with the same status apart, by Brevo’s code and message', async () => {
+    const cases = [
+      [401, 'unauthorized', 'Key not found'],
+      [
+        401,
+        'unauthorized',
+        'We have detected you are using an unrecognised IP address 203.0.113.7',
+      ],
+      [403, 'permission_denied', 'Unable to send email. Your SMTP account is not yet activated.'],
+      [403, 'permission_denied', 'Your API key does not have the required permission'],
+      [400, 'invalid_parameter', 'sender is not valid'],
+    ] as const;
+    for (const [status, code, text] of cases) {
+      const { failure, fetchImpl, logged } = await refusedWith(
+        status,
+        JSON.stringify({ code, message: text }),
+      );
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(failure).toEqual({
+        code: status === 400 ? 'EREJECTED' : 'EAUTH',
+        responseCode: status,
+        timeoutType: null,
+        retryable: false,
+        providerCode: code,
+        providerMessage: text,
+      });
+      expect(logged).toContain(text);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('keeps the status when the body is empty, malformed, oversized or not an error', async () => {
+    const bodies = [
+      null,
+      '',
+      '<html>Forbidden</html>',
+      '{"code":"perm',
+      'null',
+      '[]',
+      '"text"',
+      '{"code":42,"message":{"a":1}}',
+      JSON.stringify({ code: 'permission_denied', message: 'x'.repeat(20_000) }),
+    ];
+    for (const body of bodies) {
+      const { failure } = await refusedWith(403, body);
+      expect(failure, String(body).slice(0, 40)).toEqual({
+        code: 'EAUTH',
+        responseCode: 403,
+        timeoutType: null,
+        retryable: false,
+        providerCode: null,
+        providerMessage: null,
+      });
+    }
+  });
+
+  it('keeps the status when the connection drops while the body is read', async () => {
+    const broken = new ReadableStream({
+      start(controller) {
+        controller.error(new Error('socket closed'));
+      },
+    });
+    const fetchImpl = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(broken, { status: 403 })),
+    );
+    const { failure } = await failureOf(mailerWith(fetchImpl).mailer.send(message));
+    expect(failure).toMatchObject({ code: 'EAUTH', responseCode: 403, providerCode: null });
+  });
+
+  it('a body cannot make a permanent refusal retryable', async () => {
+    const { failure, fetchImpl } = await refusedWith(
+      500,
+      JSON.stringify({ code: 'too_many_requests', message: 'retry', retryable: true }),
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(failure.retryable).toBe(false);
+  });
+
+  it('removes secrets and personal data even if Brevo quotes everything back', async () => {
+    const otherToken = 'q7Zk2_Vn8-Rt4LpX0sWd9YbC3mHf6JgE1uAoTiKvNcQ';
+    const { failure, logged } = await refusedWith(
+      403,
+      JSON.stringify({
+        code: RECIPIENT,
+        message:
+          `Refused\nkey ${API_KEY} for ${RECIPIENT.toUpperCase()} and other.person@mail.example, ` +
+          `asha%40x.example ${message.subject} ${message.text} ${message.html} ` +
+          `token=abc123 ${otherToken} xkeysib-short +91 98100 12345`,
+        apiKey: API_KEY,
+        extra: otherToken,
+      }),
+    );
+    expect(failure.providerCode).toBeNull();
+    const seen = `${JSON.stringify(failure)}${logged}`.toLowerCase();
+    expect(seen).toContain('refused key');
+    for (const secret of [
+      API_KEY,
+      'xkeysib',
+      RECIPIENT,
+      'other.person',
+      'asha',
+      message.subject,
+      'SECRET-TOKEN-456',
+      'app.example.com',
+      'abc123',
+      otherToken,
+      '98100',
+    ]) {
+      expect(seen, secret).not.toContain(secret.toLowerCase());
+    }
+    expect(failure.providerMessage?.length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('sanitizeProviderMessage', () => {
+  it.each([
+    ['mail bob@x.example now', 'mail [email] now'],
+    ['see https://x.example/a?token=1', 'see [link]'],
+    ['call +91 98100 12345', 'call [number]'],
+    ['token=abc', 'token=[redacted]'],
+    ['id q7Zk2_Vn8-Rt4LpX0s', 'id [redacted]'],
+    ['bad xkeysib-1', 'bad [key]'],
+    ['a <b>c</b>', 'a [markup] c [markup]'],
+    ['blocked IP 203.0.113.7', 'blocked IP 203.0.113.7'],
+    ['error account_under_validation', 'error account_under_validation'],
+  ])('%s → %s', (raw, safe) => {
+    expect(sanitizeProviderMessage(raw, [])).toBe(safe);
+  });
+
+  it('removes given values whatever their case or special characters', () => {
+    expect(sanitizeProviderMessage('Subject: hi (a+b)? end', ['Hi (A+B)?'])).toBe(
+      'Subject: [redacted] end',
+    );
   });
 });

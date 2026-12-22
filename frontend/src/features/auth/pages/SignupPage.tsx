@@ -24,6 +24,7 @@ import { applyServerFieldErrors } from '../../../lib/forms';
 import { fetchSignupOptions, resendVerification, signup, type SignupOptions } from '../api';
 import { AuthCard } from '../AuthCard';
 import { useAuth } from '../authContext';
+import { resendErrorMessage } from '../messages';
 import { type SignupValues, signupSchema } from '../schemas';
 import { homePathFor, type Industry } from '../types';
 
@@ -288,13 +289,14 @@ function SignupForm({
 
 function CheckEmail({ email, needsApproval }: { email: string; needsApproval: boolean }) {
   const [sending, setSending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [result, setResult] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const resend = async () => {
     setSending(true);
+    setResult(null);
     try {
-      setMessage(await resendVerification(email));
+      setResult({ tone: 'info', text: await resendVerification(email) });
     } catch (error) {
-      setMessage(toApiError(error).message);
+      setResult({ tone: 'error', text: resendErrorMessage(toApiError(error)) });
     } finally {
       setSending(false);
     }
@@ -317,9 +319,9 @@ function CheckEmail({ email, needsApproval }: { email: string; needsApproval: bo
           </p>
         </div>
       </div>
-      {message && (
+      {result && (
         <div className="mt-4">
-          <Alert tone="info">{message}</Alert>
+          <Alert tone={result.tone}>{result.text}</Alert>
         </div>
       )}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">

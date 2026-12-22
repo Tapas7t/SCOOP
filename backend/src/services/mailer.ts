@@ -15,10 +15,11 @@
 //   greeting timeout). Anything ambiguous (the connection dropped or went idle mid-session) is
 //   not retried, because the message may already have been accepted: no duplicate emails.
 // - A send that resolves but whose recipient was rejected is a failure, not a success.
-// - Logs carry codes and counts only: never the recipient, subject, body, link or the server's
-//   reply text (which often quotes the address).
+// - Logs carry codes and counts: never the recipient, subject, body, link or the server's raw
+//   reply (which often quotes the address). Brevo's reason is logged cleaned (brevoError.ts).
 import nodemailer from 'nodemailer';
 import { logger } from '../utils/logger.js';
+import { readProviderError } from './brevoError.js';
 
 export interface MailMessage {
   to: string;
@@ -83,7 +84,7 @@ export interface MailerOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** Codes, numbers and flags only: safe to log, safe to show in tests. */
+/** Safe to log: codes, numbers, flags, and Brevo's reason with private values removed. */
 export interface DeliveryFailure {
   /** nodemailer's error code (ECONNECTION, ETIMEDOUT, EENVELOPE, EAUTH…) or our own. */
   code: string;
@@ -93,6 +94,9 @@ export interface DeliveryFailure {
   timeoutType: string | null;
   /** True when retrying could not have duplicated the message. */
   retryable: boolean;
+  /** Brevo only: its own error code and cleaned message (null when it gave none we can use). */
+  providerCode?: string | null;
+  providerMessage?: string | null;
 }
 
 /** Thrown by Mailer.send when the message was not delivered to the SMTP server. */
@@ -139,6 +143,8 @@ export function classifyFailure(error: unknown): DeliveryFailure {
       responseCode: httpStatus,
       timeoutType,
       retryable: RETRYABLE_HTTP.has(httpStatus),
+      providerCode: typeof e.providerCode === 'string' ? e.providerCode : null,
+      providerMessage: typeof e.providerMessage === 'string' ? e.providerMessage : null,
     };
   } else if (responseCode !== null) {
     // The server answered: 4xx is "try again later" and nothing was accepted; 5xx is final.
@@ -310,7 +316,7 @@ function fetchFailure(error: unknown): Error {
 
 /**
  * Brevo's transactional API (POST /v3/smtp/email, header api-key; 201 with a messageId when
- * accepted). The response body is never read into logs: error bodies can quote the address.
+ * accepted). A refusal's code and cleaned message are kept; the raw body is never logged.
  */
 function brevoTransport(
   apiKey: string,
@@ -341,12 +347,23 @@ function brevoTransport(
       } catch (error) {
         throw fetchFailure(error);
       }
-      // Release the connection; the body itself is not needed and never logged.
-      await response.body?.cancel().catch(() => undefined);
-      if (response.ok) return { accepted: [mail.to], rejected: [] };
+      if (response.ok) {
+        // Release the connection; the body itself is not needed.
+        await response.body?.cancel().catch(() => undefined);
+        return { accepted: [mail.to], rejected: [] };
+      }
+      const reason = await readProviderError(response, [
+        apiKey,
+        mail.to,
+        brevoSender(mail.from).email,
+        mail.subject,
+        mail.html,
+        ...mail.text.split('\n'),
+      ]);
       throw Object.assign(new Error(`Brevo answered ${String(response.status)}`), {
         code: brevoHttpCode(response.status),
         httpStatus: response.status,
+        ...reason,
       });
     },
   };

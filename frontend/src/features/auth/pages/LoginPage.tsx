@@ -13,7 +13,7 @@ import { applyServerFieldErrors } from '../../../lib/forms';
 import { AuthCard } from '../AuthCard';
 import { resendVerification } from '../api';
 import { useAuth } from '../authContext';
-import { loginErrorMessage } from '../messages';
+import { loginErrorMessage, resendErrorMessage } from '../messages';
 import { type LoginValues, loginSchema } from '../schemas';
 import { canVisit, homePathFor } from '../types';
 
@@ -35,6 +35,7 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    getValues,
     setError,
     formState: { errors, isSubmitting },
   } = useForm<LoginValues>({ resolver: zodResolver(loginSchema), mode: 'onTouched' });
@@ -77,11 +78,14 @@ export function LoginPage() {
 
   const resend = async () => {
     if (!unverified) return;
+    // The address may have been corrected since the log-in attempt.
+    const current = getValues('identifier').trim();
     setResending(true);
+    setFormError(null);
     try {
-      setResent(await resendVerification(unverified));
+      setResent(await resendVerification(current.includes('@') ? current : unverified));
     } catch (error) {
-      setFormError(loginErrorMessage(toApiError(error)));
+      setFormError(resendErrorMessage(toApiError(error)));
     } finally {
       setResending(false);
     }

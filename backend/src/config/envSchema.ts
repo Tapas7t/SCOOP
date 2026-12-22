@@ -155,7 +155,14 @@ export const envSchema = z
     EMAIL_FROM: z.email({ error: 'must be an email address' }).optional(),
     // Brevo's HTTPS email API (zero-cost deployment, C5): used instead of SMTP when set, because
     // free hosts such as Render block outgoing SMTP ports.
-    BREVO_API_KEY: z.string().min(20, 'must be at least 20 characters').optional(),
+    // Trimmed, and refused if it holds spaces, line breaks or quotes: a badly pasted key would
+    // otherwise only show up as failed emails.
+    BREVO_API_KEY: z
+      .string()
+      .trim()
+      .min(20, 'must be at least 20 characters')
+      .regex(/^[\w-]+$/, 'must hold only letters, digits, "-" and "_"')
+      .optional(),
 
     // ── Public demo (C8) ────────────────────────────────────────────────
     // The demo businesses the nightly reset may touch. Each must also be marked demo in the

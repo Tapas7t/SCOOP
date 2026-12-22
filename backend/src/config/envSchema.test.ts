@@ -277,6 +277,22 @@ describe('Brevo email settings', () => {
     ]);
   });
 
+  it('trims a pasted key and refuses one with spaces, line breaks or quotes inside', () => {
+    const noSmtp = without(production, 'SMTP_HOST');
+    const key = 'xkeysib-'.padEnd(40, 'k');
+    const trimmed = parseEnv({ ...noSmtp, BREVO_API_KEY: ` ${key}\r\n` });
+    expect(trimmed.success && trimmed.env.BREVO_API_KEY).toBe(key);
+    for (const bad of [`${key} ${key}`, `${key}\n${key}`, `"${key}"`, `'${key}'`]) {
+      const result = parseEnv({ ...noSmtp, BREVO_API_KEY: bad });
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result)).not.toContain(key);
+    }
+  });
+
+  it('production needs a transport: no Brevo key and no SMTP host is refused', () => {
+    expect(problemNames(without(production, 'SMTP_HOST'))).toEqual(['SMTP_HOST']);
+  });
+
   it('never echoes the key in a problem', () => {
     const key = 'xkeysib-short';
     const result = parseEnv({ ...valid, BREVO_API_KEY: key });

@@ -17,3 +17,11 @@ export function loginErrorMessage(error: ApiError): string {
       return error.message;
   }
 }
+
+/** User-facing text when asking for a new verification link fails. */
+export function resendErrorMessage(error: ApiError): string {
+  // The server allows a few of these per network per hour, not per minute.
+  return error.code === 'RATE_LIMIT_EXCEEDED'
+    ? 'Too many requests from this network. Try again in an hour.'
+    : error.message;
+}

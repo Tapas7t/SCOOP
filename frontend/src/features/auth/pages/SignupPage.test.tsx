@@ -109,6 +109,43 @@ describe('SignupPage', () => {
     });
   });
 
+  it('sends the link again: one request, and a failure is shown as an error', async () => {
+    const replies = [
+      fail(500, 'INTERNAL_ERROR', 'Something went wrong'),
+      ok({ message: 'We have sent a new link.' }),
+    ];
+    const calls = mockPublicApi((call) => {
+      if (call.url === '/auth/signup-options') return ok(OPTIONS);
+      if (call.url === '/auth/signup') return ok({ message: 'Check your email' }, 202);
+      const reply = replies.shift();
+      if (!reply) throw new Error('unexpected extra request');
+      return reply;
+    });
+    const resends = () => calls.filter((c) => c.url === '/auth/resend-verification');
+    const user = renderAt('/signup');
+    await user.type(await screen.findByLabelText('Business name'), 'Shield Co');
+    await user.click(screen.getByRole('radio', { name: 'Insurance' }));
+    await user.type(screen.getByLabelText('Your name'), 'Ravi');
+    await user.type(screen.getByLabelText('Work email'), 'ravi@shield.example');
+    await user.type(screen.getByLabelText('Mobile number'), '98100 12345');
+    await user.type(screen.getByLabelText('Password'), 'choose-a-password');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+
+    const again = await screen.findByRole('button', { name: 'Send the link again' });
+    expect(again).toBeEnabled();
+    await user.click(again);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
+    expect(resends()).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Send the link again' }));
+    expect(await screen.findByText('We have sent a new link.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(resends().map((c) => c.body)).toEqual([
+      { email: 'ravi@shield.example' },
+      { email: 'ravi@shield.example' },
+    ]);
+  });
+
   it('validates every field before calling the API, and hides the honeypot', async () => {
     const calls = mockPublicApi(() => ok(OPTIONS));
     const user = renderAt('/signup');

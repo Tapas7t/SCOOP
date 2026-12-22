@@ -361,7 +361,10 @@ blocks SMTP ports). `EMAIL_FROM` must be a sender verified in Brevo.
 
 - Retried: 429, 502, 503 and connection failures before the request was sent. Not retried: a
   timeout after sending, 500, 504 and other errors, because the email may already have gone.
-- Logs never contain recipients, tokens, links or Brevo's response body.
+- Logs never contain recipients, tokens, links or Brevo's raw response body.
+- A refused email logs `Email not delivered` with Brevo's own `providerCode` and a cleaned
+  `providerMessage`. Read the message, not just the status: a restricted key and an account Brevo
+  hasn't activated yet can both be 403 `permission_denied`.
 - Addresses ending in `.invalid` (the demo accounts) are never sent to, in any environment.
 - **A 201 from Brevo means accepted, not delivered.** Before saying email works, send a real
   signup verification, an invite and a password reset to an inbox you control and check they
