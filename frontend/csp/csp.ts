@@ -41,9 +41,51 @@ export function assertDeployedApiUrl(apiBaseUrl: string, name = 'VITE_API_BASE_U
   }
 }
 
+interface VercelTransform {
+  type?: string;
+  op?: string;
+  target?: { key?: unknown };
+  args?: unknown;
+  env?: unknown;
+}
+
 interface VercelRoute {
   src?: string;
   dest?: string;
+  transforms?: VercelTransform[];
+}
+
+/** The header the API's origin lock reads, and the Vercel variable that fills it. */
+export const ORIGIN_LOCK_HEADER = 'x-origin-lock';
+export const ORIGIN_LOCK_ENV = 'ORIGIN_LOCK_SECRET';
+
+/**
+ * The /api route must set x-origin-lock from the ORIGIN_LOCK_SECRET variable, resolved by Vercel
+ * at request time: `args` is exactly "$ORIGIN_LOCK_SECRET" and `env` lists that name. Anything
+ * else (a literal value, another variable, a missing `env`) would either expose a secret in the
+ * repository or send the API a value it refuses.
+ */
+function assertOriginLockTransform(proxy: VercelRoute): void {
+  const transforms = (proxy.transforms ?? []).filter(
+    (t) =>
+      t.type === 'request.headers' &&
+      typeof t.target?.key === 'string' &&
+      t.target.key.toLowerCase() === ORIGIN_LOCK_HEADER,
+  );
+  const [lock] = transforms;
+  const ok =
+    transforms.length === 1 &&
+    lock?.op === 'set' &&
+    lock.args === `$${ORIGIN_LOCK_ENV}` &&
+    Array.isArray(lock.env) &&
+    lock.env.length === 1 &&
+    lock.env[0] === ORIGIN_LOCK_ENV;
+  if (!ok) {
+    throw new Error(
+      `vercel.json: the /api/(.*) route must set ${ORIGIN_LOCK_HEADER} once, with op "set", ` +
+        `args "$${ORIGIN_LOCK_ENV}" and env ["${ORIGIN_LOCK_ENV}"]`,
+    );
+  }
 }
 
 /**
@@ -66,6 +108,7 @@ export function assertProxyTarget(vercelJson: string, realtimeUrl: string | unde
       'vercel.json: the /api/(.*) route must point at VITE_REALTIME_URL + /api/$1 (edit its dest)',
     );
   }
+  assertOriginLockTransform(proxy);
 }
 
 export function contentSecurityPolicy(apiBaseUrl: string, realtimeUrl = apiBaseUrl): string {

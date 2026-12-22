@@ -171,14 +171,34 @@ describe('vercel.json', () => {
     expect(order.indexOf('filesystem')).toBeLessThan(order.indexOf('/((?!assets/).*)'));
   });
 
-  it('names no real host: the proxy target is a placeholder the Vercel build refuses', () => {
+  it('names one host only: the API on Render, reached at /api/$1', () => {
     const urls = raw.match(/https?:\/\/[^"\s]+/g) ?? [];
-    expect(urls.filter((u) => !u.startsWith('https://openapi.vercel.sh/'))).toEqual([
-      'https://replace-with-render-service.invalid/api/$1',
-    ]);
+    const hosts = urls.filter((u) => !u.startsWith('https://openapi.vercel.sh/'));
+    expect(hosts).toHaveLength(1);
+    expect(hosts[0]).toMatch(/^https:\/\/[a-z0-9-]+\.onrender\.com\/api\/\$1$/);
+    const realtime = new URL(hosts[0] ?? '').origin;
     expect(() => {
-      assertProxyTarget(raw, 'https://scoop-api.onrender.com');
+      assertProxyTarget(raw, realtime);
+    }).not.toThrow();
+    expect(() => {
+      assertProxyTarget(raw, 'https://someone-else.onrender.com');
     }).toThrow(/dest/);
+  });
+
+  it('sets x-origin-lock from the ORIGIN_LOCK_SECRET variable, never a literal value', () => {
+    const proxy = config.routes.find((r) => r.src === '/api/(.*)') as
+      { transforms?: unknown[] } | undefined;
+    expect(proxy?.transforms).toEqual([
+      {
+        type: 'request.headers',
+        op: 'set',
+        target: { key: 'x-origin-lock' },
+        args: '$ORIGIN_LOCK_SECRET',
+        env: ['ORIGIN_LOCK_SECRET'],
+      },
+    ]);
+    // The only "$" references are Vercel's own: the variable and the path capture.
+    expect(raw.match(/\$[A-Za-z0-9_]+/g)?.sort()).toEqual(['$1', '$ORIGIN_LOCK_SECRET', '$schema']);
   });
 
   it('routes app paths to index.html, but lets a missing asset 404', () => {
@@ -190,9 +210,19 @@ describe('vercel.json', () => {
   });
 });
 
+const LOCK_TRANSFORM = {
+  type: 'request.headers',
+  op: 'set',
+  target: { key: 'x-origin-lock' },
+  args: '$ORIGIN_LOCK_SECRET',
+  env: ['ORIGIN_LOCK_SECRET'],
+};
+
 describe('the /api proxy target must be the API host (Vercel build check)', () => {
   const withDest = (dest: string) =>
-    JSON.stringify({ routes: [{ src: '/api/(.*)', dest }, { handle: 'filesystem' }] });
+    JSON.stringify({
+      routes: [{ src: '/api/(.*)', dest, transforms: [LOCK_TRANSFORM] }, { handle: 'filesystem' }],
+    });
 
   it('accepts the realtime host + /api/$1', () => {
     expect(() => {
@@ -215,6 +245,37 @@ describe('the /api proxy target must be the API host (Vercel build check)', () =
         assertProxyTarget(withDest(dest), realtime);
       }, dest).toThrow();
     }
+  });
+
+  it('refuses a proxy route that does not set x-origin-lock from ORIGIN_LOCK_SECRET', () => {
+    const API = 'https://scoop-api.onrender.com';
+    const withTransforms = (transforms: unknown) =>
+      JSON.stringify({ routes: [{ src: '/api/(.*)', dest: `${API}/api/$1`, transforms }] });
+    const cases: [string, unknown][] = [
+      ['missing', undefined],
+      [
+        'literal value',
+        [{ ...LOCK_TRANSFORM, args: 'a-literal-secret-'.padEnd(64, 'x'), env: undefined }],
+      ],
+      ['no env list', [{ ...LOCK_TRANSFORM, env: undefined }]],
+      ['other variable', [{ ...LOCK_TRANSFORM, args: '$OTHER', env: ['OTHER'] }]],
+      ['args and env disagree', [{ ...LOCK_TRANSFORM, env: ['OTHER'] }]],
+      ['append, not set', [{ ...LOCK_TRANSFORM, op: 'append' }]],
+      ['response header', [{ ...LOCK_TRANSFORM, type: 'response.headers' }]],
+      ['set twice', [LOCK_TRANSFORM, LOCK_TRANSFORM]],
+      [
+        'braced reference',
+        [{ ...LOCK_TRANSFORM, args: '{ORIGIN_LOCK_SECRET}'.replace('{', '${') }],
+      ],
+    ];
+    for (const [name, transforms] of cases) {
+      expect(() => {
+        assertProxyTarget(withTransforms(transforms), API);
+      }, name).toThrow(/x-origin-lock/);
+    }
+    expect(() => {
+      assertProxyTarget(withTransforms([LOCK_TRANSFORM]), API);
+    }).not.toThrow();
   });
 
   it('has nothing to check without a proxy route (API on its own domain)', () => {

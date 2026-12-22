@@ -320,7 +320,9 @@ redeploy both. Preview deployments keep their own URLs and cannot sign in; that 
 Every API request except exact `GET`/`HEAD` `/health` and `/ready` must carry `x-origin-lock`
 equal to `ORIGIN_LOCK_SECRET` (or the previous secret during a rotation); otherwise 403, before
 CORS and rate limits. Vercel sets the header from its own variable (`transforms`, op `set`).
-Rejections log the method and whether the header was present, never its value. API responses
+Rejections log the method, whether the header was present, why it was refused (`missing`,
+`unresolved-reference` = Vercel sent the literal `$ORIGIN_LOCK_SECRET`, `too-short`, `mismatch`)
+and the supplied length, never its value. API responses
 are `Cache-Control: no-store`.
 
 If the Vercel variable is missing, the transform sends the literal text `$ORIGIN_LOCK_SECRET`,

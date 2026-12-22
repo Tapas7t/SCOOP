@@ -8,7 +8,9 @@
 //   answered by engine.io on the HTTP server and needs a valid access token there.
 // - Two accepted secrets (current and previous) so the secret can be rotated without downtime.
 // - Compared as SHA-256 digests with timingSafeEqual: constant time, whatever the input length.
-// - The header value is never logged.
+// - The header value is never logged. A refusal logs only why (missing, an unresolved "$NAME"
+//   reference, too short, or a different value) and the supplied length, so a misconfigured
+//   proxy can be told apart from a wrong secret without revealing either.
 //
 // Optional hop diagnostic (staging only, ORIGIN_LOCK_HOP_DIAGNOSTIC): for requests that passed
 // the lock, logs how many X-Forwarded-For entries arrived and, when the tester supplied the
@@ -75,8 +77,20 @@ function logHops(req: Request, expectedIpSha256: string | undefined): void {
   });
 }
 
+/** Why a request was refused. Never includes the value itself. */
+export type OriginLockRefusal = 'missing' | 'unresolved-reference' | 'too-short' | 'mismatch';
+
+function refusalReason(supplied: string | undefined): OriginLockRefusal {
+  if (supplied === undefined || supplied.length === 0) return 'missing';
+  if (supplied.startsWith(UNRESOLVED_SECRET_PREFIX)) return 'unresolved-reference';
+  if (supplied.length < MIN_SECRET_LENGTH) return 'too-short';
+  return 'mismatch';
+}
+
 export function originLock(config: OriginLockConfig): RequestHandler {
-  const accepted = config.secrets.filter(isUsableSecret).map(digest);
+  const usable = config.secrets.filter(isUsableSecret);
+  const accepted = usable.map(digest);
+  const acceptedLengths = new Set(usable.map((s) => s.length));
   if (accepted.length === 0) {
     throw new Error(
       `originLock needs a secret of at least ${String(MIN_SECRET_LENGTH)} characters`,
@@ -97,6 +111,9 @@ export function originLock(config: OriginLockConfig): RequestHandler {
         requestId: req.id,
         method: req.method,
         headerPresent: supplied !== undefined,
+        reason: refusalReason(supplied),
+        suppliedLength: supplied?.length ?? 0,
+        lengthMatchesSecret: supplied !== undefined && acceptedLengths.has(supplied.length),
       });
       res.status(403).json(errorBody('FORBIDDEN', 'Forbidden'));
       return;

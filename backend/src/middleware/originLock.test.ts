@@ -9,8 +9,25 @@ import { User } from '../modules/users/user.model.js';
 import { errorOf, inTenant, makeMember, makeTenant } from '../test/fixtures.js';
 import { startMemoryMongo, stopMemoryMongo } from '../test/memoryMongo.js';
 import { ALLOWED_ORIGIN, createTestApp } from '../test/testApp.js';
+import { parseEnv } from '../config/envSchema.js';
 import { logger } from '../utils/logger.js';
 import { originLock } from './originLock.js';
+
+/** A minimal valid production environment (placeholders only), for parsing the lock secret. */
+function productionEnv(): Record<string, string> {
+  return {
+    NODE_ENV: 'production',
+    MONGODB_URI: 'mongodb://localhost:27017/scoop_test',
+    CLIENT_URL: 'https://app.example.test',
+    CORS_ORIGINS: 'https://app.example.test',
+    JWT_ACCESS_SECRET: 'access-'.padEnd(64, 'a'),
+    JWT_REFRESH_SECRET: 'refresh-'.padEnd(64, 'r'),
+    PLATFORM_JWT_SECRET: 'platform-'.padEnd(64, 'p'),
+    ENCRYPTION_KEY: 'e'.repeat(64),
+    EMAIL_FROM: 'noreply@example.test',
+    BREVO_API_KEY: 'brevo-placeholder-key',
+  };
+}
 
 const SECRET = 'current-origin-lock-secret-'.padEnd(48, 'c');
 const PREVIOUS = 'previous-origin-lock-secret-'.padEnd(48, 'p');
@@ -94,6 +111,27 @@ describe('origin lock: direct requests are refused', () => {
     expect((await request(app).delete('/ready')).status).toBe(403);
   });
 
+  it('logs why a request was refused and the supplied length, never the value', async () => {
+    const cases: [string | undefined, string, number, boolean][] = [
+      [undefined, 'missing', 0, false],
+      ['$ORIGIN_LOCK_SECRET', 'unresolved-reference', 19, false],
+      [SECRET.slice(0, 20), 'too-short', 20, false],
+      ['w'.repeat(SECRET.length), 'mismatch', SECRET.length, true],
+      [`${SECRET}x`, 'mismatch', SECRET.length + 1, false],
+    ];
+    for (const [value, reason, suppliedLength, lengthMatchesSecret] of cases) {
+      const warn = vi.spyOn(logger, 'warn');
+      const req = request(app).get('/api/v1/auth/sessions');
+      const res = await (value === undefined ? req : req.set('X-Origin-Lock', value));
+      expect(res.status).toBe(403);
+      const meta = callsOf(warn).at(-1)?.[1];
+      expect(meta).toMatchObject({ reason, suppliedLength, lengthMatchesSecret });
+      if (value) expect(JSON.stringify(warn.mock.calls)).not.toContain(value);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(SECRET);
+      warn.mockRestore();
+    }
+  });
+
   it('never logs the supplied header value', async () => {
     const warn = vi.spyOn(logger, 'warn');
     const guess = 'attacker-guess-'.padEnd(48, 'g');
@@ -169,6 +207,18 @@ describe('origin lock: configuration', () => {
     expect(() => originLock({ secrets: [] })).toThrow();
     expect(() => originLock({ secrets: ['short'] })).toThrow();
     expect(() => originLock({ secrets: ['$ORIGIN_LOCK_SECRET'.padEnd(40, 'x')] })).toThrow();
+  });
+
+  it('a secret pasted with a trailing newline on the API still matches the proxy header', async () => {
+    // HTTP strips surrounding whitespace from header values, so before the schema trimmed the
+    // configured secret, a pasted "secret\n" could never match what the proxy sent.
+    const pasted = 'pasted-on-the-host-secret-'.padEnd(48, 'n');
+    const parsed = parseEnv({ ...productionEnv(), ORIGIN_LOCK_SECRET: `${pasted}\n` });
+    if (!parsed.success) throw new Error('env did not parse');
+    const configured = parsed.env.ORIGIN_LOCK_SECRET ?? '';
+    const locked = createTestApp({ originLock: { secrets: [configured] } }).app;
+    const res = await request(locked).get('/api/v1/auth/sessions').set('X-Origin-Lock', pasted);
+    expect(res.status).toBe(401); // past the lock; no session
   });
 
   it('without a lock configured, the API answers as before (development, tests)', async () => {

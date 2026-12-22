@@ -11,10 +11,17 @@ const httpUrl = z.url({ protocol: /^https?$/, error: 'must be an http(s) URL' })
 
 // A shared secret that a proxy sends in a header. Vercel leaves an unset "$NAME" reference as
 // literal text, so a value starting with "$" is refused rather than accepted as a secret.
+// Surrounding whitespace is removed: HTTP strips it from header values, so a pasted trailing
+// space or newline would otherwise make the configured secret impossible to match. Spaces,
+// quotes or control characters inside are refused (`openssl rand -hex 32` never has them).
 const lockSecret = z
   .string()
+  .trim()
   .min(32, 'must be at least 32 characters')
-  .refine((value) => !value.startsWith('$'), { error: 'must not start with "$"' });
+  .refine((value) => !value.startsWith('$'), { error: 'must not start with "$"' })
+  .refine((value) => /^[!#-~]+$/.test(value) && !value.includes("'"), {
+    error: 'must be printable characters without spaces or quotes',
+  });
 
 const objectIdList = z
   .string()

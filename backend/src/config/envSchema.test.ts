@@ -219,6 +219,23 @@ describe('origin lock settings', () => {
     ).toEqual(['ORIGIN_LOCK_SECRET']);
   });
 
+  it('removes a pasted trailing newline or spaces, which HTTP would strip from the header', () => {
+    const secret = 'pasted-lock-secret-'.padEnd(40, 'z');
+    for (const pasted of [`${secret}\n`, `${secret} `, ` ${secret}\r\n`]) {
+      const parsed = parseEnv({ ...production, ORIGIN_LOCK_SECRET: pasted });
+      expect(parsed.success && parsed.env.ORIGIN_LOCK_SECRET).toBe(secret);
+    }
+  });
+
+  it('refuses spaces, quotes or control characters inside the secret', () => {
+    const base = 'inner-lock-secret-'.padEnd(40, 'q');
+    for (const bad of [`${base} x`, `"${base}"`, `'${base}'`, `${base}\tx`]) {
+      expect(problemNames({ ...production, ORIGIN_LOCK_SECRET: bad })).toEqual([
+        'ORIGIN_LOCK_SECRET',
+      ]);
+    }
+  });
+
   it('accepts a different previous secret for rotation, never the same one', () => {
     const previous = 'previous-lock-secret-'.padEnd(40, 'y');
     expect(parseEnv({ ...production, ORIGIN_LOCK_SECRET_PREVIOUS: previous }).success).toBe(true);
