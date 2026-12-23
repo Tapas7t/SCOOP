@@ -89,14 +89,14 @@ Automated proof lives in the tests named in the Evidence column (`backend/src/..
 | Access token in memory only | Done | `lib/auth/tokenStore.ts`. Only UI preferences (sidebar, back-navigation trail) use storage; no tokens or PII. |
 | Refresh token HttpOnly cookie | Done | Set by the API; never readable by JS. |
 | Single-flight refresh | Done | `lib/api/refreshInterceptor.ts`; `refreshInterceptor.test.ts`. |
-| Failed refresh → clear + login | Done | Same tests; the login page shows "session expired". |
+| Refused refresh → clear + login | Done | Same tests; the login page shows "session expired". No connection, a server error or a 429 is not a refusal: the session is kept and the page offers "Try again" (`sessionRestore.test.tsx`). |
 | OAuth callback clears token from URL | N/A | No OAuth. Invite / reset tokens are read from the URL hash and cleared (`useHashToken.ts`). |
 | No sensitive data in console logs | Done | No `console.log/info/debug` in app code. |
 | No `dangerouslySetInnerHTML` / `innerHTML` / `document.write` | Done | None in the codebase; all user content is rendered as React text. |
 | URLs from user input only `http(s)` | Done | No user-supplied URLs are rendered as links; `tel:`, `mailto:` and WhatsApp links are built from normalised phone / email. |
 | CSP verified | Partly done | The API sends helmet's CSP. The SPA's own CSP must be set by the static host (headers file) at deployment: Deferred (Ops), listed in DEPLOYMENT_NOTES.md. |
 | DOMPurify for rich text | N/A | No rich text or markdown is rendered. |
-| CSRF: JWT in header | Done | Every state-changing call uses the bearer token; the only cookie (refresh) is `SameSite=Strict` and path-limited. |
+| CSRF: JWT in header | Done | Every state-changing call uses the bearer token; the only cookies (tenant refresh, platform session) are `SameSite=Strict`, path-limited and accepted from the app's own origins only. |
 | No state change on GET | Done | All writes are POST / PATCH / DELETE. (CSV and JSON exports are GETs that only read; they are audited.) |
 | `npm audit` clean, `npm ci` in CI | Done | CI. |
 | No hardcoded secrets | Done | Only `VITE_API_BASE_URL` (public). |
@@ -116,7 +116,8 @@ Automated proof lives in the tests named in the Evidence column (`backend/src/..
 | Tenant isolation by plugin + cross-tenant tests on every endpoint | Done (new) | `test/crossTenantEndpoints.test.ts`: every tenant-scoped route (44 cases) is called with another business's admin or agent token. Id routes answer 404/403, list and "my" routes return only the caller's data, and no id, name, email or note of the other business appears in any response. A final check reads all route files and fails if a new route has no case. |
 | Platform login separate (route, secret, collection) | Done | `/platform/auth/login`, `PLATFORM_JWT_SECRET`, `platformAdmins`; `platform.test.ts` "token separation". |
 | Platform owner **TOTP MFA required** | Done (new) | RFC 6238 on `node:crypto` (`utils/totp.ts`, RFC test vectors in `totp.test.ts`). Secret sealed with AES-256-GCM; one step of clock drift; a used code can't be replayed (`mfaLastStep`, claimed atomically); a wrong code counts towards lockout. `npm run platform:create-admin` shows the setup key once; `npm run platform:reset-mfa` issues a new one. Owners without a key get `MFA_SETUP_REQUIRED`. |
-| Platform refresh flow | Deferred | Platform sessions are a 15-minute access token, then sign in again with password + code. Acceptable for one owner doing occasional admin; add a refresh cookie (separate path and secret) if owners need longer sessions. |
+| Platform session survives a page reload | Done | Sign-in also sets the same 15-minute token as an `HttpOnly; Secure; SameSite=Strict` cookie limited to `/api/v1/platform/auth`. Only `POST /platform/auth/session` reads it, checks the owner's record (removed, deactivated, signed out, new authenticator key: 401) and hands the token back; nothing is renewed. `platformSession.test.ts`, `platformSessionRestore.test.tsx`. |
+| Platform refresh flow | Deferred | Platform sessions still end 15 minutes after signing in, then password + code again. Acceptable for one owner doing occasional admin; add a rotating refresh token (own path and secret) if owners need longer sessions. |
 | All platform actions audited | Done | Login, lockout, tenant create / suspend / activate (`recordPlatformAudit`). |
 | Support access only when the tenant grants it (24 h, logged) | N/A in v1 | There is no support-access feature: platform routes cannot read any business's leads at all. Build the grant flow before adding any such access. |
 | Rate limits (api 100/min, auth 10/min, imports 10/h, export 5/h) | Done | `app.ts`, `imports.routes.ts`, `leads.routes.ts` (export). |

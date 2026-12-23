@@ -460,6 +460,7 @@ const NOT_TENANT_SCOPED: Record<string, string> = {
   'POST /auth/verify-email': 'public, token in body (signup.test.ts)',
   'POST /auth/resend-verification': 'public, generic answer (signup.test.ts)',
   'POST /platform/auth/login': 'platform owner, separate secret (platform.test.ts)',
+  'POST /platform/auth/session': 'platform owner only, own cookie (platformSession.test.ts)',
   'POST /platform/auth/logout': 'platform owner only (platformSecurity.test.ts)',
   'GET /platform/tenants': 'platform owner only; tenant tokens are refused (platform.test.ts)',
   'POST /platform/tenants': 'platform owner only (platform.test.ts)',

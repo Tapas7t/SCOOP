@@ -1,7 +1,7 @@
 // Tenant-user session (blueprint §7). Bootstraps with POST /auth/refresh then GET /users/me.
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { toApiError } from '../../lib/api/errors';
+import { isSessionRefused, toApiError } from '../../lib/api/errors';
 import { tenantSessionExpired } from '../../lib/auth/events';
 import { ServerUnavailableError, warmupEnabled } from '../../lib/api/warmup';
 import {
@@ -9,10 +9,12 @@ import {
   maybeSignedIn,
   refreshAtStartup,
   rememberSignedIn,
+  tenantHint,
 } from '../../lib/auth/session';
 import { tenantTokenStore } from '../../lib/auth/tokenStore';
 import * as authApi from './api';
 import { AuthContext, type AuthContextValue, type AuthState } from './authContext';
+import { UNREACHABLE_NOTICE } from './SessionUnavailable';
 
 const SUSPENDED_NOTICE = 'This business account is suspended. Contact support.';
 const EXPIRED_NOTICE = 'Your session has expired. Please log in again.';
@@ -47,11 +49,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error instanceof ServerUnavailableError) return;
         tenantTokenStore.clear();
         const code = toApiError(error).code;
-        if (code !== 'RATE_LIMIT_EXCEEDED') forgetSignedIn();
+        if (!isSessionRefused(error)) {
+          // No usable answer, or still limited after the retries. The session may well be valid
+          // (its cookie and the hint are kept), so offer a retry instead of the login page.
+          setNotice(code === 'RATE_LIMIT_EXCEEDED' ? BUSY_NOTICE : UNREACHABLE_NOTICE);
+          setState({ status: 'unavailable', user: null });
+          return;
+        }
         if (code === 'TENANT_SUSPENDED') setNotice(SUSPENDED_NOTICE);
-        // Still limited after the retries: the session may well be valid (its cookie is
-        // kept), so say why instead of implying it expired.
-        if (code === 'RATE_LIMIT_EXCEEDED') setNotice(BUSY_NOTICE);
+        else if (tenantHint.certain()) setNotice(EXPIRED_NOTICE);
+        forgetSignedIn();
         setState({ status: 'anonymous', user: null });
       }
     })();

@@ -1,14 +1,26 @@
 // /api/v1/platform: platform owner only. Separate login, secret and guard from tenant users;
 // tenant access tokens are rejected here (and platform tokens on tenant routes).
-import { Router } from 'express';
+import { type CookieOptions, type Response, Router } from 'express';
 import {
+  checkPlatformToken,
   getPlatformAdmin,
   getPlatformAdminId,
   requestMeta,
   requirePlatformAuth,
 } from '../../middleware/auth.js';
-import { platformInviteLimiter } from '../../middleware/security.js';
+import {
+  allowedOriginOnly,
+  platformInviteLimiter,
+  type SessionLimits,
+  sessionTrafficIpLimiter,
+} from '../../middleware/security.js';
 import { validate } from '../../middleware/validate.js';
+import { AppError } from '../../utils/AppError.js';
+import {
+  type AuthConfig,
+  PLATFORM_COOKIE_NAME,
+  PLATFORM_COOKIE_PATH,
+} from '../auth/auth.config.js';
 import {
   type ApproveTenantBody,
   approveTenantBody,
@@ -33,16 +45,34 @@ import type { PlatformService } from './platform.service.js';
 
 export function createPlatformRouter(deps: {
   platform: PlatformService;
-  platformTokenSecret: string;
+  config: Pick<AuthConfig, 'platformTokenSecret' | 'secureCookies'>;
+  /** The SPA origins: the only browser origins session restore accepts. */
+  corsOrigins: readonly string[];
+  sessionLimits?: SessionLimits | undefined;
   /** Invite resends per hour, per platform owner (default 20). */
   inviteResendsPerHour?: number | undefined;
 }): Router {
-  const { platform } = deps;
+  const { platform, config } = deps;
   const router = Router();
+
+  const cookieOptions: CookieOptions = {
+    httpOnly: true,
+    secure: config.secureCookies,
+    sameSite: 'strict',
+    path: PLATFORM_COOKIE_PATH,
+  };
+  const clearSessionCookie = (res: Response) => {
+    res.clearCookie(PLATFORM_COOKIE_NAME, cookieOptions);
+  };
 
   router.post('/auth/login', validate({ body: platformLoginBody }), async (req, res) => {
     const { email, password, code } = req.body as PlatformLoginBody;
     const result = await platform.login(email, password, code, requestMeta(req));
+    // The same token, for the same time: a reload finds the session, but it never lasts longer.
+    res.cookie(PLATFORM_COOKIE_NAME, result.accessToken, {
+      ...cookieOptions,
+      maxAge: result.expiresIn * 1000,
+    });
     res.status(200).json({
       success: true,
       data: {
@@ -54,11 +84,45 @@ export function createPlatformRouter(deps: {
     });
   });
 
-  router.use(requirePlatformAuth(deps.platformTokenSecret));
+  // A page reload: hands the token of the sign-in in this browser back to the page. No new token
+  // is made, so the session still ends when it would have, and the owner's record is checked as
+  // on every platform request (deactivated, removed or signed out since: refused).
+  router.post(
+    '/auth/session',
+    sessionTrafficIpLimiter(deps.sessionLimits),
+    allowedOriginOnly(deps.corsOrigins),
+    async (req, res) => {
+      const token: unknown = (req.cookies as Record<string, unknown> | undefined)?.[
+        PLATFORM_COOKIE_NAME
+      ];
+      try {
+        if (typeof token !== 'string' || token === '') {
+          throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
+        }
+        const session = await checkPlatformToken(token, config.platformTokenSecret, req.id);
+        res.status(200).json({
+          success: true,
+          data: {
+            accessToken: token,
+            tokenType: 'Bearer',
+            expiresIn: Math.max(0, Math.floor((session.expiresAt.getTime() - Date.now()) / 1000)),
+            admin: session.admin,
+          },
+        });
+      } catch (error) {
+        // Only when the session is really over; after a database problem it can be tried again.
+        if (error instanceof AppError && error.statusCode === 401) clearSessionCookie(res);
+        throw error;
+      }
+    },
+  );
+
+  router.use(requirePlatformAuth(config.platformTokenSecret));
 
   router.post('/auth/logout', async (req, res) => {
     const { id, tokenVersion } = getPlatformAdmin(req);
     await platform.logout(id, tokenVersion, requestMeta(req).ip);
+    clearSessionCookie(res);
     res.status(200).json({ success: true, data: { loggedOut: true } });
   });
 

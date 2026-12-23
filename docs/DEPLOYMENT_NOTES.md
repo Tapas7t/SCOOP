@@ -325,8 +325,13 @@ The one app origin, `https://<app>.vercel.app`, is used everywhere an origin is 
 | --- | --- | --- |
 | `CLIENT_URL` (Render) | `https://<app>.vercel.app` | Links in emails: invites, password resets, signup verification, follow-up reminders and the digest. |
 | `CORS_ORIGINS` (Render) | `https://<app>.vercel.app`, exactly: no wildcard, no preview URLs | API CORS; the Origin check on refresh and logout (the browser sends the app origin, and Vercel must pass it through unchanged: section 9.8); Socket.io CORS (the browser connects to Render from the app origin); the cold-start `GET /ready` check. |
-| `VITE_API_BASE_URL` (Vercel build) | `https://<app>.vercel.app` | REST calls, through the `/api` proxy. |
+| `VITE_API_BASE_URL` (Vercel build) | `https://<app>.vercel.app` | The build checks and the CSP. REST calls themselves go to the address the page was opened at, through the `/api` proxy there. |
 | `VITE_REALTIME_URL` (Vercel build) | `https://<service>.onrender.com` | Socket.io and the cold-start check; must match the `/api/(.*)` route's `dest`. |
+
+If the project has a second production address, each one must be in `CORS_ORIGINS`: the login
+cookies belong to the address the app was opened at, and refresh refuses other origins. (Until
+December 2026 the app always called `VITE_API_BASE_URL`, so at a second address the calls were
+cross-site, the browser dropped the cookies, and reloading the page signed the user out.)
 
 If the production origin changes (a custom domain later), change all four together and
 redeploy both. Preview deployments keep their own URLs and cannot sign in; that is expected.

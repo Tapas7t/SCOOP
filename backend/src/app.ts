@@ -121,8 +121,8 @@ export function createApp(config: AppConfig): Express {
     }),
   );
   app.use('/api/v1/auth', authRateLimiter(limits.authPerMinute, { exemptSessionTraffic: true }));
-  // Exempt here means logout only (platform has no other such route): failed sign-ins from the
-  // same address must not stop an owner from signing out.
+  // Exempt here means logout and session restore: failed sign-ins from the same address must not
+  // stop an owner from signing out, and reloading a page must not use up sign-in attempts.
   app.use(
     '/api/v1/platform/auth',
     authRateLimiter(limits.authPerMinute, { exemptSessionTraffic: true }),

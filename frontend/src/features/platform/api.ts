@@ -27,6 +27,15 @@ export async function platformLogin(
   return res.data.data;
 }
 
+/** After a page reload: the session of the sign-in made in this browser, if it still holds. */
+export async function restorePlatformSession(): Promise<TokenResponse & { admin: PlatformAdmin }> {
+  const res =
+    await platformClient.post<ApiSuccess<TokenResponse & { admin: PlatformAdmin }>>(
+      '/platform/auth/session',
+    );
+  return res.data.data;
+}
+
 /** Ends this owner's tokens on the server. Takes the token: the store is cleared by then. */
 export async function platformLogout(token: string): Promise<void> {
   await platformClient.post('/platform/auth/logout', undefined, {

@@ -3,6 +3,7 @@ import { type CookieOptions, type Request, type Response, Router } from 'express
 import { getAuth, requestMeta, requireAuth } from '../../middleware/auth.js';
 import { tenantContext } from '../../middleware/tenantContext.js';
 import { validate } from '../../middleware/validate.js';
+import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../utils/logger.js';
 import { type AuthConfig, REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH } from './auth.config.js';
 import {
@@ -128,7 +129,9 @@ export function createAuthRouter(deps: {
         data: { accessToken: result.accessToken, tokenType: 'Bearer', expiresIn: result.expiresIn },
       });
     } catch (error) {
-      clearRefreshCookie(res);
+      // Only a refusal ends the session. After a database problem the cookie is still good, and
+      // deleting it would sign the user out for nothing.
+      if (error instanceof AppError && error.statusCode < 500) clearRefreshCookie(res);
       throw error;
     }
   });

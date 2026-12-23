@@ -1,5 +1,6 @@
 // Axios client for the platform owner. Separate token store, no refresh: a 401 for the current
-// token ends the platform session and sends the owner back to /platform/login.
+// token ends the platform session and sends the owner back to /platform/login. The session cookie
+// is HttpOnly and limited to /platform/auth: it only lets a page reload pick the session up again.
 import axios, { isAxiosError } from 'axios';
 import { env } from '../env';
 import { platformSessionExpired } from '../auth/events';
@@ -10,6 +11,7 @@ export const PLATFORM_LOGIN_PATH = '/platform/auth/login';
 
 export const platformClient = axios.create({
   baseURL: `${env.apiBaseUrl}/api/v1`,
+  withCredentials: true, // send / receive the platform session cookie
   timeout: 10_000,
 });
 installWarmupGate(platformClient);

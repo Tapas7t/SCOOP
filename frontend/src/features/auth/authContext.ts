@@ -4,6 +4,8 @@ import type { CurrentUser } from './types';
 export type AuthState =
   | { status: 'loading'; user: null }
   | { status: 'anonymous'; user: null }
+  /** The session couldn't be checked (no connection, a server error): it may still be valid. */
+  | { status: 'unavailable'; user: null }
   | { status: 'authenticated'; user: CurrentUser };
 
 export interface AuthContextValue {

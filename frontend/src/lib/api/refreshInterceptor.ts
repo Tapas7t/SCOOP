@@ -5,8 +5,7 @@
 // requests that expire together trigger exactly one POST /auth/refresh.
 import { type AxiosInstance, type InternalAxiosRequestConfig, isAxiosError } from 'axios';
 import type { TokenStore } from '../auth/tokenStore';
-import { apiErrorCode, rateLimitDelayMs } from './errors';
-import { ServerUnavailableError } from './warmup';
+import { apiErrorCode, isSessionRefused } from './errors';
 
 interface RetryableConfig extends InternalAxiosRequestConfig {
   _retried?: boolean;
@@ -17,9 +16,10 @@ export interface RefreshInterceptorOptions {
   /** Gets a new access token (and stores it). Rejects when the session can't be refreshed. */
   refresh: () => Promise<string>;
   /**
-   * Called when the session is over: refreshing failed, or the API refused the token as
-   * invalid (TOKEN_INVALID). The user must log in again. Not called when the refresh was only
-   * rate limited (429): the session is still valid, so that request fails with the 429.
+   * Called when the session is over: the API refused the refresh, or the token as invalid
+   * (TOKEN_INVALID). The user must log in again. Not called when the refresh got no usable answer
+   * (no connection, a server error, rate limited): the session may be valid, so only that request
+   * fails, with that error.
    */
   onRefreshFailed: () => void;
 }
@@ -64,11 +64,9 @@ export function installRefreshInterceptor(
     try {
       token = await options.refresh();
     } catch (refreshError) {
-      // Too many refreshes right now: the session is fine, so stay signed in and let this
-      // request fail with the 429 (the next one tries again).
-      if (rateLimitDelayMs(refreshError) !== null) throw refreshError;
-      // The API didn't wake up: no refresh was sent, so the session isn't over either.
-      if (refreshError instanceof ServerUnavailableError) throw refreshError;
+      // Not refused, just no usable answer: stay signed in and let this request fail (the next
+      // one tries again).
+      if (!isSessionRefused(refreshError)) throw refreshError;
       options.tokenStore.clear();
       options.onRefreshFailed();
       throw error;

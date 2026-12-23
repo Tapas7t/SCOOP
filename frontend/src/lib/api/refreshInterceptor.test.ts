@@ -1,6 +1,6 @@
 import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
-import { fakeAdapter } from '../../test/axiosMock';
+import { apiError, fakeAdapter } from '../../test/axiosMock';
 import { createTokenStore } from '../auth/tokenStore';
 import { installRefreshInterceptor } from './refreshInterceptor';
 
@@ -163,19 +163,38 @@ describe('refresh-on-401 interceptor', () => {
     }
   });
 
-  it('when the refresh fails: clears the token, reports it and rejects', async () => {
+  it('when the refresh is refused: clears the token, reports it and rejects', async () => {
     const store = createTokenStore();
     store.set('old-token');
     const onRefreshFailed = vi.fn();
     const instance = axios.create({ adapter: fakeAdapter(() => EXPIRED) });
     installRefreshInterceptor(instance, {
       tokenStore: store,
-      refresh: () => Promise.reject(new Error('REFRESH_TOKEN_INVALID')),
+      refresh: () => Promise.reject(apiError(401, 'REFRESH_TOKEN_INVALID')),
       onRefreshFailed,
     });
     await expect(instance.get('/users/me')).rejects.toMatchObject({ response: { status: 401 } });
     expect(store.get()).toBeNull();
     expect(onRefreshFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['no connection', new AxiosError('Network Error', AxiosError.ERR_NETWORK)],
+    ['a server error', apiError(500, 'INTERNAL_ERROR')],
+    ['a proxy error', apiError(502, 'BAD_GATEWAY')],
+  ])('when the refresh got no usable answer (%s): keeps the session', async (_name, failure) => {
+    const store = createTokenStore();
+    store.set('old-token');
+    const onRefreshFailed = vi.fn();
+    const instance = axios.create({ adapter: fakeAdapter(() => EXPIRED) });
+    installRefreshInterceptor(instance, {
+      tokenStore: store,
+      refresh: () => Promise.reject(failure),
+      onRefreshFailed,
+    });
+    await expect(instance.get('/users/me')).rejects.toBe(failure);
+    expect(onRefreshFailed).not.toHaveBeenCalled();
+    expect(store.get()).toBe('old-token');
   });
 
   it('when the refresh is only rate limited (429): keeps the session and rejects with the 429', async () => {

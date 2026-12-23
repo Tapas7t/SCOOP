@@ -31,30 +31,28 @@ export function requireAuth(accessTokenSecret: string): RequestHandler {
 }
 
 /**
- * Verifies a PLATFORM access token. Tenant tokens fail here (different secret and audience).
+ * Checks a PLATFORM access token. Tenant tokens fail here (different secret and audience).
  * The token only says who signed in; the database says whether they may still act. An owner who
  * was removed or deactivated, or whose tokens were revoked since, is refused at once.
  */
+export async function checkPlatformToken(token: string, secret: string, requestId?: string) {
+  const claims = verifyPlatformAccessToken(token, secret);
+  const admin = await PlatformAdmin.findById(claims.adminId);
+  if (admin?.status === 'active' && admin.tokenVersion === claims.tokenVersion) {
+    return { ...claims, admin };
+  }
+  logger.warn('Platform access refused', {
+    requestId,
+    adminId: claims.adminId,
+    reason: admin === null ? 'removed' : admin.status !== 'active' ? 'deactivated' : 'revoked',
+  });
+  throw new AppError(401, 'TOKEN_INVALID', 'Access token is invalid');
+}
+
+/** Every platform route except sign-in and session restore: the token from the bearer header. */
 export function requirePlatformAuth(platformTokenSecret: string): RequestHandler {
   return async (req, _res, next) => {
-    const claims = verifyPlatformAccessToken(bearerToken(req), platformTokenSecret);
-    const admin = await PlatformAdmin.findById(claims.adminId).select('status tokenVersion');
-    const refusal =
-      admin === null
-        ? 'removed'
-        : admin.status !== 'active'
-          ? 'deactivated'
-          : admin.tokenVersion !== claims.tokenVersion
-            ? 'revoked'
-            : null;
-    if (refusal !== null) {
-      logger.warn('Platform access refused', {
-        requestId: req.id,
-        adminId: claims.adminId,
-        reason: refusal,
-      });
-      throw new AppError(401, 'TOKEN_INVALID', 'Access token is invalid');
-    }
+    const claims = await checkPlatformToken(bearerToken(req), platformTokenSecret, req.id);
     req.platformAdmin = { id: claims.adminId, tokenVersion: claims.tokenVersion };
     next();
   };

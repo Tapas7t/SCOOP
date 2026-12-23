@@ -650,6 +650,20 @@
           ]
         },
         {
+          "name": "Platform session (after a page reload)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/auth/session",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "auth", "session"]
+            },
+            "description": "Hands back the token of the sign-in made in this client, from its HttpOnly scoop_pt cookie. Nothing is renewed: it ends 15 minutes after signing in. 401 once the session is over (expired, signed out, owner removed or deactivated).",
+            "auth": { "type": "noauth" }
+          }
+        },
+        {
           "name": "Platform logout",
           "request": {
             "method": "POST",

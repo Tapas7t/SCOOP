@@ -339,6 +339,7 @@ All routes live under `/api/v1`, use the blueprint's response shapes (`{ success
 | notifications | `GET /notifications`, `POST /notifications/read` | Any | In-app notifications. |
 | settings | `GET /settings`, `PATCH /settings` | Admin | Business settings, lists and rules. |
 | audit | `GET /audit` | Admin | Audit log. |
+| platform | `POST /platform/auth/session` | Cookie | After a page reload: the session of the sign-in in this browser, until it ends (15 minutes). |
 | platform | `POST /platform/auth/login`, `GET/POST /platform/tenants`, `PATCH /platform/tenants/:id` | Platform owner | Separate router and secret; create, suspend, view usage. |
 
 Socket.io events (server → client): `lead:assigned`, `lead:updated`, `followup:due`, `notification:new`, `import:progress`.

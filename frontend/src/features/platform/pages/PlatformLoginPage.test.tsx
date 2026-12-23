@@ -10,7 +10,13 @@ import { PlatformLoginPage } from './PlatformLoginPage';
 const TEST_PASSWORD = 'test-only-Passw0rd!';
 
 function renderPage(login: PlatformAuthValue['login'] = vi.fn(() => Promise.resolve())) {
-  const value: PlatformAuthValue = { admin: null, notice: null, login, logout: vi.fn() };
+  const value: PlatformAuthValue = {
+    status: 'signedOut',
+    admin: null,
+    notice: null,
+    login,
+    logout: vi.fn(),
+  };
   render(
     <MemoryRouter>
       <PlatformAuthContext.Provider value={value}>

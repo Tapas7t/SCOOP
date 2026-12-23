@@ -100,7 +100,9 @@ export function createV1Router(deps: V1Deps): Router {
     '/platform',
     createPlatformRouter({
       platform: deps.platform,
-      platformTokenSecret: deps.config.platformTokenSecret,
+      config: deps.config,
+      corsOrigins: deps.corsOrigins,
+      sessionLimits: deps.sessionLimits,
       inviteResendsPerHour: deps.inviteResendsPerHour,
     }),
   );

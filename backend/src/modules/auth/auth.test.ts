@@ -395,6 +395,19 @@ describe('refresh and logout', () => {
     expect((await refresh(current)).status).toBe(401);
   });
 
+  it('a database failure during refresh keeps the cookie, so the session survives it', async () => {
+    await makeUser(tenantA, 'dbdown@a.example');
+    const { cookie } = await loginOk('dbdown@a.example');
+    const spy = vi.spyOn(Session, 'findOneAndUpdate').mockImplementationOnce((() => {
+      throw new Error('database down');
+    }) as never);
+    const res = await refresh(cookie);
+    spy.mockRestore();
+    expect(res.status).toBe(500);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect((await refresh(cookie)).status).toBe(200);
+  });
+
   it('refresh without a cookie or with garbage is REFRESH_TOKEN_INVALID', async () => {
     expect(errorCode(await refresh())).toBe('REFRESH_TOKEN_INVALID');
     expect(errorCode(await refresh('scoop_rt=garbage'))).toBe('REFRESH_TOKEN_INVALID');

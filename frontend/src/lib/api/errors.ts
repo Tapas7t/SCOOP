@@ -47,6 +47,17 @@ export function toApiError(error: unknown): ApiError {
   return { status: null, code: 'UNKNOWN', message: 'Something went wrong' };
 }
 
+/**
+ * Whether the API itself refused the session: a 401 of its own, or a suspended business. Anything
+ * else (a lost connection, a server error, too many requests, a 403 or 404 from the proxy or the
+ * origin lock) says nothing about the session: it may still be valid, so nobody is signed out.
+ */
+export function isSessionRefused(error: unknown): boolean {
+  if (!isAxiosError(error)) return false;
+  const code = apiErrorCode(error.response?.data);
+  return (error.response?.status === 401 && code !== undefined) || code === 'TENANT_SUSPENDED';
+}
+
 /** Used when a 429 carries no usable Retry-After. */
 const DEFAULT_RATE_LIMIT_WAIT_MS = 5_000;
 

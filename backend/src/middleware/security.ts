@@ -111,12 +111,14 @@ export function apiRateLimiter(accessTokenSecret: string, limits: ApiLimits = {}
 }
 
 /**
- * Paths under /api/v1/auth that are NOT credential checks, so not under the strict per-IP
- * limit: session upkeep (refresh, logout) and signed-in routes, which have limits of their own
- * in auth.routes.ts. Exact matches only: any other spelling falls back to the strict limit.
+ * Paths under /api/v1/auth and /api/v1/platform/auth that are NOT credential checks, so not
+ * under the strict per-IP limit: session upkeep (refresh, the platform's session restore,
+ * logout) and signed-in routes, which have limits of their own in the routers. Exact matches
+ * only: any other spelling falls back to the strict limit.
  */
 const SESSION_TRAFFIC = new Set([
   'POST /refresh',
+  'POST /session',
   'POST /logout',
   'GET /sessions',
   'POST /change-password',
@@ -134,7 +136,7 @@ function isSessionTraffic(req: Request): boolean {
  * Credential checks (PRD §8: 10 requests per minute per IP): login, password reset, invite
  * and email links, signup. Every request counts, successful ones too: forgot-password always
  * answers 200, so skipping successes would leave it unlimited. With `exemptSessionTraffic`
- * (the tenant /auth mount), refresh, logout and signed-in routes are left to their own limits.
+ * refresh, session restore, logout and signed-in routes are left to their own limits.
  */
 export function authRateLimiter(limit = 10, options: { exemptSessionTraffic?: boolean } = {}) {
   return limiter({
@@ -188,7 +190,7 @@ export function refreshRateLimiter(limits: SessionLimits = {}) {
   });
 }
 
-/** Ceiling on session upkeep (refresh, logout) from one IP. */
+/** Ceiling on session upkeep (refresh, session restore, logout) from one IP. */
 export function sessionTrafficIpLimiter(limits: SessionLimits = {}) {
   return limiter({
     windowMs: 60_000,

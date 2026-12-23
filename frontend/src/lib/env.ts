@@ -13,6 +13,14 @@ const envSchema = z.object({
   VITE_REALTIME_URL: httpUrl.optional(),
 });
 
+/** Exported for tests. */
+export function apiBaseUrlFor(
+  config: { VITE_API_BASE_URL: string; VITE_REALTIME_URL?: string | undefined },
+  pageOrigin: string,
+): string {
+  return config.VITE_REALTIME_URL === undefined ? config.VITE_API_BASE_URL : pageOrigin;
+}
+
 const parsed = envSchema.safeParse(import.meta.env);
 if (!parsed.success) {
   const names = parsed.error.issues.map((issue) => issue.path.join('.')).join(', ');
@@ -22,8 +30,13 @@ if (!parsed.success) {
 const realtimeUrl = parsed.data.VITE_REALTIME_URL;
 
 export const env = {
-  /** e.g. http://localhost:5000 (no trailing slash) */
-  apiBaseUrl: parsed.data.VITE_API_BASE_URL,
+  /**
+   * e.g. http://localhost:5000 (no trailing slash). In the zero-cost deployment: the address the
+   * app was opened at, not the one it was built with. The site answers on several addresses, each
+   * passing /api on to the API. Calling another one is a cross-site request, for which the browser
+   * drops the SameSite=Strict session cookies: signing in worked, and a reload signed out again.
+   */
+  apiBaseUrl: apiBaseUrlFor(parsed.data, window.location.origin),
   /** Socket.IO's origin: the API host itself (no trailing slash). */
   realtimeUrl: realtimeUrl ?? parsed.data.VITE_API_BASE_URL,
   /** The API host's readiness check, for the cold-start gate; null = no gate. */

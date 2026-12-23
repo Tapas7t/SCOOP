@@ -17,32 +17,43 @@ let inFlight: Promise<string> | null = null;
  * the server still decides. The split deployment uses it so a visitor who never signed in
  * isn't kept waiting for a sleeping API on the landing page (C7). Never holds a secret.
  */
-const SIGNED_IN_HINT_KEY = 'scoop:may-be-signed-in';
-
-export function rememberSignedIn(): void {
-  try {
-    localStorage.setItem(SIGNED_IN_HINT_KEY, '1');
-  } catch {
-    // Storage unavailable (private mode, disabled): the hint is optional.
-  }
+function createSignedInHint(key: string) {
+  const read = (whenUnavailable: boolean) => {
+    try {
+      return localStorage.getItem(key) === '1';
+    } catch {
+      return whenUnavailable;
+    }
+  };
+  return {
+    remember: (): void => {
+      try {
+        localStorage.setItem(key, '1');
+      } catch {
+        // Storage unavailable (private mode, disabled): the hint is optional.
+      }
+    },
+    forget: (): void => {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // As above.
+      }
+    },
+    /** False only when this browser has certainly never signed in (or signed out since). */
+    maybe: () => read(true),
+    /** True only when this browser certainly signed in and not out: its session has expired. */
+    certain: () => read(false),
+  };
 }
 
-export function forgetSignedIn(): void {
-  try {
-    localStorage.removeItem(SIGNED_IN_HINT_KEY);
-  } catch {
-    // As above.
-  }
-}
+export const tenantHint = createSignedInHint('scoop:may-be-signed-in');
+/** The platform owner's: signing out drops it, so a reload never signs back in by itself. */
+export const platformHint = createSignedInHint('scoop:platform-may-be-signed-in');
 
-/** False only when this browser has certainly never signed in (or signed out since). */
-export function maybeSignedIn(): boolean {
-  try {
-    return localStorage.getItem(SIGNED_IN_HINT_KEY) === '1';
-  } catch {
-    return true;
-  }
-}
+export const rememberSignedIn = tenantHint.remember;
+export const forgetSignedIn = tenantHint.forget;
+export const maybeSignedIn = tenantHint.maybe;
 
 /**
  * Runs fn while holding the cross-tab refresh lock. The server rotates the refresh token (one
