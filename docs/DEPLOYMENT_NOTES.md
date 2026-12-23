@@ -21,8 +21,9 @@ Security items that can only be checked at deployment are marked "Ops" in
 - Health checks: liveness `GET /health`, readiness `GET /ready` (checks the database). Both are
   outside the rate limits.
 - The process exits when MongoDB is unreachable at start; let the host restart it.
-- `trust proxy` is set to one hop in production (Render / Railway style). Change it if there are
-  more proxies in front, or rate limits will key on the proxy's IP.
+- `trust proxy` defaults to one hop in production. Vercel in front of Render needs
+  `TRUST_PROXY=4` (measured, section 9.4); with a wrong count, rate limits and audit entries use a
+  proxy's IP.
 
 ## 2. Scaling to several API servers: Socket.io Redis adapter
 
@@ -229,6 +230,10 @@ Expect:
   - `npm run db:backfill-closed-at`: sets `closedAt` on old Won / Lost leads (safe to re-run).
   - `npm run platform:reset-mfa -- --email <owner>`: gives each existing platform owner an
     authenticator key; owners without one can no longer sign in (`MFA_SETUP_REQUIRED`).
+    It also signs that owner out everywhere.
+  - `npm run platform:set-status -- --email <owner> --status deactivated` (or `active`): a
+    deactivated owner loses access with their next request and can't sign in. The last active
+    owner can't be deactivated.
 
 ## 7. Monitoring
 
@@ -343,6 +348,12 @@ production API.
 
 Do not change `TRUST_PROXY` without this measurement.
 
+**Measured on 2026-12-23: `TRUST_PROXY=4`** for browser → Vercel → Render. All 25 requests (two
+batches five minutes apart, and five with a forged `X-Forwarded-For`) had
+`forwardedForEntries: 4` and `clientHopFromRight: 4`. This relies on Vercel overwriting a
+client-sent `X-Forwarded-For` and on the origin lock refusing requests that skip Vercel. Measure
+again if the route changes (a custom API domain, another CDN or host).
+
 1. Compute the SHA-256 of your own public IP (lower-case hex) on your machine. Set it as
    `ORIGIN_LOCK_TESTER_IP_SHA256` and `ORIGIN_LOCK_HOP_DIAGNOSTIC=true` on the staging API.
 2. Send at least 10 requests through the Vercel URL, across several minutes and two networks if
@@ -416,6 +427,6 @@ wakes, the scheduler runs each job once (in-app reminders, reminder emails, SLA 
 | `/api` responses not cached by Vercel (two users, `x-vercel-cache` absent or MISS) | not run |
 | Security headers present on app pages and assets | not run |
 | `routes` accepted by Vercel alongside the other settings | not run |
-| Proxy hops stable (section 9.4) | not run |
+| Proxy hops stable (section 9.4) | passed 2026-12-23: 4 in 25 of 25 requests |
 | Cold start: notice shown, single refresh after `/ready`, no forced sign-out | not run |
 | Brevo: verification, invite and reset arrive in a real inbox | not run |

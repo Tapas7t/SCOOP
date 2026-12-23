@@ -1,5 +1,5 @@
-// Axios client for the platform owner. Separate token store, no refresh: any 401 (other than a
-// failed login) ends the platform session and sends the owner back to /platform/login.
+// Axios client for the platform owner. Separate token store, no refresh: a 401 for the current
+// token ends the platform session and sends the owner back to /platform/login.
 import axios, { isAxiosError } from 'axios';
 import { env } from '../env';
 import { platformSessionExpired } from '../auth/events';
@@ -16,15 +16,23 @@ installWarmupGate(platformClient);
 
 platformClient.interceptors.request.use((config) => {
   const token = platformTokenStore.get();
-  if (token !== null) config.headers.set('Authorization', `Bearer ${token}`);
+  // Not when the caller chose a token (logout sends the one it is ending).
+  if (token !== null && !config.headers.has('Authorization')) {
+    config.headers.set('Authorization', `Bearer ${token}`);
+  }
   return config;
 });
 
 platformClient.interceptors.response.use(undefined, (error: unknown) => {
+  // Only the session the request was made in: a late answer to a request from before a logout
+  // must not end the sign-in made since. (A failed login carries no token.)
+  const token = platformTokenStore.get();
   if (
     isAxiosError(error) &&
     error.response?.status === 401 &&
-    error.config?.url !== PLATFORM_LOGIN_PATH
+    error.config?.url !== PLATFORM_LOGIN_PATH &&
+    token !== null &&
+    error.config?.headers.get('Authorization') === `Bearer ${token}`
   ) {
     platformTokenStore.clear();
     platformSessionExpired.emit();

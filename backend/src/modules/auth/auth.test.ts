@@ -255,7 +255,7 @@ describe('access tokens', () => {
 
   it('a platform token is rejected on tenant routes', async () => {
     const platformToken = signPlatformAccessToken(
-      tenantA.toString(),
+      { adminId: tenantA.toString(), tokenVersion: 0 },
       TEST_AUTH_CONFIG.platformTokenSecret,
       60,
     );

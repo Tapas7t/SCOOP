@@ -27,6 +27,23 @@ export async function recordPlatformAudit(entry: PlatformAuditEntry): Promise<vo
   );
 }
 
+/** Writes an entry for something done on the server itself, e.g. by a maintenance script. */
+export async function recordSystemAudit(entry: {
+  action: string;
+  target: { type: string; id: Types.ObjectId | string };
+  meta?: Record<string, unknown>;
+}): Promise<void> {
+  await withoutTenantScope(`system audit: ${entry.action}`, () =>
+    AuditLog.create({
+      tenantId: null,
+      actorType: 'system',
+      action: entry.action,
+      target: entry.target,
+      meta: entry.meta ?? {},
+    }),
+  );
+}
+
 export interface UserAuditEntry {
   /** The tenant user who did it (an admin, for team changes). */
   actorId: string;

@@ -650,6 +650,23 @@
           ]
         },
         {
+          "name": "Platform logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "auth", "logout"]
+            },
+            "description": "Ends every access token this owner holds, on all their devices. Afterwards those tokens answer 401 TOKEN_INVALID, as do the tokens of an owner who was removed or deactivated.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{platformToken}}", "type": "string" }]
+            }
+          }
+        },
+        {
           "name": "List tenants",
           "request": {
             "method": "GET",

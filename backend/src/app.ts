@@ -121,7 +121,12 @@ export function createApp(config: AppConfig): Express {
     }),
   );
   app.use('/api/v1/auth', authRateLimiter(limits.authPerMinute, { exemptSessionTraffic: true }));
-  app.use('/api/v1/platform/auth', authRateLimiter(limits.authPerMinute));
+  // Exempt here means logout only (platform has no other such route): failed sign-ins from the
+  // same address must not stop an owner from signing out.
+  app.use(
+    '/api/v1/platform/auth',
+    authRateLimiter(limits.authPerMinute, { exemptSessionTraffic: true }),
+  );
 
   // 7. Versioned API. Per route: requireAuth → tenantContext → roleGuard → validate → controller
   const auth = createAuthService({ config: config.auth, mailer: config.mailer });

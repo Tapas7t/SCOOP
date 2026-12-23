@@ -40,6 +40,23 @@ describe('platformClient', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it('a late 401 for an earlier token leaves the current session alone', async () => {
+    platformTokenStore.set('old-token');
+    const listener = vi.fn();
+    const unsubscribe = platformSessionExpired.subscribe(listener);
+    await expect(
+      platformClient.get('/platform/tenants', {
+        adapter: fakeAdapter(() => {
+          platformTokenStore.set('new-token'); // signed in again meanwhile
+          return UNAUTHORIZED;
+        }),
+      }),
+    ).rejects.toMatchObject({ response: { status: 401 } });
+    unsubscribe();
+    expect(platformTokenStore.get()).toBe('new-token');
+    expect(listener).not.toHaveBeenCalled();
+  });
+
   it('a failed login is a form error, not an expired session', async () => {
     const listener = vi.fn();
     const unsubscribe = platformSessionExpired.subscribe(listener);

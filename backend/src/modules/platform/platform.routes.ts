@@ -1,7 +1,12 @@
 // /api/v1/platform: platform owner only. Separate login, secret and guard from tenant users;
 // tenant access tokens are rejected here (and platform tokens on tenant routes).
 import { Router } from 'express';
-import { getPlatformAdminId, requestMeta, requirePlatformAuth } from '../../middleware/auth.js';
+import {
+  getPlatformAdmin,
+  getPlatformAdminId,
+  requestMeta,
+  requirePlatformAuth,
+} from '../../middleware/auth.js';
 import { platformInviteLimiter } from '../../middleware/security.js';
 import { validate } from '../../middleware/validate.js';
 import {
@@ -50,6 +55,12 @@ export function createPlatformRouter(deps: {
   });
 
   router.use(requirePlatformAuth(deps.platformTokenSecret));
+
+  router.post('/auth/logout', async (req, res) => {
+    const { id, tokenVersion } = getPlatformAdmin(req);
+    await platform.logout(id, tokenVersion, requestMeta(req).ip);
+    res.status(200).json({ success: true, data: { loggedOut: true } });
+  });
 
   router.get('/tenants', validate({ query: listTenantsQuery }), async (req, res) => {
     const result = await platform.listTenants(req.query as unknown as ListTenantsQuery);

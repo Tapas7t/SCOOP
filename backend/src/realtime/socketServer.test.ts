@@ -13,6 +13,7 @@ import { User } from '../modules/users/user.model.js';
 import {
   inTenant,
   makeMember,
+  makePlatformOwner,
   makeTenant,
   startSession,
   type TestUser,
@@ -112,7 +113,11 @@ describe('connection auth', () => {
   it('refuses a forged, platform or garbage token', async () => {
     const forged = adminA.token.slice(0, -4) + 'AAAA';
     expect((await refused(client(forged))).data?.code).toBe('TOKEN_INVALID');
-    const platform = signPlatformAccessToken(adminA.id, TEST_AUTH_CONFIG.platformTokenSecret, 900);
+    const platform = signPlatformAccessToken(
+      { adminId: adminA.id, tokenVersion: 0 },
+      TEST_AUTH_CONFIG.platformTokenSecret,
+      900,
+    );
     expect((await refused(client(platform))).data?.code).toBe('TOKEN_INVALID');
     expect((await refused(client({ not: 'a string' }))).data?.code).toBe('UNAUTHORIZED');
   });
@@ -359,7 +364,7 @@ describe('revocation closes live connections', () => {
     const [s1, s2, other] = [client(member.token), client(second), client(adminB.token)];
     await Promise.all([connected(s1), connected(s2), connected(other)]);
     const closed = [closedWithin(s1), closedWithin(s2), closedWithin(other)];
-    const owner = signPlatformAccessToken(adminA.id, TEST_AUTH_CONFIG.platformTokenSecret, 300);
+    const { token: owner } = await makePlatformOwner('owner@live.example');
     await request(app)
       .patch(`/api/v1/platform/tenants/${suspended.id}`)
       .set('Authorization', `Bearer ${owner}`)

@@ -27,6 +27,13 @@ export async function platformLogin(
   return res.data.data;
 }
 
+/** Ends this owner's tokens on the server. Takes the token: the store is cleared by then. */
+export async function platformLogout(token: string): Promise<void> {
+  await platformClient.post('/platform/auth/logout', undefined, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
 export async function listTenants(params: {
   page: number;
   limit: number;

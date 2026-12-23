@@ -28,7 +28,8 @@
     "rules:run": "tsx scripts/run-rules.ts",
     "perf:check": "tsx scripts/perf-check.ts",
     "platform:create-admin": "tsx scripts/create-platform-admin.ts",
-    "platform:reset-mfa": "tsx scripts/reset-platform-mfa.ts"
+    "platform:reset-mfa": "tsx scripts/reset-platform-mfa.ts",
+    "platform:set-status": "tsx scripts/set-platform-status.ts"
   },
   "dependencies": {
     "@sentry/node": "^11.27.0",

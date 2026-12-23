@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { platformSessionExpired } from '../../lib/auth/events';
 import { platformTokenStore } from '../../lib/auth/tokenStore';
-import { platformLogin } from './api';
+import { platformLogin, platformLogout } from './api';
 import { PlatformAuthContext, type PlatformAuthValue } from './platformAuthContext';
 import type { PlatformAdmin } from './types';
 
@@ -33,7 +33,11 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    const token = platformTokenStore.get();
     platformTokenStore.clear();
+    // Signed out here whatever the server answers; if it can't be reached, the token runs out
+    // on its own within 15 minutes.
+    if (token !== null) platformLogout(token).catch(() => undefined);
     queryClient.removeQueries({ queryKey: ['platform'] });
     setNotice(null);
     setAdmin(null);

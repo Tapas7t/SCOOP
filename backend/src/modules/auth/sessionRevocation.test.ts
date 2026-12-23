@@ -8,19 +8,19 @@ import { runWithTenant, withoutTenantScope } from '../../db/tenantContext.js';
 import {
   errorOf,
   makeMember,
+  makePlatformOwner,
   makeTenant,
   startSession,
   type TestUser,
   tokenFor,
 } from '../../test/fixtures.js';
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
-import { createTestApp, TEST_AUTH_CONFIG, tokenFromMail } from '../../test/testApp.js';
+import { createTestApp, tokenFromMail } from '../../test/testApp.js';
 import { Tenant, type TenantDocument } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { hashPassword } from './password.js';
 import { liveSessionExists } from './sessionCheck.js';
 import { Session } from './session.model.js';
-import { signPlatformAccessToken } from './tokens.js';
 
 const PASSWORD = 'revocation-test-password';
 const { app, mails } = createTestApp();
@@ -253,11 +253,7 @@ describe('account and business events keep their own answers', () => {
     const suspended = await makeTenant('Suspended Co');
     const user = await agentWithPassword(suspended);
     const device = await signIn(user.email);
-    const owner = signPlatformAccessToken(
-      new Types.ObjectId().toString(),
-      TEST_AUTH_CONFIG.platformTokenSecret,
-      300,
-    );
+    const { token: owner } = await makePlatformOwner('owner@revocation.example');
     const res = await request(app)
       .patch(`/api/v1/platform/tenants/${suspended.id}`)
       .set('Authorization', `Bearer ${owner}`)

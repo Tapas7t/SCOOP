@@ -126,7 +126,7 @@ beforeAll(async () => {
   });
   ownerId = admin.id;
   owner = {
-    Authorization: `Bearer ${signPlatformAccessToken(ownerId, TEST_AUTH_CONFIG.platformTokenSecret, 900)}`,
+    Authorization: `Bearer ${signPlatformAccessToken({ adminId: ownerId, tokenVersion: 0 }, TEST_AUTH_CONFIG.platformTokenSecret, 900)}`,
   };
 }, 180_000);
 

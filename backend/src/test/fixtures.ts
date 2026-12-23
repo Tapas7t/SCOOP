@@ -1,11 +1,17 @@
 // Test fixtures for tenant features: businesses, users and access tokens without going
 // through login (tenantContext still checks the user, the business and the token's session in
 // the database, so every fixture token belongs to a real, live session).
+import { PlatformAdmin } from '../modules/platform/platformAdmin.model.js';
 import { Types } from 'mongoose';
 import type request from 'supertest';
 import { runWithTenant } from '../db/tenantContext.js';
 import { Session } from '../modules/auth/session.model.js';
-import { generateToken, hashToken, signTenantAccessToken } from '../modules/auth/tokens.js';
+import {
+  signPlatformAccessToken,
+  generateToken,
+  hashToken,
+  signTenantAccessToken,
+} from '../modules/auth/tokens.js';
 import { Tenant, type TenantDocument } from '../modules/tenants/tenant.model.js';
 import { User, type UserDocument } from '../modules/users/user.model.js';
 import type { UserRole } from '../modules/users/user.roles.js';
@@ -82,4 +88,15 @@ export function errorOf(res: request.Response): {
 
 export function paginationOf(res: request.Response): Record<string, unknown> {
   return (res.body as { pagination: Record<string, unknown> }).pagination;
+}
+
+/** A platform owner and an access token for them (sign-in itself: platform.test.ts). */
+export async function makePlatformOwner(email: string) {
+  const admin = await PlatformAdmin.create({ email, name: 'Owner', passwordHash: 'not-a-hash' });
+  const token = signPlatformAccessToken(
+    { adminId: admin.id, tokenVersion: admin.tokenVersion },
+    TEST_AUTH_CONFIG.platformTokenSecret,
+    900,
+  );
+  return { id: admin.id, email, token };
 }

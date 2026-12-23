@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { Types } from 'mongoose';
 import { runWithTenant, type TenantContext, withoutTenantScope } from '../../db/tenantContext.js';
-import { inTransaction, isDuplicateKeyError } from '../../db/transaction.js';
+import { afterCommit, inTransaction, isDuplicateKeyError } from '../../db/transaction.js';
 import { PURGE_AFTER_DAYS } from '../../jobs/purgeDeleted.js';
 import { disconnectTenant } from '../../realtime/hub.js';
 import { AppError } from '../../utils/AppError.js';
@@ -11,7 +11,7 @@ import { decryptSecret, encryptSecret } from '../../utils/secretBox.js';
 import { generateTotpSecret, verifyTotp } from '../../utils/totp.js';
 import { durationToMs } from '../../utils/duration.js';
 import { logger } from '../../utils/logger.js';
-import { recordPlatformAudit } from '../audit/audit.service.js';
+import { recordPlatformAudit, recordSystemAudit } from '../audit/audit.service.js';
 import { type AuthDeps, LOCKOUT_MS, MAX_FAILED_LOGINS } from '../auth/auth.config.js';
 import type { AuthService, IssuedInvite, RequestMeta } from '../auth/auth.service.js';
 import { hashPassword, upgradeHashIfNeeded, verifyPassword } from '../auth/password.js';
@@ -19,7 +19,11 @@ import { Session } from '../auth/session.model.js';
 import { signPlatformAccessToken } from '../auth/tokens.js';
 import { Tenant, type TenantDocument, type TenantStatus } from '../tenants/tenant.model.js';
 import { User, type UserDocument } from '../users/user.model.js';
-import { PlatformAdmin, type PlatformAdminDocument } from './platformAdmin.model.js';
+import {
+  PlatformAdmin,
+  type PlatformAdminDocument,
+  type PlatformAdminStatus,
+} from './platformAdmin.model.js';
 import { getSignupMode, setSignupMode, type SignupMode } from './platformSettings.model.js';
 import { tenantAdmins } from './tenantAdmins.js';
 import { describeInvitation } from '../auth/invitation.js';
@@ -123,25 +127,80 @@ export async function createPlatformAdmin(input: {
     throw new AppError(409, 'CONFLICT', 'A platform admin with this email already exists');
   }
   const mfaSecret = generateTotpSecret();
-  const admin = await PlatformAdmin.create({
-    email: input.email,
-    name: input.name,
-    passwordHash: await hashPassword(input.password),
-    mfaSecret: encryptSecret(mfaSecret, input.encryptionKey),
+  const passwordHash = await hashPassword(input.password);
+  const admin = await inTransaction(async () => {
+    const created = await PlatformAdmin.create({
+      email: input.email,
+      name: input.name,
+      passwordHash,
+      mfaSecret: encryptSecret(mfaSecret, input.encryptionKey),
+    });
+    await recordSystemAudit({
+      action: 'platform.admin_create',
+      target: { type: 'platformAdmin', id: created._id },
+    });
+    return created;
   });
   return { admin, mfaSecret };
 }
 
-/** Gives an existing owner a new TOTP secret (lost phone, or set up before MFA existed). */
+/**
+ * Gives an existing owner a new TOTP secret (lost phone, or set up before MFA existed), and
+ * signs them out everywhere.
+ */
 export async function resetPlatformMfa(email: string, encryptionKey: string): Promise<string> {
   const mfaSecret = generateTotpSecret();
-  const result = await PlatformAdmin.updateOne(
-    { email },
-    { $set: { mfaSecret: encryptSecret(mfaSecret, encryptionKey), mfaLastStep: null } },
-  );
-  if (result.matchedCount === 0)
-    throw new AppError(404, 'NOT_FOUND', 'No platform admin with this email');
+  await inTransaction(async () => {
+    const admin = await PlatformAdmin.findOneAndUpdate(
+      { email },
+      {
+        $set: { mfaSecret: encryptSecret(mfaSecret, encryptionKey), mfaLastStep: null },
+        $inc: { tokenVersion: 1 },
+      },
+    );
+    if (!admin) throw new AppError(404, 'NOT_FOUND', 'No platform admin with this email');
+    await recordSystemAudit({
+      action: 'platform.mfa_reset',
+      target: { type: 'platformAdmin', id: admin._id },
+    });
+  });
   return mfaSecret;
+}
+
+/**
+ * Used by `npm run platform:set-status`. A deactivated owner can't sign in, and loses access
+ * with their next request. The last active owner can't be deactivated: nobody could sign in.
+ */
+export async function setPlatformAdminStatus(
+  email: string,
+  status: PlatformAdminStatus,
+): Promise<{ changed: boolean }> {
+  return inTransaction(async () => {
+    const admin = await PlatformAdmin.findOne({ email });
+    if (!admin) throw new AppError(404, 'NOT_FOUND', 'No platform admin with this email');
+    if (admin.status === status) return { changed: false };
+    if (status === 'deactivated') {
+      const others = { _id: { $ne: admin._id }, status: { $ne: 'deactivated' as const } };
+      // A write, not a read: two owners deactivated at the same moment then conflict on it, and
+      // the second one is checked again.
+      const other = await PlatformAdmin.findOneAndUpdate(others, {
+        $set: { updatedAt: new Date() },
+      });
+      if (!other) {
+        throw new AppError(409, 'CONFLICT', 'This is the last active platform admin');
+      }
+    }
+    // The version goes up too: tokens from before a deactivation stay dead after reactivation.
+    await PlatformAdmin.updateOne(
+      { _id: admin._id },
+      { $set: { status }, $inc: { tokenVersion: 1 } },
+    );
+    await recordSystemAudit({
+      action: status === 'active' ? 'platform.admin_activate' : 'platform.admin_deactivate',
+      target: { type: 'platformAdmin', id: admin._id },
+    });
+    return { changed: true };
+  });
 }
 
 export type PlatformService = ReturnType<typeof createPlatformService>;
@@ -150,13 +209,27 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
   const { config, auth } = deps;
   const accessTtlSeconds = Math.floor(durationToMs(config.accessTokenTtl) / 1000);
 
-  /** Counts a failed attempt (wrong password or wrong code); locks after MAX_FAILED_LOGINS. */
-  async function failedAttempt(admin: PlatformAdminDocument, meta: RequestMeta): Promise<never> {
+  /**
+   * Counts and audits a refused sign-in; locks after MAX_FAILED_LOGINS, which also bounds how
+   * many entries guessing can write. The answer never says which part was wrong.
+   */
+  async function failedAttempt(
+    admin: PlatformAdminDocument,
+    reason: 'password' | 'code' | 'deactivated',
+    meta: RequestMeta,
+  ): Promise<never> {
     const updated = await PlatformAdmin.findOneAndUpdate(
       { _id: admin._id },
       { $inc: { failedLogins: 1 } },
       { returnDocument: 'after' },
     );
+    await recordPlatformAudit({
+      adminId: admin.id,
+      action: 'platform.login_failed',
+      tenantId: null,
+      meta: { reason },
+      ip: meta.ip,
+    });
     if (updated && updated.failedLogins >= MAX_FAILED_LOGINS) {
       await PlatformAdmin.updateOne(
         { _id: admin._id },
@@ -183,7 +256,10 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     }
     if (admin.lockUntil && admin.lockUntil.getTime() > Date.now()) throw accountLocked();
 
-    if (!(await verifyPassword(password, admin.passwordHash))) return failedAttempt(admin, meta);
+    if (!(await verifyPassword(password, admin.passwordHash))) {
+      return failedAttempt(admin, 'password', meta);
+    }
+    if (admin.status !== 'active') return failedAttempt(admin, 'deactivated', meta);
     if (!admin.mfaSecret) {
       throw new AppError(
         403,
@@ -201,13 +277,13 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
       throw new AppError(500, 'INTERNAL_ERROR', 'Something went wrong');
     }
     const step = verifyTotp(secret, code, { lastUsedStep: admin.mfaLastStep ?? null });
-    if (step === null) return failedAttempt(admin, meta);
+    if (step === null) return failedAttempt(admin, 'code', meta);
     // Claim the step atomically: two requests with the same code can't both get in.
     const claimed = await PlatformAdmin.updateOne(
       { _id: admin._id, $or: [{ mfaLastStep: null }, { mfaLastStep: { $lt: step } }] },
       { $set: { mfaLastStep: step } },
     );
-    if (claimed.modifiedCount !== 1) return failedAttempt(admin, meta);
+    if (claimed.modifiedCount !== 1) return failedAttempt(admin, 'code', meta);
 
     await PlatformAdmin.updateOne(
       { _id: admin._id },
@@ -232,10 +308,33 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     admin.passwordHash = '';
     admin.mfaSecret = null;
     return {
-      accessToken: signPlatformAccessToken(admin.id, config.platformTokenSecret, accessTtlSeconds),
+      // The version read before the checks above: anything that revoked tokens meanwhile (a new
+      // authenticator key, deactivation) also stops this one.
+      accessToken: signPlatformAccessToken(
+        { adminId: admin.id, tokenVersion: admin.tokenVersion },
+        config.platformTokenSecret,
+        accessTtlSeconds,
+      ),
       expiresIn: accessTtlSeconds,
       admin,
     };
+  }
+
+  /**
+   * Ends every token this owner holds, on all their devices (platform sign-ins have no session
+   * record of their own). Only from the version presented: a repeated or late logout can't end
+   * a sign-in made since.
+   */
+  async function logout(adminId: string, tokenVersion: number, ip: string | null): Promise<void> {
+    await inTransaction(async () => {
+      const result = await PlatformAdmin.updateOne(
+        // null matches accounts made before the field existed.
+        { _id: adminId, tokenVersion: tokenVersion === 0 ? { $in: [0, null] } : tokenVersion },
+        { $inc: { tokenVersion: 1 } },
+      );
+      if (result.modifiedCount === 0) return;
+      await recordPlatformAudit({ adminId, action: 'platform.logout', tenantId: null, ip });
+    });
   }
 
   /** What the platform owner sees of each business: metadata, user counts and its admins. */
@@ -566,49 +665,60 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     adminId: string,
     ip: string | null,
   ) {
-    const tenant = await Tenant.findById(tenantId);
-    if (!tenant) throw notFound();
-    const previousStatus = tenant.status;
-    if (previousStatus === 'pending' || previousStatus === 'rejected') {
-      throw new AppError(
-        409,
-        'CONFLICT',
-        'This business signed up and is waiting for a decision. Approve or reject it instead.',
-      );
-    }
-    if (previousStatus === 'deleted') {
-      const deletedAt = tenant.deletedAt?.getTime() ?? 0;
-      const restorable = status === 'active' && Date.now() - deletedAt < PURGE_AFTER_DAYS * DAY_MS;
-      if (!restorable) throw notFound();
-      tenant.deletedAt = null;
-    }
-    if (previousStatus !== status) {
-      tenant.status = status;
-      await tenant.save();
-    }
+    // Together with its audit entry: a suspension must never go unrecorded.
+    return inTransaction(async () => {
+      const seen = await Tenant.findById(tenantId);
+      if (!seen) throw notFound();
+      const previousStatus = seen.status;
+      if (previousStatus === 'pending' || previousStatus === 'rejected') {
+        throw new AppError(
+          409,
+          'CONFLICT',
+          'This business signed up and is waiting for a decision. Approve or reject it instead.',
+        );
+      }
+      if (previousStatus === 'deleted') {
+        const deletedAt = seen.deletedAt?.getTime() ?? 0;
+        const restorable =
+          status === 'active' && Date.now() - deletedAt < PURGE_AFTER_DAYS * DAY_MS;
+        if (!restorable) throw notFound();
+      }
+      const tenant =
+        previousStatus === status
+          ? seen
+          : await Tenant.findOneAndUpdate(
+              { _id: seen._id, status: previousStatus },
+              { $set: { status, deletedAt: null } },
+              { returnDocument: 'after' },
+            );
+      if (!tenant)
+        throw new AppError(409, 'CONFLICT', 'This business was just changed. Try again.');
 
-    let sessionsRevoked = 0;
-    if (status === 'suspended') {
-      const result = await runWithTenant(systemContext(tenant._id), () => Session.deleteMany({}));
-      sessionsRevoked = result.deletedCount;
-      // Access is refused at once (tenantContext); live connections close at once too.
-      disconnectTenant(tenant.id);
-      logger.info('Tenant suspended; sessions revoked', {
-        tenantId: tenant.id,
-        sessionsRevoked,
+      let sessionsRevoked = 0;
+      if (status === 'suspended') {
+        const result = await runWithTenant(systemContext(tenant._id), () => Session.deleteMany({}));
+        sessionsRevoked = result.deletedCount;
+        // Access is refused at once (tenantContext); live connections close at once too.
+        await afterCommit(() => {
+          disconnectTenant(tenant.id);
+          logger.info('Tenant suspended; sessions revoked', {
+            tenantId: tenant.id,
+            sessionsRevoked,
+          });
+        });
+      }
+
+      await recordPlatformAudit({
+        adminId,
+        action: status === 'suspended' ? 'tenant.suspend' : 'tenant.activate',
+        tenantId: tenant._id,
+        target: { type: 'tenant', id: tenant._id },
+        meta: { previousStatus, sessionsRevoked },
+        ip,
       });
-    }
 
-    await recordPlatformAudit({
-      adminId,
-      action: status === 'suspended' ? 'tenant.suspend' : 'tenant.activate',
-      tenantId: tenant._id,
-      target: { type: 'tenant', id: tenant._id },
-      meta: { previousStatus, sessionsRevoked },
-      ip,
+      return { tenant: tenantSummary(tenant), sessionsRevoked };
     });
-
-    return { tenant: tenantSummary(tenant), sessionsRevoked };
   }
 
   /** The signup's owner, for the decision email. Null for businesses the owner created. */
@@ -783,20 +893,23 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
   }
 
   async function updateSettings(mode: SignupMode, adminId: string, ip: string | null) {
-    const previous = await getSignupMode();
-    const signupMode = await setSignupMode(mode);
-    await recordPlatformAudit({
-      adminId,
-      action: 'platform.settings_update',
-      tenantId: null,
-      meta: { signupMode: { from: previous, to: signupMode } },
-      ip,
+    return inTransaction(async () => {
+      const previous = await getSignupMode();
+      const signupMode = await setSignupMode(mode);
+      await recordPlatformAudit({
+        adminId,
+        action: 'platform.settings_update',
+        tenantId: null,
+        meta: { signupMode: { from: previous, to: signupMode } },
+        ip,
+      });
+      return { signupMode };
     });
-    return { signupMode };
   }
 
   return {
     login,
+    logout,
     listTenants,
     getTenant,
     createTenant,
