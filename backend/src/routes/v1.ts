@@ -32,6 +32,7 @@ export interface V1Deps {
   sessionLimits?: SessionLimits;
   passwordChecksPerMinute?: number | undefined;
   platform: PlatformService;
+  inviteResendsPerHour?: number | undefined;
   team: TeamService;
   leads: LeadsService;
   followUps: FollowUpsService;
@@ -100,6 +101,7 @@ export function createV1Router(deps: V1Deps): Router {
     createPlatformRouter({
       platform: deps.platform,
       platformTokenSecret: deps.config.platformTokenSecret,
+      inviteResendsPerHour: deps.inviteResendsPerHour,
     }),
   );
   return router;

@@ -62,6 +62,8 @@ export interface AppConfig {
     importsPerHour?: number;
     exportsPerHour?: number;
     signupsPerHour?: number;
+    /** Invite resends per platform owner (default 20). */
+    inviteResendsPerHour?: number;
   };
 }
 
@@ -146,6 +148,7 @@ export function createApp(config: AppConfig): Express {
       },
       passwordChecksPerMinute: limits.authPerMinute,
       platform,
+      inviteResendsPerHour: limits.inviteResendsPerHour,
       team,
       leads,
       followUps,

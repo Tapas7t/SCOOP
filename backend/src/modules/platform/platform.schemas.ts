@@ -65,3 +65,6 @@ export type UpdatePlatformSettingsBody = z.output<typeof updatePlatformSettingsB
 
 export const tenantIdParams = z.object({ id: objectIdSchema });
 export type TenantIdParams = z.output<typeof tenantIdParams>;
+
+export const tenantAdminParams = z.object({ id: objectIdSchema, userId: objectIdSchema });
+export type TenantAdminParams = z.output<typeof tenantAdminParams>;

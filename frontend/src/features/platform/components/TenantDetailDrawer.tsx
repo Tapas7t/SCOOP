@@ -7,8 +7,9 @@ import { Drawer } from '../../../components/ui/Drawer';
 import { toApiError } from '../../../lib/api/errors';
 import { formatPhone } from '../../../lib/format';
 import { INDUSTRY_LABELS } from '../../auth/industries';
-import { useApproveTenant, useUpdateTenantStatus } from '../queries';
+import { useApproveTenant, useTenant, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
+import { TenantAdmins } from './TenantAdmins';
 import { formatUtcOffset } from './timezones';
 
 const STATUS_TONE: Record<TenantStatus, 'green' | 'amber' | 'red' | 'slate'> = {
@@ -26,7 +27,15 @@ interface TenantDetailDrawerProps {
   onClose: () => void;
 }
 
-export function TenantDetailDrawer({ tenant, onClose }: TenantDetailDrawerProps) {
+export function TenantDetailDrawer({ tenant: row, onClose }: TenantDetailDrawerProps) {
+  const current = useTenant(row);
+  const tenant = row && (current.data ?? row);
+  // A backend older than this page has no such route (404) and sends no `admins`: expected for a
+  // few minutes during a deploy, and the list row is enough. Any other failure is shown.
+  const refreshError =
+    current.error && !(row?.admins === undefined && toApiError(current.error).status === 404)
+      ? toApiError(current.error)
+      : null;
   const updateStatus = useUpdateTenantStatus();
   const approve = useApproveTenant();
   const [confirmSuspend, setConfirmSuspend] = useState(false);
@@ -60,6 +69,12 @@ export function TenantDetailDrawer({ tenant, onClose }: TenantDetailDrawerProps)
         <div className="space-y-5">
           {actionNotice && <Alert tone="success">{actionNotice}</Alert>}
           {error && <Alert tone="error">{toApiError(error).message}</Alert>}
+          {refreshError && (
+            <Alert tone="error">
+              Couldn&apos;t load the latest details, so these may be out of date.{' '}
+              {refreshError.message}
+            </Alert>
+          )}
 
           {/* Business Profile */}
           <section className="rounded-xl border border-gray-200 bg-white p-4">
@@ -103,6 +118,8 @@ export function TenantDetailDrawer({ tenant, onClose }: TenantDetailDrawerProps)
               </div>
             </dl>
           </section>
+
+          <TenantAdmins key={tenant.id} tenant={tenant} />
 
           {/* Team & User Counts */}
           <section className="rounded-xl border border-gray-200 bg-white p-4">

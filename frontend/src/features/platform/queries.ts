@@ -3,12 +3,14 @@ import {
   approveTenant,
   createTenant,
   getPlatformSettings,
+  getTenant,
   listTenants,
   rejectTenant,
+  resendInvite,
   updateSignupMode,
   updateTenantStatus,
 } from './api';
-import type { CreateTenantInput, SignupMode, TenantStatus } from './types';
+import type { CreateTenantInput, SignupMode, TenantListItem, TenantStatus } from './types';
 
 const tenantsKey = ['platform', 'tenants'] as const;
 
@@ -40,11 +42,38 @@ export function usePlatformOverviewCounts() {
   return { total, active, suspended };
 }
 
+/** One business, kept current after every action. Starts from the list row it was opened from. */
+export function useTenant(row: TenantListItem | null) {
+  const id = row?.id ?? '';
+  return useQuery({
+    queryKey: [...tenantsKey, 'one', id],
+    queryFn: () => getTenant(id),
+    enabled: row !== null,
+    ...(row ? { placeholderData: row } : {}),
+  });
+}
+
 export function useCreateTenant() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateTenantInput) => createTenant(input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: tenantsKey }),
+    // After a failure too: a lost response may hide a business that was created. Not awaited, so
+    // the result shows at once.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: tenantsKey });
+    },
+  });
+}
+
+export function useResendInvite() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { tenantId: string; userId: string }) =>
+      resendInvite(input.tenantId, input.userId),
+    // After a refusal too: the admin may have joined in the meantime.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: tenantsKey });
+    },
   });
 }
 

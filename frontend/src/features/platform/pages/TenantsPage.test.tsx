@@ -33,6 +33,7 @@ function makeTenant(overrides: Partial<TenantListItem> = {}): TenantListItem {
     usage: { agents: 3, leads: 56, lastActiveAt: '2026-12-19T10:00:00.000Z' },
     createdAt: '2026-12-01T08:00:00.000Z',
     userCounts: { total: 4, admins: 1, agents: 3, active: 4, invited: 0, deactivated: 0 },
+    admins: [],
     signup: null,
     ...overrides,
   };
@@ -93,6 +94,7 @@ describe('TenantsPage (Platform Owner Dashboard)', () => {
         }
         return ok([acme, urban], { pagination: { total: 15, page: 1, limit: 20, totalPages: 1 } });
       }
+      if (call.method === 'GET' && call.url === '/platform/tenants/t1') return ok(acme);
       if (call.method === 'PATCH' && call.url === '/platform/tenants/t1') {
         return ok({ sessionsRevoked: 2 });
       }
@@ -174,6 +176,7 @@ describe('TenantsPage (Platform Owner Dashboard)', () => {
                 status: 'invited',
               },
               inviteEmailSent: true,
+              auditRecorded: true,
             },
           },
         };

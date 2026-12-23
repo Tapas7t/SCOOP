@@ -454,6 +454,9 @@ const NOT_TENANT_SCOPED: Record<string, string> = {
   'POST /platform/auth/login': 'platform owner, separate secret (platform.test.ts)',
   'GET /platform/tenants': 'platform owner only; tenant tokens are refused (platform.test.ts)',
   'POST /platform/tenants': 'platform owner only (platform.test.ts)',
+  'GET /platform/tenants/:id': 'platform owner only (invitations.test.ts)',
+  'POST /platform/tenants/:id/admins/:userId/resend-invite':
+    'platform owner only (invitations.test.ts)',
   'PATCH /platform/tenants/:id': 'platform owner only (platform.test.ts)',
   'POST /platform/tenants/:id/approve': 'platform owner only (signup.test.ts)',
   'POST /platform/tenants/:id/reject': 'platform owner only (signup.test.ts)',

@@ -219,6 +219,19 @@ export function signupRateLimiter(limit = 5) {
 }
 
 /**
+ * Invite resends by a platform owner: 20 per hour each, on top of the per-person wait enforced
+ * in platform.service.ts (which also holds across servers). Use after requirePlatformAuth.
+ */
+export function platformInviteLimiter(limit = 20) {
+  return limiter({
+    windowMs: 3_600_000,
+    limit,
+    key: (req) => `platform-invite:${req.platformAdmin?.id ?? `ip:${clientIp(req)}`}`,
+    message: 'Too many invites sent in the last hour. Try again later.',
+  });
+}
+
+/**
  * The refresh cookie routes (refresh, logout) accept browser requests only from the SPA's own
  * origins. SameSite=Strict already keeps the cookie off cross-site requests, but `app.` and a
  * sibling subdomain are the same *site*, so a page on another subdomain could still make the

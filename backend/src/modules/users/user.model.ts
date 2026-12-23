@@ -6,7 +6,35 @@ import { tenantScope } from '../../db/plugins/tenantScope.js';
 import { AVAILABILITY, USER_ROLES, USER_STATUSES } from './user.roles.js';
 
 // Fields that must never leave the API (toJSON strips them).
-const PRIVATE_FIELDS = ['passwordHash', 'failedLogins', 'lockUntil', '__v'] as const;
+const PRIVATE_FIELDS = ['passwordHash', 'failedLogins', 'lockUntil', 'invitation', '__v'] as const;
+
+export const INVITE_FAILURES = [
+  'service_refused',
+  'service_busy',
+  'message_refused',
+  'timeout',
+  'unreachable',
+  'unknown',
+] as const;
+export type InviteFailure = (typeof INVITE_FAILURES)[number];
+
+// The latest invitation (AUTH-5), read through auth/invitation.ts. Absent for people who were
+// never invited, and for invitations made before this field existed.
+const invitationSchema = new Schema(
+  {
+    /** Which attempt this describes: a slow, replaced attempt can't overwrite a newer result. */
+    attemptId: { type: Schema.Types.ObjectId },
+    /** When the current link was made and its email handed over. */
+    attemptAt: { type: Date },
+    expiresAt: { type: Date },
+    /** Set only when the email service accepted the message. */
+    sentAt: { type: Date, default: null },
+    failedAt: { type: Date, default: null },
+    failureReason: { type: String, enum: [...INVITE_FAILURES, null], default: null },
+    acceptedAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
 
 const userSchema = new Schema(
   {
@@ -39,6 +67,7 @@ const userSchema = new Schema(
       followUpReminders: { type: Boolean, default: true },
       dailyDigest: { type: Boolean, default: true },
     },
+    invitation: { type: invitationSchema, select: false },
     failedLogins: { type: Number, min: 0, default: 0 },
     lockUntil: { type: Date, default: null },
   },

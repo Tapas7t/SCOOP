@@ -4,11 +4,15 @@ import type { ApiSuccess, Paginated, TokenResponse } from '../../lib/api/types';
 import type {
   CreateTenantInput,
   CreateTenantResult,
+  InviteResult,
   PlatformAdmin,
   SignupMode,
   TenantListItem,
   TenantStatus,
 } from './types';
+
+/** These wait for the email service, which may take up to 15 s to answer. */
+const SENDS_EMAIL = { timeout: 30_000 };
 
 export async function platformLogin(
   email: string,
@@ -31,8 +35,29 @@ export async function listTenants(params: {
   return res.data;
 }
 
+export async function getTenant(id: string): Promise<TenantListItem> {
+  const res = await platformClient.get<ApiSuccess<TenantListItem>>(
+    `/platform/tenants/${encodeURIComponent(id)}`,
+  );
+  return res.data.data;
+}
+
+/** A new link for an admin who hasn't joined yet; the earlier link stops working. */
+export async function resendInvite(tenantId: string, userId: string): Promise<InviteResult> {
+  const res = await platformClient.post<ApiSuccess<InviteResult>>(
+    `/platform/tenants/${encodeURIComponent(tenantId)}/admins/${encodeURIComponent(userId)}/resend-invite`,
+    undefined,
+    SENDS_EMAIL,
+  );
+  return res.data.data;
+}
+
 export async function createTenant(input: CreateTenantInput): Promise<CreateTenantResult> {
-  const res = await platformClient.post<ApiSuccess<CreateTenantResult>>('/platform/tenants', input);
+  const res = await platformClient.post<ApiSuccess<CreateTenantResult>>(
+    '/platform/tenants',
+    input,
+    SENDS_EMAIL,
+  );
   return res.data.data;
 }
 

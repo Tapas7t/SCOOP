@@ -30,6 +30,7 @@ function tenant(overrides: Partial<TenantListItem>): TenantListItem {
     usage: { agents: 0, leads: 0, lastActiveAt: null },
     createdAt: '2026-12-18T08:00:00.000Z',
     userCounts: { total: 1, admins: 1, agents: 0, active: 1, invited: 0, deactivated: 0 },
+    admins: [],
     signup: {
       emailVerified: true,
       decidedAt: null,

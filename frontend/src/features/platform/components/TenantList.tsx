@@ -13,6 +13,7 @@ import { toApiError } from '../../../lib/api/errors';
 import { INDUSTRY_LABELS } from '../../auth/industries';
 import { useApproveTenant, useTenants, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
+import { FirstAdmin } from './TenantAdmins';
 import { formatUtcOffset } from './timezones';
 
 const STATUS_TONE: Record<TenantStatus, 'green' | 'amber' | 'red' | 'slate'> = {
@@ -233,6 +234,8 @@ export function TenantList({
                   </Button>
                 </div>
 
+                <FirstAdmin tenant={tenant} />
+
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600">
                   <span>
                     {tenant.timezone} ({formatUtcOffset(tenant.timezone)})
@@ -277,9 +280,12 @@ export function TenantList({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
-                {visible.map((tenant) => (
-                  <tr key={tenant.id} className="hover:bg-gray-50/60">
+              {visible.map((tenant) => (
+                <tbody
+                  key={tenant.id}
+                  className="border-t border-gray-100 first-of-type:border-t-0 hover:bg-gray-50/60"
+                >
+                  <tr>
                     <th scope="row" className={`${TD} font-normal`}>
                       <button
                         type="button"
@@ -328,8 +334,13 @@ export function TenantList({
                       </div>
                     </td>
                   </tr>
-                ))}
-              </tbody>
+                  <tr>
+                    <td colSpan={6} className="px-6 pb-3">
+                      <FirstAdmin tenant={tenant} />
+                    </td>
+                  </tr>
+                </tbody>
+              ))}
             </TableShell>
           </div>
         </>

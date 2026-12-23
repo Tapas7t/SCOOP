@@ -741,6 +741,77 @@
           ]
         },
         {
+          "name": "Get tenant",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/tenants/{{tenantId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "tenants", "{{tenantId}}"]
+            },
+            "description": "One business with its admins, each with an account status and a separate invitation status.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resend admin invite",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/tenants/{{tenantId}}/admins/{{adminUserId}}/resend-invite",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenantId}}",
+                "admins",
+                "{{adminUserId}}",
+                "resend-invite"
+              ]
+            },
+            "description": "Emails a new 72 h link to an admin who has not joined; the earlier link stops working. inviteEmailSent says whether the email service took it. 409 if they already joined, 429 within 60 s of the last attempt. Set adminUserId from Get tenant.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
           "name": "Suspend tenant",
           "request": {
             "method": "PATCH",

@@ -1,8 +1,9 @@
 // Platform owner actions (PRD AUTH-1, AUTH-9, §2). Metadata only: no lead contents.
 // Every action is audit-logged.
 import { randomBytes } from 'node:crypto';
-import type { Types } from 'mongoose';
+import { Types } from 'mongoose';
 import { runWithTenant, type TenantContext, withoutTenantScope } from '../../db/tenantContext.js';
+import { inTransaction, isDuplicateKeyError } from '../../db/transaction.js';
 import { PURGE_AFTER_DAYS } from '../../jobs/purgeDeleted.js';
 import { disconnectTenant } from '../../realtime/hub.js';
 import { AppError } from '../../utils/AppError.js';
@@ -12,26 +13,36 @@ import { durationToMs } from '../../utils/duration.js';
 import { logger } from '../../utils/logger.js';
 import { recordPlatformAudit } from '../audit/audit.service.js';
 import { type AuthDeps, LOCKOUT_MS, MAX_FAILED_LOGINS } from '../auth/auth.config.js';
-import type { AuthService, RequestMeta } from '../auth/auth.service.js';
-import { Invite } from '../auth/invite.model.js';
+import type { AuthService, IssuedInvite, RequestMeta } from '../auth/auth.service.js';
 import { hashPassword, upgradeHashIfNeeded, verifyPassword } from '../auth/password.js';
 import { Session } from '../auth/session.model.js';
 import { signPlatformAccessToken } from '../auth/tokens.js';
 import { Tenant, type TenantDocument, type TenantStatus } from '../tenants/tenant.model.js';
-import { User } from '../users/user.model.js';
+import { User, type UserDocument } from '../users/user.model.js';
 import { PlatformAdmin, type PlatformAdminDocument } from './platformAdmin.model.js';
 import { getSignupMode, setSignupMode, type SignupMode } from './platformSettings.model.js';
+import { tenantAdmins } from './tenantAdmins.js';
+import { describeInvitation } from '../auth/invitation.js';
 import { EmailVerification } from '../auth/emailVerification.model.js';
 import { signupDecisionEmail } from '../../services/emailTemplates.js';
 import { INDUSTRY_PRESETS } from '../tenants/industries.js';
 import type { CreateTenantBody, ListTenantsQuery } from './platform.schemas.js';
 
 const DAY_MS = 86_400_000;
+/** Shortest time between two invite emails to the same person. */
+export const RESEND_COOLDOWN_MS = 60_000;
+const MAX_SLUG_ATTEMPTS = 5;
 
 const invalidCredentials = () =>
   new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
 const accountLocked = () =>
   new AppError(423, 'ACCOUNT_LOCKED', 'Too many failed login attempts. Try again in 15 minutes.');
+const alreadyAccepted = () =>
+  new AppError(
+    409,
+    'CONFLICT',
+    'This admin has already accepted their invite. If they can\'t sign in, they can use "Forgot password".',
+  );
 const notFound = () => new AppError(404, 'NOT_FOUND', 'Resource not found');
 
 function systemContext(tenantId: Types.ObjectId): TenantContext {
@@ -82,12 +93,6 @@ export async function uniqueSlug(name: string): Promise<string> {
     if (!(await Tenant.exists({ slug: candidate }))) return candidate;
   }
   return `${base}-${randomBytes(3).toString('hex')}`;
-}
-
-function isDuplicateKey(error: unknown): boolean {
-  return (
-    typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 11000
-  );
 }
 
 /** Used by `npm run platform:create-admin`. Throws CONFLICT if the email is taken. */
@@ -220,18 +225,8 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     };
   }
 
-  async function listTenants(query: ListTenantsQuery) {
-    const filter: { status: TenantStatus | { $ne: TenantStatus } } = {
-      status: query.status ?? { $ne: 'deleted' },
-    };
-    const [total, tenants] = await Promise.all([
-      Tenant.countDocuments(filter),
-      Tenant.find(filter)
-        .sort({ createdAt: -1 })
-        .skip((query.page - 1) * query.limit)
-        .limit(query.limit),
-    ]);
-
+  /** What the platform owner sees of each business: metadata, user counts and its admins. */
+  async function describeTenants(tenants: TenantDocument[]) {
     const rows = await withoutTenantScope('platform: count users per tenant', () =>
       User.aggregate<{
         _id: { tenantId: Types.ObjectId; role: string; status: string };
@@ -289,19 +284,36 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
       counts.set(key, c);
     }
 
+    const admins = await tenantAdmins(tenants.map((t) => t._id));
+    return tenants.map((t) => ({
+      ...tenantSummary(t),
+      signup: signupOf(t),
+      admins: admins.get(t.id) ?? [],
+      userCounts: counts.get(t.id) ?? {
+        total: 0,
+        admins: 0,
+        agents: 0,
+        active: 0,
+        invited: 0,
+        deactivated: 0,
+      },
+    }));
+  }
+
+  async function listTenants(query: ListTenantsQuery) {
+    const filter: { status: TenantStatus | { $ne: TenantStatus } } = {
+      status: query.status ?? { $ne: 'deleted' },
+    };
+    const [total, tenants] = await Promise.all([
+      Tenant.countDocuments(filter),
+      Tenant.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit),
+    ]);
+
     return {
-      data: tenants.map((t) => ({
-        ...tenantSummary(t),
-        signup: signupOf(t),
-        userCounts: counts.get(t.id) ?? {
-          total: 0,
-          admins: 0,
-          agents: 0,
-          active: 0,
-          invited: 0,
-          deactivated: 0,
-        },
-      })),
+      data: await describeTenants(tenants),
       pagination: {
         total,
         page: query.page,
@@ -311,74 +323,223 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     };
   }
 
-  /** Creates the business and its first admin (status 'invited'), then sends the invite. */
-  async function createTenant(input: CreateTenantBody, adminId: string, ip: string | null) {
-    const emailTaken = await withoutTenantScope('platform: check admin email is free', () =>
-      User.exists({ email: input.adminEmail }),
+  /** One business, as in listTenants. */
+  async function getTenant(tenantId: string) {
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant || tenant.status === 'deleted') throw notFound();
+    return (await describeTenants([tenant]))[0];
+  }
+
+  /**
+   * 409 for a taken admin email. When it is this same business and admin, already created (a
+   * retry after a lost response, a second click), says so and names the business.
+   */
+  async function adminEmailTaken(input: CreateTenantBody): Promise<AppError> {
+    const user = await withoutTenantScope('platform: who has the admin email', () =>
+      User.findOne({ email: input.adminEmail }).select('tenantId role'),
     );
-    if (emailTaken) throw new AppError(409, 'CONFLICT', 'A user with this email already exists');
+    const tenant = user?.role === 'admin' ? await Tenant.findById(user.tenantId) : null;
+    if (tenant && !tenant.signup && tenant.name.toLowerCase() === input.name.toLowerCase()) {
+      return new AppError(
+        409,
+        'CONFLICT',
+        `${tenant.name} was already created with this admin. Nothing was added; check its invitation in the business details.`,
+        undefined,
+        { existingTenantId: tenant.id },
+      );
+    }
+    return new AppError(409, 'CONFLICT', 'A user with this email already exists');
+  }
 
+  /** The business, its first admin, their invite link and the audit entry: all or nothing. */
+  function provision(input: CreateTenantBody, adminId: string, ip: string | null) {
     const preset = INDUSTRY_PRESETS[input.industry];
-    const tenant = await Tenant.create({
-      name: input.name,
-      slug: await uniqueSlug(input.name),
-      timezone: input.timezone,
-      industry: input.industry,
-      settings: {
-        leadSources: preset.leadSources,
-        lostReasons: preset.lostReasons,
-        dealValue: { enabled: true, label: preset.dealValueLabel },
-      },
-    });
+    return inTransaction(async () => {
+      const taken = await withoutTenantScope('platform: check admin email is free', () =>
+        User.exists({ email: input.adminEmail }),
+      );
+      if (taken) throw await adminEmailTaken(input);
 
-    let created;
-    try {
-      created = await runWithTenant(systemContext(tenant._id), async () => {
+      const tenant = await Tenant.create({
+        name: input.name,
+        slug: await uniqueSlug(input.name),
+        timezone: input.timezone,
+        industry: input.industry,
+        settings: {
+          leadSources: preset.leadSources,
+          lostReasons: preset.lostReasons,
+          dealValue: { enabled: true, label: preset.dealValueLabel },
+        },
+      });
+      const issued = await runWithTenant(systemContext(tenant._id), async () => {
         const admin = await User.create({
           name: input.adminName,
           email: input.adminEmail,
           role: 'admin',
           status: 'invited',
         });
-        const { emailSent } = await auth.sendInvite({
-          user: admin,
-          tenantName: tenant.name,
-          invitedBy: null,
-        });
-        return { admin, emailSent };
+        return auth.issueInvite({ userId: admin._id, invitedBy: null });
+      });
+      if (!issued) throw new Error('A new admin could not be invited');
+      await recordPlatformAudit({
+        adminId,
+        action: 'tenant.create',
+        tenantId: tenant._id,
+        target: { type: 'tenant', id: tenant._id },
+        meta: { adminUserId: issued.userId.toString() },
+        ip,
+      });
+      return { tenant, issued };
+    });
+  }
+
+  /** provision(), starting over with another slug when a unique index says it was just taken. */
+  async function provisionWithFreeSlug(
+    input: CreateTenantBody,
+    adminId: string,
+    ip: string | null,
+  ) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await provision(input, adminId, ip);
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) throw error;
+        const { keyPattern } = error as { keyPattern?: Record<string, unknown> };
+        if (keyPattern?.email !== undefined) throw await adminEmailTaken(input);
+        if (keyPattern?.slug === undefined || attempt >= MAX_SLUG_ATTEMPTS) throw error;
+      }
+    }
+  }
+
+  /**
+   * Emails an issued invite and audits the result. The email can't be part of the transaction,
+   * and by now it has been sent (or not) whatever happens to the audit entry: a failure to
+   * write that entry is logged and reported as auditRecorded: false, not as a failed request.
+   */
+  async function deliverAndAudit(
+    tenant: TenantDocument,
+    issued: IssuedInvite,
+    adminId: string,
+    ip: string | null,
+  ) {
+    const { emailSent, failureReason } = await runWithTenant(systemContext(tenant._id), () =>
+      auth.deliverInvite(issued, tenant.name),
+    );
+    let auditRecorded = true;
+    try {
+      await recordPlatformAudit({
+        adminId,
+        action: 'tenant.invite_delivery',
+        tenantId: tenant._id,
+        target: { type: 'user', id: issued.userId },
+        meta: { emailSent, ...(failureReason ? { failureReason } : {}) },
+        ip,
       });
     } catch (error) {
-      // Standalone MongoDB (dev/test) has no transactions: undo by hand.
-      await runWithTenant(systemContext(tenant._id), () =>
-        Promise.all([User.deleteMany({}), Invite.deleteMany({})]),
-      );
-      await Tenant.deleteOne({ _id: tenant._id });
-      if (isDuplicateKey(error)) {
-        throw new AppError(409, 'CONFLICT', 'A user with this email already exists');
-      }
-      throw error;
+      auditRecorded = false;
+      logger.error('Audit entry for an invite delivery could not be written', {
+        tenantId: tenant.id,
+        userId: issued.userId.toString(),
+        emailSent,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
     }
+    // Built from what is known, not read back: the answer must not depend on another query.
+    const invitation = {
+      attemptAt: issued.attemptAt,
+      expiresAt: issued.expiresAt,
+      sentAt: emailSent ? new Date() : null,
+      failureReason,
+    };
+    return {
+      admin: {
+        id: issued.userId.toString(),
+        name: issued.name,
+        email: issued.email,
+        role: 'admin' as const,
+        status: 'invited' as const,
+        invitation: describeInvitation({ status: 'invited', invitation }),
+      },
+      inviteEmailSent: emailSent,
+      auditRecorded,
+    };
+  }
 
-    await recordPlatformAudit({
-      adminId,
-      action: 'tenant.create',
-      tenantId: tenant._id,
-      target: { type: 'tenant', id: tenant._id },
-      meta: { adminUserId: created.admin.id, inviteEmailSent: created.emailSent },
-      ip,
-    });
-
+  /**
+   * Creates the business and its invited first admin in one transaction, then emails the
+   * invite. A failed email leaves both in place, to be sent again with resendAdminInvite.
+   */
+  async function createTenant(input: CreateTenantBody, adminId: string, ip: string | null) {
+    const { tenant, issued } = await provisionWithFreeSlug(input, adminId, ip);
     return {
       tenant: tenantSummary(tenant),
-      admin: {
-        id: created.admin.id,
-        name: created.admin.name,
-        email: created.admin.email,
-        role: created.admin.role,
-        status: created.admin.status,
-      },
-      inviteEmailSent: created.emailSent,
+      ...(await deliverAndAudit(tenant, issued, adminId, ip)),
     };
+  }
+
+  /**
+   * Sends an invited business admin a new link (72 h); the earlier one stops working. The user
+   * must be an admin of that business: anything else is the same 404.
+   */
+  async function resendAdminInvite(
+    tenantId: string,
+    userId: string,
+    adminId: string,
+    ip: string | null,
+  ) {
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant || tenant.status === 'deleted') throw notFound();
+    const findAdmin = () =>
+      User.findOne({ _id: userId, role: 'admin' }).select('email status +invitation');
+
+    return runWithTenant(systemContext(tenant._id), async () => {
+      const assertInvitable = (user: UserDocument | null) => {
+        if (!user) throw notFound();
+        if (user.status === 'active') throw alreadyAccepted();
+        if (user.status !== 'invited' || !user.email) {
+          throw new AppError(409, 'CONFLICT', "This account is deactivated and can't be invited.");
+        }
+      };
+      assertInvitable(await findAdmin());
+      if (tenant.status !== 'active') {
+        throw new AppError(
+          409,
+          'CONFLICT',
+          'This business is not active, so an invite link would not work. Activate it first.',
+        );
+      }
+
+      const issued = await inTransaction(async () => {
+        const result = await auth.issueInvite({
+          userId: new Types.ObjectId(userId),
+          invitedBy: null,
+          cooldownMs: RESEND_COOLDOWN_MS,
+        });
+        // In the same transaction: no link is replaced without an entry saying who did it.
+        if (result) {
+          await recordPlatformAudit({
+            adminId,
+            action: 'tenant.invite_resend',
+            tenantId: tenant._id,
+            target: { type: 'user', id: result.userId },
+            ip,
+          });
+        }
+        return result;
+      });
+      if (!issued) {
+        const user = await findAdmin();
+        assertInvitable(user); // accepted or deactivated a moment ago
+        const since = Date.now() - (user?.invitation?.attemptAt?.getTime() ?? 0);
+        const seconds = Math.max(1, Math.ceil((RESEND_COOLDOWN_MS - since) / 1000));
+        throw new AppError(
+          429,
+          'RATE_LIMIT_EXCEEDED',
+          `An invite was just sent or tried. Wait ${String(seconds)} seconds, then try again.`,
+        );
+      }
+      return deliverAndAudit(tenant, issued, adminId, ip);
+    });
   }
 
   /**
@@ -561,7 +722,9 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
   return {
     login,
     listTenants,
+    getTenant,
     createTenant,
+    resendAdminInvite,
     updateTenantStatus,
     approveTenant,
     rejectTenant,

@@ -2,6 +2,7 @@
 // tenant access tokens are rejected here (and platform tokens on tenant routes).
 import { Router } from 'express';
 import { getPlatformAdminId, requestMeta, requirePlatformAuth } from '../../middleware/auth.js';
+import { platformInviteLimiter } from '../../middleware/security.js';
 import { validate } from '../../middleware/validate.js';
 import {
   type CreateTenantBody,
@@ -14,6 +15,8 @@ import {
   rejectTenantBody,
   type UpdatePlatformSettingsBody,
   updatePlatformSettingsBody,
+  type TenantAdminParams,
+  tenantAdminParams,
   type TenantIdParams,
   tenantIdParams,
   type UpdateTenantBody,
@@ -24,6 +27,8 @@ import type { PlatformService } from './platform.service.js';
 export function createPlatformRouter(deps: {
   platform: PlatformService;
   platformTokenSecret: string;
+  /** Invite resends per hour, per platform owner (default 20). */
+  inviteResendsPerHour?: number | undefined;
 }): Router {
   const { platform } = deps;
   const router = Router();
@@ -57,6 +62,28 @@ export function createPlatformRouter(deps: {
     );
     res.status(201).json({ success: true, data: result });
   });
+
+  router.get('/tenants/:id', validate({ params: tenantIdParams }), async (req, res) => {
+    const { id } = req.params as TenantIdParams;
+    res.status(200).json({ success: true, data: await platform.getTenant(id) });
+  });
+
+  // A new invite link for a business admin who hasn't joined yet; the earlier link stops working.
+  router.post(
+    '/tenants/:id/admins/:userId/resend-invite',
+    platformInviteLimiter(deps.inviteResendsPerHour),
+    validate({ params: tenantAdminParams }),
+    async (req, res) => {
+      const { id, userId } = req.params as TenantAdminParams;
+      const result = await platform.resendAdminInvite(
+        id,
+        userId,
+        getPlatformAdminId(req),
+        requestMeta(req).ip,
+      );
+      res.status(200).json({ success: true, data: result });
+    },
+  );
 
   router.patch(
     '/tenants/:id',
