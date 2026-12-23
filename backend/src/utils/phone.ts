@@ -30,6 +30,12 @@ function plainPhoneText(input: string): string {
     .trim();
 }
 
+/** The rules for a phone number someone typed (or put in a file). null when it isn't valid. */
+export function typedPhoneToE164(input: string, defaultCountry: string): string | null {
+  const typed = plainPhoneText(input);
+  return TYPED_PHONE.test(typed) ? toE164(typed, defaultCountry) : null;
+}
+
 /** Like toE164, but a bad number is a 400 VALIDATION_ERROR on `field`. Empty → null. */
 export function normalisePhoneField(
   input: string | null | undefined,
@@ -37,8 +43,7 @@ export function normalisePhoneField(
   field: string,
 ): string | null {
   if (input === null || input === undefined || input.trim() === '') return null;
-  const typed = plainPhoneText(input);
-  const e164 = TYPED_PHONE.test(typed) ? toE164(typed, defaultCountry) : null;
+  const e164 = typedPhoneToE164(input, defaultCountry);
   if (e164 === null) {
     throw new AppError(400, 'VALIDATION_ERROR', 'Validation failed', {
       [field]: ['Must be a valid phone number'],

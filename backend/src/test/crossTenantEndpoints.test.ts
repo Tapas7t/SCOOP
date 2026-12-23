@@ -202,6 +202,14 @@ const CASES: Case[] = [
   },
   {
     method: 'POST',
+    route: '/imports/:id/check',
+    url: () => `/imports/${ids.importId}/check`,
+    body: () => ({ mapping: { name: 'Name', phone: 'Phone' } }),
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'POST',
     route: '/imports/:id/confirm',
     url: () => `/imports/${ids.importId}/confirm`,
     body: () => ({
@@ -497,6 +505,7 @@ beforeAll(async () => {
       fileSize: 10,
       headers: ['Name', 'Phone'],
       totalRows: 1,
+      fileChunks: 1,
     });
     const session = await Session.create({
       userId: agentA.user._id,

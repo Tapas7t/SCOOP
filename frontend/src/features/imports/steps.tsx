@@ -1,19 +1,31 @@
 import { type DragEvent, useRef, useState } from 'react';
 import { UploadIcon } from '../../components/icons';
 import { Alert } from '../../components/ui/Alert';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { ErrorState } from '../../components/ui/EmptyState';
+import { Segment, SegmentedControl } from '../../components/ui/SegmentedControl';
 import { SelectField } from '../../components/ui/SelectField';
+import { SkeletonBlock } from '../../components/ui/Skeleton';
 import { toApiError } from '../../lib/api/errors';
 import { useActiveAgents } from '../team/api';
-import { useUploadImport } from './api';
+import { type useImportCheck, useUploadImport } from './api';
 import { checkFile, STEPS } from './checkFile';
+import { openQuestions } from './mapping';
+import { downloadTemplate } from './template';
 import {
+  type CheckedRow,
   EXCEL_HINT,
   FIELD_LABEL,
   IMPORT_FIELDS,
+  type ImportCheck,
   type ImportField,
   type ImportJob,
   type ImportMapping,
+  MAPPING_TARGETS,
+  type MappingTarget,
   MAX_UPLOAD_MB,
+  TARGET_LABEL,
 } from './types';
 
 export function Stepper({ current }: { current: number }) {
@@ -56,7 +68,7 @@ export function UploadStep({ onUploaded }: { onUploaded: (job: ImportJob) => voi
   const [dragging, setDragging] = useState(false);
 
   const send = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || progress !== null) return; // one upload at a time, also when dropped
     const problem = checkFile(file);
     setError(problem);
     if (problem) return;
@@ -124,6 +136,15 @@ export function UploadStep({ onUploaded }: { onUploaded: (job: ImportJob) => voi
           </div>
         )}
       </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 px-4 py-3">
+        <p className="min-w-0 flex-1 basis-64 text-sm text-gray-600">
+          <span className="font-medium text-gray-900">Not sure about the format?</span> Start from
+          the sample: name, phone, email, city, source and notes. Your own column names work too.
+        </p>
+        <Button variant="secondary" onClick={downloadTemplate}>
+          Download sample CSV
+        </Button>
+      </div>
       <Alert tone="info">
         <strong>{EXCEL_HINT}.</strong> Only import people who agreed to be contacted, and follow DND
         / telemarketing rules for your business.
@@ -131,6 +152,12 @@ export function UploadStep({ onUploaded }: { onUploaded: (job: ImportJob) => voi
     </div>
   );
 }
+
+const TARGET_HINT: Partial<Record<MappingTarget, string>> = {
+  name: 'Or map first and last name',
+  phone: 'Phone or email is required',
+  email: 'Phone or email is required',
+};
 
 export function MapStep({
   job,
@@ -142,34 +169,59 @@ export function MapStep({
   job: ImportJob;
   mapping: ImportMapping;
   keepExtra: boolean;
-  onChange: (field: ImportField, header: string | null) => void;
+  onChange: (target: MappingTarget, header: string | null) => void;
   onKeepExtra: (value: boolean) => void;
 }) {
   const used = new Set(Object.values(mapping).filter((v): v is string => v !== null));
-  const extraCount = job.headers.filter((h) => !used.has(h)).length;
+  const unmapped = job.headers.filter((h) => !used.has(h));
+  const questions = openQuestions(job, mapping);
   return (
     <div className="space-y-4">
       <p className="text-sm text-gray-600">
-        We matched your columns where we could. A phone or an email column is required.
+        We matched the columns we recognised. Check them, and choose a phone or an email column:
+        every lead needs one. New leads always start as New; a status column can be kept as an extra
+        field.
       </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {IMPORT_FIELDS.map((field) => (
-          <SelectField
-            key={field}
-            label={`${FIELD_LABEL[field]}${field === 'phone' || field === 'email' ? ' (phone or email required)' : ''}`}
-            value={mapping[field] ?? ''}
-            onChange={(e) => {
-              onChange(field, e.target.value === '' ? null : e.target.value);
-            }}
-          >
-            <option value="">Not imported</option>
-            {job.headers.map((h) => (
-              <option key={h} value={h} disabled={used.has(h) && mapping[field] !== h}>
-                {h}
-              </option>
-            ))}
-          </SelectField>
-        ))}
+      <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
+        {MAPPING_TARGETS.map((target) => {
+          const question = questions[target];
+          return (
+            <div key={target}>
+              <SelectField
+                label={TARGET_LABEL[target]}
+                hint={TARGET_HINT[target]}
+                value={mapping[target] ?? ''}
+                onChange={(e) => {
+                  onChange(target, e.target.value === '' ? null : e.target.value);
+                }}
+              >
+                <option value="">Not imported</option>
+                {job.headers.map((h) => (
+                  <option key={h} value={h} disabled={used.has(h) && mapping[target] !== h}>
+                    {h}
+                  </option>
+                ))}
+              </SelectField>
+              {question !== undefined && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 ring-1 ring-amber-200 ring-inset">
+                  <span className="min-w-0 break-words">
+                    Is <strong>{question}</strong> the {TARGET_LABEL[target].toLowerCase()}?
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    aria-label={`Use ${question} as ${TARGET_LABEL[target].toLowerCase()}`}
+                    onClick={() => {
+                      onChange(target, question);
+                    }}
+                  >
+                    Use it
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
       <label className="flex items-start gap-3 text-sm">
         <input
@@ -183,12 +235,11 @@ export function MapStep({
         <span>
           <span className="font-medium text-gray-900">Keep the other columns as extra fields</span>
           <span className="block text-gray-500">
-            {extraCount === 0
+            {unmapped.length === 0
               ? 'Every column is mapped.'
-              : `${String(extraCount)} column${extraCount === 1 ? '' : 's'}: ${job.headers
-                  .filter((h) => !used.has(h))
+              : `${String(unmapped.length)} column${unmapped.length === 1 ? '' : 's'}: ${unmapped
                   .slice(0, 6)
-                  .join(', ')}${extraCount > 6 ? '…' : ''}`}
+                  .join(', ')}${unmapped.length > 6 ? '…' : ''}`}
           </span>
         </span>
       </label>
@@ -196,75 +247,149 @@ export function MapStep({
   );
 }
 
-export function PreviewStep({ job, mapping }: { job: ImportJob; mapping: ImportMapping }) {
-  const index = new Map(job.headers.map((h, i) => [h, i]));
-  const value = (row: string[], field: ImportField) => {
-    const header = mapping[field];
-    const i = header === null ? undefined : index.get(header);
-    return i === undefined ? '' : (row[i] ?? '').trim();
-  };
-  const columns = IMPORT_FIELDS.filter((f) => mapping[f] !== null);
+const ROW_BADGE = {
+  valid: { tone: 'green', label: 'Valid' },
+  invalid: { tone: 'red', label: 'Invalid' },
+  duplicate: { tone: 'amber', label: 'Duplicate' },
+} as const;
+
+function RowTable({ rows, columns }: { rows: CheckedRow[]; columns: ImportField[] }) {
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-gray-600">
-        The first {job.preview.length} of {job.totalRows.toLocaleString('en-IN')} rows, as they will
-        be imported. Phones are converted to international format when saved.
-      </p>
-      <div className="-mx-6 overflow-x-auto border-y border-gray-100">
-        <table className="w-full min-w-[640px] text-left text-sm [&_td:first-child]:pl-6 [&_th:first-child]:pl-6">
-          <thead className="bg-gray-50 text-xs font-medium text-gray-500">
-            <tr>
-              <th className="px-3 py-2">Row</th>
+    <div className="-mx-6 overflow-x-auto border-y border-gray-100">
+      <table className="w-full min-w-[720px] text-left text-sm [&_td:first-child]:pl-6 [&_th:first-child]:pl-6">
+        <thead className="bg-gray-50 text-xs font-medium text-gray-500">
+          <tr>
+            <th className="px-3 py-2">Row</th>
+            <th className="px-3 py-2">Check</th>
+            {columns.map((f) => (
+              <th key={f} className="px-3 py-2">
+                {FIELD_LABEL[f]}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {rows.map((r) => (
+            <tr key={r.row} className="align-top">
+              <td className="px-3 py-2 text-gray-500">{r.row}</td>
+              <td className="max-w-64 px-3 py-2">
+                <Badge tone={ROW_BADGE[r.status].tone}>{ROW_BADGE[r.status].label}</Badge>
+                {r.reason !== null && (
+                  <span className="mt-1 block text-xs text-gray-700">{r.reason}</span>
+                )}
+              </td>
               {columns.map((f) => (
-                <th key={f} className="px-3 py-2">
-                  {FIELD_LABEL[f]}
-                </th>
+                <td
+                  key={f}
+                  title={r.values[f]}
+                  className="max-w-48 truncate px-3 py-2 text-gray-800"
+                >
+                  {r.values[f]}
+                </td>
               ))}
-              <th className="px-3 py-2">Check</th>
             </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {job.preview.map((row, i) => {
-              const ok = value(row, 'phone') !== '' || value(row, 'email') !== '';
-              return (
-                <tr key={i} className={ok ? '' : 'bg-red-50'}>
-                  <td className="px-3 py-2 text-gray-500">{i + 2}</td>
-                  {columns.map((f) => (
-                    <td key={f} className="max-w-48 truncate px-3 py-2 text-gray-800">
-                      {value(row, f)}
-                    </td>
-                  ))}
-                  <td className="px-3 py-2 text-xs">
-                    {ok ? (
-                      <span className="text-emerald-700">OK</span>
-                    ) : (
-                      <span className="font-medium text-red-700">No phone or email: will fail</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const number = (n: number) => n.toLocaleString('en-IN');
+
+/** Every row checked with this mapping: totals, the first 20 rows, and the rows with problems. */
+export function CheckStep({
+  check,
+  mapping,
+}: {
+  check: ReturnType<typeof useImportCheck>;
+  mapping: ImportMapping;
+}) {
+  const [problemsOnly, setProblemsOnly] = useState(false);
+  if (check.isError) {
+    return <ErrorState error={check.error} onRetry={() => void check.refetch()} />;
+  }
+  if (check.isPending) return <SkeletonBlock label="Checking every row" rows={5} />;
+  const { counts, preview, problems, totalRows, extraColumns } = check.data;
+  const problemCount = counts.invalid + counts.duplicatesInFile + counts.duplicatesExisting;
+  const named = mapping.name ?? mapping.firstName ?? mapping.lastName;
+  const columns = IMPORT_FIELDS.filter((f) => (f === 'name' ? named : mapping[f]) !== null);
+  const tiles = [
+    { label: 'Valid', value: counts.valid, color: 'text-emerald-700' },
+    { label: 'Invalid', value: counts.invalid, color: 'text-red-700' },
+    { label: 'Already in Scoop', value: counts.duplicatesExisting, color: 'text-amber-700' },
+    { label: 'Repeated in this file', value: counts.duplicatesInFile, color: 'text-amber-700' },
+  ];
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-gray-600">
+        All {number(totalRows)} rows were checked; nothing is saved yet. Phones and emails are shown
+        as they will be stored.
+      </p>
+      <dl className="grid grid-cols-2 gap-y-4 sm:grid-cols-4">
+        {tiles.map((t) => (
+          <div key={t.label} className="border-l border-gray-100 py-1 pl-4">
+            <dt className="text-xs text-gray-500">{t.label}</dt>
+            <dd className={`text-xl font-semibold ${t.value > 0 ? t.color : 'text-gray-900'}`}>
+              {number(t.value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {problemCount > 0 && (
+        <SegmentedControl label="Rows shown">
+          <Segment
+            pressed={!problemsOnly}
+            onClick={() => {
+              setProblemsOnly(false);
+            }}
+          >
+            First {preview.length} rows
+          </Segment>
+          <Segment
+            pressed={problemsOnly}
+            onClick={() => {
+              setProblemsOnly(true);
+            }}
+          >
+            Rows with a problem
+          </Segment>
+        </SegmentedControl>
+      )}
+      <RowTable rows={problemsOnly && problemCount > 0 ? problems : preview} columns={columns} />
+      {problemsOnly && problemCount > problems.length && (
+        <p className="text-xs text-gray-500">
+          The first {problems.length} of {number(problemCount)}. After the import you can download
+          them all with their reasons.
+        </p>
+      )}
+      {extraColumns.dropped.length > 0 && (
+        <Alert tone="warning">
+          A lead keeps 30 extra fields. These columns will not be imported:{' '}
+          {extraColumns.dropped.join(', ')}.
+        </Alert>
+      )}
     </div>
   );
 }
 
 export function OptionsStep({
   job,
+  check,
   duplicatePolicy,
   distribution,
   onDuplicatePolicy,
   onDistribution,
 }: {
   job: ImportJob;
+  check: ImportCheck;
   duplicatePolicy: 'skip' | 'update';
   distribution: string;
   onDuplicatePolicy: (value: 'skip' | 'update') => void;
   onDistribution: (value: string) => void;
 }) {
   const agents = useActiveAgents();
+  const { counts } = check;
   const mode = distribution === 'auto' || distribution === 'none' ? distribution : 'agent';
   const radio = 'flex gap-3 rounded-lg p-3 ring-1 ring-gray-200 has-checked:ring-brand-500';
   return (
@@ -286,7 +411,7 @@ export function OptionsStep({
           <span>
             <span className="block text-sm font-medium">Skip them</span>
             <span className="block text-sm text-gray-600">
-              Listed in the failed-rows file as skipped duplicates.
+              They stay as they are, and are listed in the error report.
             </span>
           </span>
         </label>
@@ -377,10 +502,28 @@ export function OptionsStep({
           </span>
         </label>
       </fieldset>
-      <p className="text-sm text-gray-600 lg:col-span-2">
-        Ready to import {job.totalRows.toLocaleString('en-IN')} rows from{' '}
-        <strong>{job.fileName}</strong>.
-      </p>
+      <div className="text-sm text-gray-600 lg:col-span-2">
+        <p>
+          From <strong className="break-words">{job.fileName}</strong>, {number(job.totalRows)} row
+          {job.totalRows === 1 ? '' : 's'}:
+        </p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          <li>{number(counts.valid)} will be imported as new leads</li>
+          {counts.duplicatesExisting > 0 && (
+            <li>
+              {number(counts.duplicatesExisting)} already in Scoop will be{' '}
+              {duplicatePolicy === 'update' ? 'updated' : 'skipped'}
+            </li>
+          )}
+          {counts.duplicatesInFile > 0 && (
+            <li>
+              {number(counts.duplicatesInFile)} repeated in this file will be skipped (the first one
+              counts)
+            </li>
+          )}
+          {counts.invalid > 0 && <li>{number(counts.invalid)} invalid will be skipped</li>}
+        </ul>
+      </div>
     </div>
   );
 }

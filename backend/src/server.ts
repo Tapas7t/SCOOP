@@ -18,10 +18,8 @@ import { ensureDuplicateGuard } from './modules/leads/leadIndexes.js';
 import { migrateRuleSettings } from './modules/settings/rules.js';
 import { attachRealtime } from './realtime/socketServer.js';
 import { defaultUploadDir } from './modules/imports/imports.routes.js';
-import {
-  expireUnconfirmedImports,
-  failInterruptedImports,
-} from './modules/imports/imports.service.js';
+import { cleanUpImports } from './modules/imports/imports.service.js';
+import { importWorker } from './modules/imports/importWorker.js';
 import { createMailer } from './services/mailer.js';
 import { durationToMs } from './utils/duration.js';
 import { configureLogger, logger } from './utils/logger.js';
@@ -55,10 +53,6 @@ if (missingGuard.length > 0) {
   );
   if (env.NODE_ENV === 'production') process.exit(1);
 }
-
-// Imports cut off by the last shutdown can't resume (their in-memory queue is gone).
-const interrupted = await failInterruptedImports();
-if (interrupted > 0) logger.warn('Marked interrupted imports as failed', { count: interrupted });
 
 // Older businesses stored autoReassign as a boolean (Phase 1); safe to repeat.
 const migrated = await withoutTenantScope('rules settings migration', () => migrateRuleSettings());
@@ -120,6 +114,7 @@ logger.info('Reverse proxy trust', {
   source: env.TRUST_PROXY === undefined ? 'default' : 'TRUST_PROXY',
 });
 
+const uploadDir = env.IMPORT_UPLOAD_DIR ?? defaultUploadDir(tmpdir());
 const app = createApp({
   nodeEnv: env.NODE_ENV,
   corsOrigins: env.CORS_ORIGINS,
@@ -147,7 +142,7 @@ const app = createApp({
   imports: {
     maxBytes: Math.round(env.IMPORT_MAX_MB * 1024 * 1024),
     maxRows: env.IMPORT_MAX_ROWS,
-    uploadDir: env.IMPORT_UPLOAD_DIR ?? defaultUploadDir(tmpdir()),
+    uploadDir,
   },
   mailer,
 });
@@ -170,7 +165,9 @@ const io = attachRealtime(server, {
 });
 
 const stopJobs = startJobs({
-  cleanupImports: () => expireUnconfirmedImports(),
+  // Includes imports that were cut off by the last shutdown: they continue where they stopped.
+  processImports: () => importWorker.drain(),
+  cleanupImports: () => cleanUpImports(uploadDir),
   ...(demoTenantIds.length > 0 ? { resetDemo } : {}),
   mailer,
   clientUrl: env.CLIENT_URL,
@@ -181,6 +178,7 @@ let shuttingDown = false;
 
 async function closeResources(): Promise<void> {
   await stopJobs();
+  await importWorker.stop();
   try {
     await disconnectDatabase();
     logger.info('MongoDB connection closed');
@@ -194,6 +192,9 @@ function shutdown(signal: NodeJS.Signals): void {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info('Shutting down', { signal });
+  // An import in progress stops after its current batch and goes back to the queue, so the next
+  // instance continues it at once (closeResources waits for that).
+  void importWorker.stop();
 
   const forceExit = setTimeout(() => {
     logger.error('Graceful shutdown timed out; forcing exit');

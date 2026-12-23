@@ -2771,7 +2771,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "imports"]
             },
-            "description": "Admins only, 10 per hour per business (PRD IMP-1, §8). Multipart field `file`: a .csv up to IMPORT_MAX_MB (default 10 MB) and IMPORT_MAX_ROWS (50,000). Type is checked on the server (extension and content): .xlsx / .xls are refused with 400 IMPORT_INVALID_FILE and the hint \"Excel files: open in Excel and use File → Save As → CSV (UTF-8)\". Returns headers, a 20-row preview, totalRows and `suggestedMapping`. Pick docs/samples/leads-sample.csv in the body tab.",
+            "description": "Admins only, 10 per hour per business (PRD IMP-1, §8). Multipart field `file`: a .csv up to IMPORT_MAX_MB (default 10 MB) and IMPORT_MAX_ROWS (50,000). Type is checked on the server (extension and content): .xlsx / .xls are refused with 400 IMPORT_INVALID_FILE and the hint \"Excel files: open in Excel and use File → Save As → CSV (UTF-8)\". Returns headers, a 20-row preview, totalRows, `suggestedMapping` and `uncertainMapping` (possible columns the admin should confirm). Pick docs/samples/leads-sample.csv in the body tab.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2807,6 +2807,54 @@
           ]
         },
         {
+          "name": "Check rows",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/imports/{{importId}}/check",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "imports", "{{importId}}", "check"]
+            },
+            "description": "Reads the whole file with this mapping and says what an import would do; saves nothing. Returns `counts` { valid, invalid, duplicatesInFile, duplicatesExisting }, `preview` (the first 20 rows), `problems` (the first 50 rows that are not valid) with a reason each, and `extraColumns`. `mapping` and `keepExtra` as for Confirm import. 100 per hour per business. Errors: 400 VALIDATION_ERROR, 409 CONFLICT if already started or expired.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mapping\": {{importMapping}},\n  \"keepExtra\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Confirm import",
           "request": {
             "method": "POST",
@@ -2821,7 +2869,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "imports", "{{importId}}", "confirm"]
             },
-            "description": "Starts background processing (202). `mapping`: field → header (name, phone, email, city, source, notes; phone or email required). `keepExtra`: unmapped columns become extra fields. `duplicatePolicy`: skip | update (matched by phone, then email; phone/email never overwritten). `distribution`: auto (round-robin) | none | an agent id. Errors: 400 VALIDATION_ERROR, 409 CONFLICT if already started or expired (unconfirmed uploads expire after 24 h).",
+            "description": "Starts background processing (202). `mapping`: field → header (name, or firstName and lastName; phone, email, city, source, notes; phone or email required). `keepExtra`: unmapped columns become extra fields. `duplicatePolicy`: skip | update (matched by phone, then email; phone/email never overwritten). `distribution`: auto (round-robin) | none | an agent id. Errors: 400 VALIDATION_ERROR, 409 CONFLICT if already started or expired (unconfirmed uploads expire after 24 h).",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2864,7 +2912,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "imports", "{{importId}}"]
             },
-            "description": "Status (uploaded, queued, processing, completed, failed, expired) and counts { processed, created, updated, duplicates, failed, assigned, unassigned } against totalRows. Poll every second or two while processing.",
+            "description": "Status (uploaded, queued, processing, completed, failed, expired) and counts { processed, created, updated, duplicates, failed, errors, assigned, unassigned } against totalRows (`failed` includes `errors`: valid rows that could not be saved). When finished, `problems` lists the first rows left out. Poll every second or two while processing.",
             "auth": {
               "type": "bearer",
               "bearer": [

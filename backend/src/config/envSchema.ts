@@ -188,7 +188,8 @@ export const envSchema = z
     // ── Imports and phones (PRD IMP-1, IMP-4) ───────────────────────────
     IMPORT_MAX_ROWS: z.coerce.number().int().positive().default(50_000),
     IMPORT_MAX_MB: z.coerce.number().positive().default(10),
-    // Where uploads wait until processed (deleted afterwards). Default: <OS temp>/scoop-imports.
+    // Where an upload is written while the request reads it; the import's copy is in MongoDB.
+    // Default: <OS temp>/scoop-imports.
     IMPORT_UPLOAD_DIR: z.string().optional(),
     DEFAULT_PHONE_COUNTRY: z
       .string()

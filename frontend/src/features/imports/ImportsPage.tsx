@@ -5,13 +5,15 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Pagination } from '../../components/ui/Pagination';
 import { PageHeader } from '../../components/ui/Panel';
+import { SkeletonBlock } from '../../components/ui/Skeleton';
 import { Spinner } from '../../components/ui/Spinner';
 import { toApiError } from '../../lib/api/errors';
 import { formatRelative } from '../../lib/format';
-import { applyMappingDefaults } from './mapping';
-import { useConfirmImport, useImportJob, useImports } from './api';
+import { applyMappingDefaults, setColumn } from './mapping';
+import { useConfirmImport, useImportCheck, useImportJob, useImports } from './api';
 import { ImportProgress } from './ImportProgress';
-import { MapStep, OptionsStep, PreviewStep, Stepper, UploadStep } from './steps';
+import { isRunning, percentDone } from './progress';
+import { CheckStep, MapStep, OptionsStep, Stepper, UploadStep } from './steps';
 import type { ImportJob, ImportMapping, ImportStatus } from './types';
 
 const STATUS_BADGE: Record<
@@ -26,7 +28,7 @@ const STATUS_BADGE: Record<
   expired: { tone: 'slate', label: 'Expired' },
 };
 
-/** Map → preview → options for an uploaded file, then start it. */
+/** Map → check → confirm for an uploaded file, then start it. */
 function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob) => void }) {
   const [step, setStep] = useState(1);
   const [mapping, setMapping] = useState<ImportMapping>(() => applyMappingDefaults(job));
@@ -35,6 +37,10 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
   const [distribution, setDistribution] = useState('auto');
   const [error, setError] = useState<string | null>(null);
   const confirm = useConfirmImport();
+  const check = useImportCheck(job.id, { mapping, keepExtra }, step >= 2);
+  // Stays on once the import started, until its progress replaces this form.
+  const [started, setStarted] = useState(false);
+  const starting = useRef(false);
   const top = useRef<HTMLDivElement>(null);
   const firstRender = useRef(true);
   // On a phone the Next button is far down the page: bring the new step's top into view.
@@ -47,10 +53,24 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
   }, [step]);
   const hasContact = mapping.phone !== null || mapping.email !== null;
 
+  // Rows that would do something: new leads, and known ones when they are to be updated.
+  const useful = check.data
+    ? check.data.counts.valid +
+      (duplicatePolicy === 'update' ? check.data.counts.duplicatesExisting : 0)
+    : 0;
+
   const next = () => {
     setError(null);
     if (step === 1 && !hasContact) {
       setError('Map a phone or an email column: every lead needs one.');
+      return;
+    }
+    if (
+      step === 2 &&
+      check.data?.counts.valid === 0 &&
+      check.data.counts.duplicatesExisting === 0
+    ) {
+      setError('No row can be imported. Go back to check the columns, or correct the file.');
       return;
     }
     setStep((s) => s + 1);
@@ -62,6 +82,12 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
       setError('Choose the agent who gets the leads.');
       return;
     }
+    if (useful === 0) {
+      setError('Every row would be skipped. Choose to update the leads already in Scoop.');
+      return;
+    }
+    if (starting.current) return; // a second click before the button shows it is busy
+    starting.current = true;
     try {
       onStarted(
         await confirm.mutateAsync({
@@ -72,8 +98,16 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
           distribution,
         }),
       );
+      setStarted(true);
     } catch (err) {
       const apiError = toApiError(err);
+      // Started already (a second tab, or an answer that got lost): show how it is going.
+      if (apiError.code === 'CONFLICT') {
+        setStarted(true);
+        onStarted(job);
+        return;
+      }
+      starting.current = false;
       const fieldMessages = Object.values(apiError.fields ?? {}).flat();
       setError(fieldMessages[0] ?? apiError.message);
     }
@@ -90,14 +124,15 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
           keepExtra={keepExtra}
           onKeepExtra={setKeepExtra}
           onChange={(field, header) => {
-            setMapping((m) => ({ ...m, [field]: header }));
+            setMapping((m) => setColumn(m, field, header));
           }}
         />
       )}
-      {step === 2 && <PreviewStep job={job} mapping={mapping} />}
-      {step === 3 && (
+      {step === 2 && <CheckStep check={check} mapping={mapping} />}
+      {step === 3 && check.data && (
         <OptionsStep
           job={job}
+          check={check.data}
           duplicatePolicy={duplicatePolicy}
           distribution={distribution}
           onDuplicatePolicy={setDuplicatePolicy}
@@ -107,7 +142,7 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
       <div className="flex justify-between gap-2 border-t border-gray-100 pt-4">
         <Button
           variant="secondary"
-          disabled={step === 1}
+          disabled={step === 1 || confirm.isPending || started}
           onClick={() => {
             setError(null);
             setStep((s) => s - 1);
@@ -116,9 +151,11 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
           Back
         </Button>
         {step < 3 ? (
-          <Button onClick={next}>Next</Button>
+          <Button onClick={next} disabled={step === 2 && !check.data}>
+            Next
+          </Button>
         ) : (
-          <Button loading={confirm.isPending} onClick={() => void start()}>
+          <Button loading={confirm.isPending || started} onClick={() => void start()}>
             Start import
           </Button>
         )}
@@ -130,19 +167,23 @@ function Wizard({ job, onStarted }: { job: ImportJob; onStarted: (job: ImportJob
 function History({ onOpen }: { onOpen: (id: string) => void }) {
   const [page, setPage] = useState(1);
   const imports = useImports(page);
-  if (imports.isPending) return null;
+  if (imports.isPending) return <SkeletonBlock label="Loading past imports" rows={3} />;
   if (imports.isError) return <Alert tone="error">{toApiError(imports.error).message}</Alert>;
-  if (imports.data.data.length === 0) return null;
+  if (imports.data.data.length === 0) {
+    return <p className="text-sm text-gray-500">Your past imports will be listed here.</p>;
+  }
   return (
     <section className="space-y-3">
       <h2 className="text-base font-semibold text-gray-900">Past imports</h2>
       <div className="overflow-x-auto rounded-xl bg-white border border-gray-200 shadow-panel">
-        <table className="w-full min-w-[640px] text-left text-sm [&_td:first-child]:pl-6 [&_th:first-child]:pl-6">
+        <table className="w-full min-w-[760px] text-left text-sm [&_td:first-child]:pl-6 [&_th:first-child]:pl-6">
           <thead className="bg-gray-50 text-xs font-medium text-gray-500">
             <tr>
               <th className="px-4 py-3">File</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 text-right">Created</th>
+              <th className="px-4 py-3 text-right">Rows</th>
+              <th className="px-4 py-3 text-right">Imported</th>
+              <th className="px-4 py-3 text-right">Duplicates</th>
               <th className="px-4 py-3 text-right">Failed</th>
               <th className="px-4 py-3">By</th>
               <th className="px-4 py-3">When</th>
@@ -165,10 +206,15 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
                 <td className="px-4 py-3">
                   <Badge tone={STATUS_BADGE[imp.status].tone}>
                     {STATUS_BADGE[imp.status].label}
+                    {imp.status === 'processing' && ` ${String(percentDone(imp))}%`}
                   </Badge>
                 </td>
+                <td className="px-4 py-3 text-right">{imp.totalRows.toLocaleString('en-IN')}</td>
                 <td className="px-4 py-3 text-right">
                   {imp.counts.created.toLocaleString('en-IN')}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  {imp.counts.duplicates.toLocaleString('en-IN')}
                 </td>
                 <td className="px-4 py-3 text-right">
                   {imp.counts.failed.toLocaleString('en-IN')}
@@ -246,7 +292,7 @@ export function ImportsPage() {
   } else {
     body = (
       <>
-        <Stepper current={4} />
+        <Stepper current={isRunning(job.data) ? 4 : 5} />
         <ImportProgress
           job={job.data}
           onNew={() => {

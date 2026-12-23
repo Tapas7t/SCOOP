@@ -123,7 +123,7 @@ Automated proof lives in the tests named in the Evidence column (`backend/src/..
 | Import hardening (streaming, formula cells as text, caps) | Done | `imports/csvFile.ts` (csv-parse stream), row and size caps, `csvFile.test.ts`. |
 | CSV export escapes `= + - @` | Done (new) | Also tab / CR; `leadsExport.test.ts` asserts each. |
 | No phones / emails in logs or Sentry | Done | See Infrastructure; audit entries for exports store filters and row counts only. |
-| Uploads in private storage, deleted after processing | Done | Local private folder in dev, deleted after confirm / cancel and by the hourly cleanup job. Object storage for production: Deferred (Ops), in DEPLOYMENT_NOTES.md. |
+| Uploads in private storage, deleted after processing | Done | Tenant-scoped pieces in MongoDB (`imports/fileStore.ts`), never served back; deleted in the same transaction that ends the import, and by the hourly cleanup job for uploads never confirmed (24 h). |
 | Reference repo reviewed before reuse | Done | Nothing was copied from `reference-app/` (git-ignored, read-only). |
 
 ### Privacy and data handling

@@ -21,7 +21,7 @@ import { Invite } from '../auth/invite.model.js';
 import { PasswordReset } from '../auth/passwordReset.model.js';
 import { Session } from '../auth/session.model.js';
 import { FollowUp } from '../followUps/followUp.model.js';
-import { Import, ImportRowIssue } from '../imports/import.model.js';
+import { Import, ImportFileChunk, ImportRowIssue } from '../imports/import.model.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { Notification } from '../notifications/notification.model.js';
@@ -120,6 +120,7 @@ const RESET_MODELS: Record<string, Clearable> = {
   followUps: FollowUp,
   imports: Import,
   importRowIssues: ImportRowIssue,
+  importFileChunks: ImportFileChunk,
   notifications: Notification,
   sessions: Session,
   invites: Invite,

@@ -7,7 +7,7 @@ Security items that can only be checked at deployment are marked "Ops" in
 
 ## 1. Topology: one API server for now
 
-- Run **exactly one** API instance. Three things assume a single process today:
+- Run **exactly one** API instance. Two things assume a single process today:
   - **Socket.io rooms** live in that process's memory: a second instance would not see the
     events the first one emits (see section 2).
   - **Background jobs** (`jobs/scheduler.ts`: follow-up reminders and emails, response-time
@@ -15,7 +15,8 @@ Security items that can only be checked at deployment are marked "Ops" in
     process. The rules job and the digest already take per-business locks in MongoDB, so a
     second copy would be safe there, but reminders would be sent twice. Before scaling out, run
     the jobs in one dedicated worker process (or behind a leader lock).
-  - **Import uploads** wait on the local disk between upload and confirm (section 5).
+  Imports are not one of them: files and queue are in MongoDB, and an import is claimed by one
+  instance at a time (section 5).
 - `npm ci && npm run build`, then `npm start` (`node --import ./dist/instrument.js dist/server.js`).
   Sentry is initialised by `instrument.js` before Express loads.
 - Health checks: liveness `GET /health`, readiness `GET /ready` (checks the database). Both are
@@ -35,7 +36,7 @@ When one instance is no longer enough:
    `emitToUser` / `emitToTenant` in `realtime/hub.ts` then reach every instance unchanged.
 3. Enable sticky sessions on the load balancer, or force WebSocket-only transport on the client,
    because the HTTP long-polling fallback needs every request of a session on the same instance.
-4. Move the jobs to one worker (section 1) and the upload folder to shared storage (section 5).
+4. Move the jobs to one worker (section 1).
 5. `express-rate-limit` counts per process: use a shared store (`rate-limit-redis`) so the
    100/min, 10/min, imports 10/h and exports 5/h limits hold across instances.
 
@@ -186,10 +187,23 @@ Expect:
 
 ## 5. Files
 
-- Import uploads go to `IMPORT_UPLOAD_DIR` (default: the OS temp folder) and are deleted after
-  confirm or cancel, and hourly for abandoned uploads. On hosts with an ephemeral disk this is
-  fine for one instance. For several instances, or to survive restarts mid-import, move uploads
-  to private object storage (S3, R2, GCS); `STORAGE_*` variables are reserved for that.
+- **Import files are kept in MongoDB** (collection `importfilechunks`, gzipped pieces) from
+  upload until the import ends, so they survive restarts and free hosts that lose their disk.
+  `IMPORT_UPLOAD_DIR` (default: the OS temp folder) only holds a file while the upload request
+  reads it. No object storage is needed; the `STORAGE_*` variables stay unused.
+- **Space**: a 50,000-row file takes roughly 0.5 to 3 MB. A business can have at most 3 uploads
+  waiting for confirmation (a 4th retires the oldest), and unconfirmed ones go after 24 hours.
+  The rows left out of an import stay 30 days for the error report.
+- **The import queue** is the `imports` collection (`modules/imports/importWorker.ts`). A worker
+  claims an import with a 2-minute lease, renewed by every saved batch of 500 rows. On SIGTERM it
+  finishes the batch and hands the import back; after a crash the lease runs out. Either way the
+  next instance continues after the last saved batch: at start-up, or within a minute by the
+  `import-queue` job. A batch and its progress are one transaction, so no lead is created twice.
+  Five runs in a row without a saved batch end the import as failed; its leads stay.
+- A free host that is asleep doesn't process anything: an import continues when it wakes up.
+- **First deploy of this version**: imports still running on the old version can't be continued
+  (their file was on its disk). They are marked failed after 10 minutes without progress, and
+  uploads waiting from before must be uploaded again.
 
 ## 6. MongoDB Atlas
 

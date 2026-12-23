@@ -2,11 +2,13 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { client } from '../../lib/api/client';
 import type { ApiSuccess, Paginated } from '../../lib/api/types';
 import { isLiveConnected } from '../../lib/realtime/socket';
-import type { ImportJob, ImportMapping } from './types';
+import { isRunning } from './progress';
+import { saveBlob } from './template';
+import type { ImportCheck, ImportJob, ImportMapping } from './types';
 
 const key = ['imports'] as const;
-const running = (job: ImportJob | undefined) =>
-  job?.status === 'queued' || job?.status === 'processing';
+/** Sending or reading a whole file takes longer than the client's usual 10 seconds. */
+const FILE_TIMEOUT_MS = 5 * 60_000;
 
 export function useImports(page: number) {
   return useQuery({
@@ -15,7 +17,7 @@ export function useImports(page: number) {
       (await client.get<Paginated<ImportJob>>('/imports', { params: { page, limit: 10 } })).data,
     placeholderData: keepPreviousData,
     // Keep the history fresh while one of them is running.
-    refetchInterval: (query) => (query.state.data?.data.some(running) ? 2_000 : false),
+    refetchInterval: (query) => (query.state.data?.data.some(isRunning) ? 2_000 : false),
   });
 }
 
@@ -29,7 +31,7 @@ export function useImportJob(id: string | null) {
     enabled: id !== null,
     // Live progress events refresh it; polling stays as a (slower) safety net.
     refetchInterval: (query) =>
-      running(query.state.data) ? (isLiveConnected() ? 5_000 : 1_000) : false,
+      isRunning(query.state.data) ? (isLiveConnected() ? 5_000 : 1_000) : false,
   });
 }
 
@@ -46,6 +48,7 @@ export function useUploadImport() {
       const form = new FormData();
       form.append('file', file);
       const res = await client.post<ApiSuccess<ImportJob>>('/imports', form, {
+        timeout: FILE_TIMEOUT_MS,
         onUploadProgress: (e) => {
           if (e.total) onProgress?.(e.loaded / e.total);
         },
@@ -59,9 +62,31 @@ export function useUploadImport() {
   });
 }
 
-export interface ConfirmInput {
+export interface CheckInput {
   mapping: ImportMapping;
   keepExtra: boolean;
+}
+
+/** Checks every row with this mapping (saves nothing). Kept while the mapping stays the same. */
+export function useImportCheck(id: string, input: CheckInput, enabled: boolean) {
+  return useQuery({
+    queryKey: ['import-check', id, input],
+    queryFn: async ({ signal }) =>
+      (
+        await client.post<ApiSuccess<ImportCheck>>(
+          `/imports/${encodeURIComponent(id)}/check`,
+          input,
+          { timeout: FILE_TIMEOUT_MS, signal },
+        )
+      ).data.data,
+    enabled,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
+
+export interface ConfirmInput extends CheckInput {
   duplicatePolicy: 'skip' | 'update';
   distribution: string;
 }
@@ -83,19 +108,11 @@ export function useConfirmImport() {
   });
 }
 
-/** Downloads the failed-rows CSV (needs the auth header, so it goes through axios). */
+/** Downloads the rows that were not imported, with reasons (needs the auth header, so it goes through axios). */
 export async function downloadErrorsCsv(job: Pick<ImportJob, 'id' | 'fileName'>): Promise<void> {
   const res = await client.get<Blob>(`/imports/${encodeURIComponent(job.id)}/errors.csv`, {
     responseType: 'blob',
+    timeout: FILE_TIMEOUT_MS,
   });
-  const url = URL.createObjectURL(res.data);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${job.fileName.replace(/\.csv$/i, '')}-failed-rows.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1_000);
+  saveBlob(res.data, `${job.fileName.replace(/\.csv$/i, '')}-not-imported.csv`);
 }
