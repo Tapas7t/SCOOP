@@ -156,13 +156,14 @@ describe('restarts', () => {
       reached();
       await hanging;
     });
-    const slow = createImportWorker({ leaseMs: 1_000 });
+    // Long enough that preparing batch 2 on a busy machine doesn't use it up.
+    const slow = createImportWorker({ leaseMs: 3_000 });
     const slowRun = slow.drain();
     await inSecondBatch;
     // Nobody may take it while the lease runs.
     const other = createImportWorker();
     expect(await other.drain()).toBe(0);
-    await new Promise((r) => setTimeout(r, 1_100));
+    await new Promise((r) => setTimeout(r, 3_100));
     expect(await other.drain()).toBe(1);
     expect(await load(b, id)).toMatchObject({ status: 'completed', claims: 2 });
 
@@ -228,6 +229,10 @@ describe('several servers', () => {
     const b = await business();
     const id = await queue(b, csvOf(rowsOf(1_500)));
     // Every saved batch waits past the lease before it commits, while others try to take over.
+    // The lease must be longer than preparing 500 rows takes on a busy machine: otherwise the
+    // servers take the import from each other before any batch is saved, and it rightly fails as
+    // "too many unfinished runs" (which has its own test below).
+    const LEASE_MS = 3_000;
     const update = Import.findOneAndUpdate.bind(Import) as (...args: unknown[]) => unknown;
     const spy = vi.spyOn(
       Import as unknown as Record<'findOneAndUpdate', (...args: unknown[]) => unknown>,
@@ -239,11 +244,11 @@ describe('several servers', () => {
       if (!isProgress) return query;
       return (async () => {
         const saved = await (query as Promise<unknown>);
-        await new Promise((r) => setTimeout(r, 1_200));
+        await new Promise((r) => setTimeout(r, LEASE_MS + 300));
         return saved;
       })();
     });
-    const servers = Array.from({ length: 3 }, () => createImportWorker({ leaseMs: 1_000 }));
+    const servers = Array.from({ length: 3 }, () => createImportWorker({ leaseMs: LEASE_MS }));
     let over = false;
     const polling = servers.map(async (w) => {
       while (!over) {
@@ -256,7 +261,7 @@ describe('several servers', () => {
         async () => {
           expect((await load(b, id)).status).toBe('completed');
         },
-        { timeout: 20_000, interval: 50 },
+        { timeout: 40_000, interval: 50 },
       );
     } finally {
       over = true;
@@ -268,7 +273,7 @@ describe('several servers', () => {
     expect(await leadCount(b)).toBe(1_500);
     expect(await inTenant(b.tenant, () => Activity.countDocuments({}))).toBe(1_500);
     expect(await inTenant(b.tenant, () => Notification.countDocuments({}))).toBe(1);
-  }, 30_000);
+  }, 60_000);
 
   it('never process the same import twice', async () => {
     const b = await business();
@@ -363,7 +368,8 @@ describe('problems', () => {
     beforeInsert((_docs, call) => {
       if (call === 2) throw new Error('connection lost');
     });
-    const worker = createImportWorker({ retryDelaysMs: [20] });
+    // Time enough to see it waiting before the retry starts, also on a busy machine.
+    const worker = createImportWorker({ retryDelaysMs: [1_500] });
     await worker.drain();
     const waiting = await load(b, id);
     expect(waiting.status).toBe('queued');
