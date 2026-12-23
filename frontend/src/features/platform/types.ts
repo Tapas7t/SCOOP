@@ -83,6 +83,8 @@ export interface DecisionResult {
 
 export interface CreateTenantInput {
   name: string;
+  country: string;
+  currency: string;
   timezone: string;
   adminName: string;
   adminEmail: string;

@@ -271,6 +271,43 @@ describe('POST /platform/tenants', () => {
     });
   });
 
+  it.each([
+    [{ country: 'GB', currency: 'GBP' }, 'GB', 'GBP'],
+    [{ country: 'KH', currency: 'USD' }, 'KH', 'USD'], // in use besides the riel
+    [{ country: 'AE' }, 'AE', 'AED'], // the country's main currency
+    [{}, 'IN', 'INR'], // callers from before the two fields existed
+  ])('stores the country and currency: %o', async (sent, country, currency) => {
+    const slug = `region-${country.toLowerCase()}`;
+    const res = await createTenant({
+      name: slug,
+      adminName: 'R',
+      adminEmail: `${slug}@region.example`,
+      ...sent,
+    });
+    expect(res.status).toBe(201);
+    expect(dataOf<{ tenant: object }>(res).tenant).toMatchObject({ country, currency });
+    expect(await Tenant.findOne({ slug }).orFail()).toMatchObject({ country, currency });
+  });
+
+  it.each([
+    [{ country: 'GB', currency: 'INR' }, 'currency'],
+    [{ currency: 'USD' }, 'currency'], // no country means India
+    [{ country: 'IN', currency: 'inr' }, 'currency'],
+    [{ country: 'ZZ', currency: 'USD' }, 'country'],
+    [{ country: 'India', currency: 'INR' }, 'country'],
+  ])('refuses %o and creates nothing', async (sent, field) => {
+    const before = await Tenant.countDocuments();
+    const res = await createTenant({
+      name: 'Bad Region',
+      adminName: 'R',
+      adminEmail: 'bad@region.example',
+      ...sent,
+    });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: { fields: { [field]: anyArray } } });
+    expect(await Tenant.countDocuments()).toBe(before);
+  });
+
   it('slugify handles accents, symbols and empty names', () => {
     expect(slugify('  Café Délice & Co!! ')).toBe('cafe-delice-co');
     expect(slugify('!!!')).toBe('business');
@@ -309,6 +346,68 @@ describe('GET /platform/tenants', () => {
       .set(auth(platformToken));
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ error: { fields: { 'query.limit': anyArray } } });
+  });
+
+  describe('search', () => {
+    interface ListBody {
+      data: { name: string }[];
+      pagination: { total: number; totalPages: number };
+    }
+    const find = async (query: Record<string, string | number>) => {
+      const res = await request(app)
+        .get('/api/v1/platform/tenants')
+        .query(query)
+        .set(auth(platformToken));
+      expect(res.status).toBe(200);
+      const { data, pagination } = res.body as ListBody;
+      return { names: data.map((t) => t.name), ...pagination };
+    };
+
+    beforeAll(async () => {
+      const createdAt = new Date('2020-01-01T00:00:00.000Z'); // all at once, older than the rest
+      await Tenant.create(
+        ([1, 2, 3, 4, 5] as const).map((n) => ({
+          name: `Zephyr (${String(n)})`,
+          slug: `zephyr-${String(n)}`,
+          status: n === 5 ? ('suspended' as const) : ('active' as const),
+          timezone: n === 1 ? 'Pacific/Auckland' : 'Asia/Kolkata',
+          createdAt,
+        })),
+      );
+      await Tenant.create({ name: 'Zephyr gone', slug: 'zephyr-gone', status: 'deleted' });
+    });
+    afterAll(async () => {
+      await Tenant.deleteMany({ slug: /^zephyr-/ });
+    });
+
+    it('covers every page, and counts only what matches', async () => {
+      const pages = [];
+      for (const page of [1, 2, 3]) pages.push(await find({ search: 'zephyr', limit: 2, page }));
+      expect(pages.map((p) => [p.total, p.totalPages, p.names.length])).toEqual([
+        [5, 3, 2],
+        [5, 3, 2],
+        [5, 3, 1],
+      ]);
+      // Same creation time: still each business exactly once.
+      expect(new Set(pages.flatMap((p) => p.names)).size).toBe(5);
+    });
+
+    it('combines with the status, and matches slug and time zone', async () => {
+      expect((await find({ search: 'ZEPHYR', status: 'suspended' })).names).toEqual(['Zephyr (5)']);
+      expect((await find({ search: 'zephyr-3' })).names).toEqual(['Zephyr (3)']);
+      expect((await find({ search: 'auckland' })).names).toEqual(['Zephyr (1)']);
+    });
+
+    it('takes the text literally, and an empty one as no search', async () => {
+      expect((await find({ search: 'zephyr (2)' })).names).toEqual(['Zephyr (2)']);
+      expect((await find({ search: 'zeph.*' })).total).toBe(0);
+      expect((await find({ search: '  ' })).total).toBe((await find({})).total);
+    });
+
+    it('is for platform owners only', async () => {
+      const res = await request(app).get('/api/v1/platform/tenants?search=zephyr');
+      expect(res.status).toBe(401);
+    });
   });
 });
 

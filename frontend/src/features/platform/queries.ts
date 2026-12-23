@@ -1,10 +1,4 @@
-import {
-  keepPreviousData,
-  type QueryClient,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Paginated } from '../../lib/api/types';
 import {
   createTenant,
@@ -25,11 +19,17 @@ import type {
 
 export const tenantsKey = ['platform', 'tenants'] as const;
 
-export function useTenants(page: number, limit = 20, status?: TenantStatus) {
+export function useTenants(page: number, limit = 20, status?: TenantStatus, search = '') {
+  const filters = { page, limit, status: status ?? 'all', search };
   return useQuery({
-    queryKey: [...tenantsKey, { page, limit, status: status ?? 'all' }],
-    queryFn: () => listTenants({ page, limit, ...(status ? { status } : {}) }),
-    placeholderData: keepPreviousData,
+    queryKey: [...tenantsKey, filters],
+    queryFn: () =>
+      listTenants({ page, limit, ...(status ? { status } : {}), ...(search ? { search } : {}) }),
+    // The last rows stay while another page loads, but never under another status's heading.
+    placeholderData: (previous, query) => {
+      const last = query?.queryKey[2] as typeof filters | undefined;
+      return last?.status === filters.status ? previous : undefined;
+    },
   });
 }
 
@@ -53,14 +53,14 @@ export function usePlatformOverviewCounts() {
   return { total, active, suspended };
 }
 
-/** One business, kept current after every action. Starts from the list row it was opened from. */
+/** One business, asked for every time it is opened and kept current after every action. */
 export function useTenant(row: TenantListItem | null) {
   const id = row?.id ?? '';
   return useQuery({
     queryKey: [...tenantsKey, 'one', id],
     queryFn: () => getTenant(id),
     enabled: row !== null,
-    ...(row ? { placeholderData: row } : {}),
+    refetchOnMount: 'always',
   });
 }
 

@@ -1,15 +1,14 @@
 import { useState } from 'react';
 import { PlusIcon } from '../../../components/icons';
 import { Button } from '../../../components/ui/Button';
-import { Drawer } from '../../../components/ui/Drawer';
 import { PageHeader } from '../../../components/ui/Panel';
-import { CreateTenantForm } from '../components/CreateTenantForm';
+import { CreateTenantDrawer } from '../components/CreateTenantDrawer';
 import { PendingSignups } from '../components/PendingSignups';
 import { SignupModeCard } from '../components/SignupModeCard';
 import { TenantDetailDrawer } from '../components/TenantDetailDrawer';
-import { TenantList } from '../components/TenantList';
+import { type TenantFilters, TenantList } from '../components/TenantList';
 import { usePendingTenants, usePlatformOverviewCounts } from '../queries';
-import type { TenantListItem, TenantStatus } from '../types';
+import type { TenantListItem } from '../types';
 
 function OverviewMetric({
   label,
@@ -47,10 +46,17 @@ function OverviewMetric({
   );
 }
 
+const ALL_BUSINESSES: TenantFilters = { status: 'all', search: '', page: 1 };
+
 export function TenantsPage() {
-  const [statusFilter, setStatusFilter] = useState<'all' | TenantStatus>('all');
+  const [filters, setFilters] = useState<TenantFilters>(ALL_BUSINESSES);
   const [selectedTenant, setSelectedTenant] = useState<TenantListItem | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+
+  // A card shows everything it counted: from the first page, without a search.
+  const showStatus = (status: TenantFilters['status']) => {
+    setFilters({ ...ALL_BUSINESSES, status });
+  };
 
   const counts = usePlatformOverviewCounts();
   const pending = usePendingTenants();
@@ -77,35 +83,35 @@ export function TenantsPage() {
         <OverviewMetric
           label="Total businesses"
           value={counts.total.data?.pagination.total}
-          active={statusFilter === 'all'}
+          active={filters.status === 'all'}
           onClick={() => {
-            setStatusFilter('all');
+            showStatus('all');
           }}
         />
         <OverviewMetric
           label="Active businesses"
           value={counts.active.data?.pagination.total}
           tone="green"
-          active={statusFilter === 'active'}
+          active={filters.status === 'active'}
           onClick={() => {
-            setStatusFilter('active');
+            showStatus('active');
           }}
         />
         <OverviewMetric
           label="Pending approvals"
           value={pending.data?.pagination.total}
           tone="amber"
-          active={statusFilter === 'pending'}
+          active={filters.status === 'pending'}
           onClick={() => {
-            setStatusFilter('pending');
+            showStatus('pending');
           }}
         />
         <OverviewMetric
           label="Suspended businesses"
           value={counts.suspended.data?.pagination.total}
-          active={statusFilter === 'suspended'}
+          active={filters.status === 'suspended'}
           onClick={() => {
-            setStatusFilter('suspended');
+            showStatus('suspended');
           }}
         />
       </section>
@@ -115,8 +121,10 @@ export function TenantsPage() {
         <div className="min-w-0 space-y-6">
           <PendingSignups />
           <TenantList
-            statusFilter={statusFilter}
-            onStatusFilterChange={setStatusFilter}
+            filters={filters}
+            onFiltersChange={(change) => {
+              setFilters((current) => ({ ...current, ...change }));
+            }}
             onSelectTenant={setSelectedTenant}
           />
         </div>
@@ -127,16 +135,12 @@ export function TenantsPage() {
       </div>
 
       {/* Create Business Drawer */}
-      <Drawer
+      <CreateTenantDrawer
         open={createOpen}
         onClose={() => {
           setCreateOpen(false);
         }}
-        label="Add a business"
-        title={<h2 className="text-base font-semibold text-gray-900">Add a business</h2>}
-      >
-        <CreateTenantForm />
-      </Drawer>
+      />
 
       {/* Business Detail Drawer */}
       <TenantDetailDrawer

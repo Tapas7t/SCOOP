@@ -68,7 +68,7 @@ function setup(handler: (call: Call) => FakeReply) {
 }
 
 describe('TenantsPage (Platform Owner Dashboard)', () => {
-  it('renders overview metrics, status filtering, current-page search, and business detail drawer', async () => {
+  it('renders overview metrics, status filtering, search, and business detail drawer', async () => {
     const acme = makeTenant({ id: 't1', name: 'Acme Realty', status: 'active' });
     const urban = makeTenant({
       id: 't2',
@@ -82,6 +82,9 @@ describe('TenantsPage (Platform Owner Dashboard)', () => {
       if (call.url === '/platform/settings') return ok({ signupMode: 'approval' });
       if (call.url === '/platform/tenants' && call.method === 'GET') {
         const status = call.params.status;
+        if (call.params.search === 'Urban') {
+          return ok([urban], { pagination: { total: 1, page: 1, limit: 20, totalPages: 1 } });
+        }
         if (call.params.limit === 1) {
           const total = status === 'active' ? 12 : status === 'suspended' ? 2 : 15;
           return ok([acme], { pagination: { total, page: 1, limit: 1, totalPages: total } });
@@ -112,20 +115,24 @@ describe('TenantsPage (Platform Owner Dashboard)', () => {
     expect(await within(overview).findByText('1')).toBeInTheDocument();
     expect(await within(overview).findByText('2')).toBeInTheDocument();
 
-    // Search filters loaded businesses
-    await user.type(screen.getByLabelText('Filter loaded businesses'), 'Urban');
-    expect(screen.queryByRole('button', { name: 'Details for Acme Realty' })).toBeNull();
+    // Search asks the server
+    await user.type(screen.getByLabelText('Search businesses'), 'Urban');
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Details for Acme Realty' })).toBeNull();
+    });
     expect(
       screen.getAllByRole('button', { name: 'Details for Urban Homes' }).length,
     ).toBeGreaterThan(0);
-    await user.clear(screen.getByLabelText('Filter loaded businesses'));
+    await user.clear(screen.getByLabelText('Search businesses'));
 
     // Open business detail drawer
-    const acmeDetails = screen.getAllByRole('button', { name: 'Details for Acme Realty' })[0];
+    const acmeDetails = (
+      await screen.findAllByRole('button', { name: 'Details for Acme Realty' })
+    )[0];
     expect(acmeDetails).toBeDefined();
     if (acmeDetails) await user.click(acmeDetails);
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByText('acme-realty')).toBeInTheDocument();
+    expect(await within(drawer).findByText('acme-realty')).toBeInTheDocument();
     expect(within(drawer).getByText(/Asia\/Kolkata/)).toBeInTheDocument();
 
     // Suspend from drawer with confirmation
@@ -167,7 +174,12 @@ describe('TenantsPage (Platform Owner Dashboard)', () => {
           data: {
             success: true,
             data: {
-              tenant: makeTenant({ name: 'Apex Finance', timezone: 'Europe/London' }),
+              tenant: makeTenant({
+                name: 'Apex Finance',
+                timezone: 'Europe/London',
+                country: 'IE',
+                currency: 'EUR',
+              }),
               admin: {
                 id: 'u1',
                 name: 'Maya Lin',
@@ -187,9 +199,10 @@ describe('TenantsPage (Platform Owner Dashboard)', () => {
     await user.click(await screen.findByRole('button', { name: /Add business/i }));
     const drawer = await screen.findByRole('dialog');
 
-    // Default timezone is Asia/Kolkata
+    // Nothing is assumed about where the business is
     const tzCombobox = within(drawer).getByRole('combobox', { name: /Time zone/i });
-    expect(tzCombobox).toHaveTextContent('Asia/Kolkata');
+    expect(tzCombobox).toHaveTextContent('Select a time zone');
+    await user.selectOptions(within(drawer).getByLabelText('Country'), 'IE');
 
     // Search and select Europe/London
     await user.click(tzCombobox);
@@ -210,6 +223,8 @@ describe('TenantsPage (Platform Owner Dashboard)', () => {
           url: '/platform/tenants',
           body: {
             name: 'Apex Finance',
+            country: 'IE',
+            currency: 'EUR',
             timezone: 'Europe/London',
             adminName: 'Maya Lin',
             adminEmail: 'maya@apex.example',

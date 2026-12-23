@@ -4,6 +4,8 @@ import { Alert } from '../../../components/ui/Alert';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Drawer } from '../../../components/ui/Drawer';
+import { EmptyState, ErrorState } from '../../../components/ui/EmptyState';
+import { SkeletonBlock } from '../../../components/ui/Skeleton';
 import { toApiError } from '../../../lib/api/errors';
 import { formatPhone } from '../../../lib/format';
 import { INDUSTRY_LABELS } from '../../auth/industries';
@@ -35,13 +37,17 @@ export function TenantDetailDrawer({ tenant, onClose }: TenantDetailDrawerProps)
 
 function TenantDetails({ tenant: row, onClose }: TenantDetailDrawerProps) {
   const current = useTenant(row);
-  const tenant = row && (current.data ?? row);
+  const [openedAt] = useState(() => Date.now());
+  const loadError = current.error ? toApiError(current.error) : null;
   // A backend older than this page has no such route (404) and sends no `admins`: expected for a
   // few minutes during a deploy, and the list row is enough. Any other failure is shown.
-  const refreshError =
-    current.error && !(row?.admins === undefined && toApiError(current.error).status === 404)
-      ? toApiError(current.error)
-      : null;
+  const oldBackend = loadError?.status === 404 && row?.admins === undefined;
+  const gone = loadError?.status === 404 && !oldBackend;
+  // Only what the server said since this was opened: the list row and an earlier visit's answer
+  // may be out of date, and the actions below depend on the status.
+  const loaded = current.data && current.dataUpdatedAt >= openedAt ? current.data : null;
+  const tenant = gone ? null : (loaded ?? (oldBackend ? row : null));
+  const refreshError = oldBackend ? null : loadError;
   const updateStatus = useUpdateTenantStatus();
   const { decide, deciding } = useTenantDecision();
   const [confirmSuspend, setConfirmSuspend] = useState(false);
@@ -59,18 +65,32 @@ function TenantDetails({ tenant: row, onClose }: TenantDetailDrawerProps) {
 
   return (
     <Drawer
-      open={tenant !== null}
+      open={row !== null}
       onClose={handleClose}
       label="Business details"
       title={
-        tenant ? (
+        row ? (
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="truncate text-base font-semibold text-gray-900">{tenant.name}</h2>
-            <Badge tone={STATUS_TONE[tenant.status]}>{tenant.status}</Badge>
+            <h2 className="truncate text-base font-semibold text-gray-900">
+              {(tenant ?? row).name}
+            </h2>
+            {tenant && <Badge tone={STATUS_TONE[tenant.status]}>{tenant.status}</Badge>}
           </div>
         ) : undefined
       }
     >
+      {!tenant &&
+        (gone ? (
+          <EmptyState title="This business no longer exists">
+            It was deleted after the list was loaded.
+          </EmptyState>
+        ) : loadError && !current.isFetching ? (
+          <ErrorState error={current.error} onRetry={() => void current.refetch()} />
+        ) : (
+          <div className="rounded-xl border border-gray-200 bg-white p-4">
+            <SkeletonBlock label="Loading business details" rows={6} />
+          </div>
+        ))}
       {tenant && (
         <div className="space-y-5">
           {actionNotice && <Alert tone="success">{actionNotice}</Alert>}
@@ -78,7 +98,14 @@ function TenantDetails({ tenant: row, onClose }: TenantDetailDrawerProps) {
           {refreshError && (
             <Alert tone="error">
               Couldn&apos;t load the latest details, so these may be out of date.{' '}
-              {refreshError.message}
+              {refreshError.message}{' '}
+              <button
+                type="button"
+                className="font-semibold underline"
+                onClick={() => void current.refetch()}
+              >
+                Try again
+              </button>
             </Alert>
           )}
 

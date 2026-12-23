@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BanIcon, CheckCircleIcon, SearchIcon } from '../../../components/icons';
 import { Alert } from '../../../components/ui/Alert';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
-import { EmptyState } from '../../../components/ui/EmptyState';
+import { EmptyState, ErrorState } from '../../../components/ui/EmptyState';
 import { Pagination } from '../../../components/ui/Pagination';
 import { Panel } from '../../../components/ui/Panel';
 import { Segment, SegmentedControl } from '../../../components/ui/SegmentedControl';
@@ -11,6 +11,7 @@ import { Spinner } from '../../../components/ui/Spinner';
 import { TableShell, TD, TH } from '../../../components/ui/Table';
 import { toApiError } from '../../../lib/api/errors';
 import { INDUSTRY_LABELS } from '../../auth/industries';
+import { useDebounced } from '../../leads/useDebounced';
 import { type DecisionInput, type DecisionOutcome, useTenantDecision } from '../decisions';
 import { useTenants, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
@@ -128,17 +129,26 @@ function ApproveRejected({
   );
 }
 
+export interface TenantFilters {
+  status: 'all' | TenantStatus;
+  search: string;
+  page: number;
+}
+
 export function TenantList({
-  statusFilter,
-  onStatusFilterChange,
+  filters,
+  onFiltersChange,
   onSelectTenant,
 }: {
-  statusFilter: 'all' | TenantStatus;
-  onStatusFilterChange: (next: 'all' | TenantStatus) => void;
+  filters: TenantFilters;
+  /** Merged into `filters`. A new status or search comes with page 1. */
+  onFiltersChange: (change: Partial<TenantFilters>) => void;
   onSelectTenant: (tenant: TenantListItem) => void;
 }) {
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const { status, page } = filters;
+  const typed = filters.search.trim();
+  const debounced = useDebounced(typed);
+  const search = typed === '' ? '' : debounced; // clearing applies at once
   // Kept here, not in the row: an approved business leaves the "Rejected" list.
   const { decide, deciding } = useTenantDecision();
   const [notice, setNotice] = useState<DecisionOutcome | null>(null);
@@ -149,53 +159,56 @@ export function TenantList({
     });
   };
 
-  const tenants = useTenants(page, 20, statusFilter === 'all' ? undefined : statusFilter);
+  const tenants = useTenants(page, 20, status === 'all' ? undefined : status, search);
+  // Shown while the next page or search result is on its way.
+  const updating = tenants.isPlaceholderData || search !== typed;
+
+  // The page can be gone: businesses left this status, or were deleted.
+  const lastPage = tenants.isPlaceholderData
+    ? undefined
+    : tenants.data && Math.max(1, tenants.data.pagination.totalPages);
+  useEffect(() => {
+    if (lastPage !== undefined && page > lastPage) onFiltersChange({ page: lastPage });
+  }, [lastPage, page, onFiltersChange]);
 
   const handleStatusChange = (next: 'all' | TenantStatus) => {
-    setPage(1);
     setNotice(null);
-    onStatusFilterChange(next);
+    onFiltersChange({ status: next, page: 1 });
   };
 
-  if (tenants.isPending) {
-    return (
-      <div role="status" className="flex justify-center py-12 text-brand-600">
-        <Spinner className="size-6" />
-        <span className="sr-only">Loading businesses</span>
-      </div>
-    );
-  }
   // A failed refresh keeps the last list, and any message with it.
-  if (!tenants.data) {
-    return <Alert tone="error">{toApiError(tenants.error).message}</Alert>;
-  }
-
-  const { data, pagination } = tenants.data;
-  const q = search.trim().toLowerCase();
-  const visible = q
-    ? data.filter(
-        (t) =>
-          t.name.toLowerCase().includes(q) ||
-          t.slug.toLowerCase().includes(q) ||
-          t.timezone.toLowerCase().includes(q),
-      )
-    : data;
+  const visible = tenants.data?.data;
+  const pagination = tenants.data?.pagination;
+  const count = pagination
+    ? `${String(pagination.total)} ${status === 'all' ? 'total' : status} business${pagination.total === 1 ? '' : 'es'}${search ? ` matching “${search}”` : ''}.`
+    : null;
 
   return (
     <Panel
       title="Businesses"
-      description={`${String(pagination.total)} ${statusFilter === 'all' ? 'total' : statusFilter} business${pagination.total === 1 ? '' : 'es'}.`}
+      description={
+        <span aria-live="polite">
+          {count === null
+            ? tenants.isPending
+              ? 'Loading…'
+              : 'Not loaded.'
+            : updating
+              ? 'Updating…'
+              : count}
+        </span>
+      }
       bodyClassName=""
       actions={
         <div className="relative w-full sm:w-64">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-gray-400" />
           <input
             type="search"
-            value={search}
-            aria-label="Filter loaded businesses"
-            placeholder="Filter this page (name, slug, timezone)"
+            value={filters.search}
+            maxLength={120}
+            aria-label="Search businesses"
+            placeholder="Search businesses"
             onChange={(e) => {
-              setSearch(e.target.value);
+              onFiltersChange({ search: e.target.value, page: 1 });
             }}
             className="min-h-9 w-full rounded-lg border border-gray-300 bg-white py-1.5 pr-3 pl-9 text-sm text-gray-900 focus:border-brand-500 focus:outline-none"
           />
@@ -207,7 +220,7 @@ export function TenantList({
           {STATUS_FILTERS.map((f) => (
             <Segment
               key={f.value}
-              pressed={statusFilter === f.value}
+              pressed={status === f.value}
               onClick={() => {
                 handleStatusChange(f.value);
               }}
@@ -224,16 +237,43 @@ export function TenantList({
         </div>
       )}
 
-      {visible.length === 0 ? (
+      {!visible ? (
+        tenants.isFetching ? (
+          <div role="status" className="flex justify-center py-12 text-brand-600">
+            <Spinner className="size-6" />
+            <span className="sr-only">Loading businesses</span>
+          </div>
+        ) : (
+          <ErrorState error={tenants.error} onRetry={() => void tenants.refetch()} />
+        )
+      ) : visible.length === 0 ? (
         <div className="p-6">
-          <EmptyState title={q ? 'No matching businesses on this page' : 'No businesses found'}>
-            {q
-              ? 'Clear the search filter or check another page.'
-              : 'No workspaces match the selected status filter.'}
-          </EmptyState>
+          {search ? (
+            <EmptyState
+              title="No matching businesses"
+              action={
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    onFiltersChange({ search: '', page: 1 });
+                  }}
+                >
+                  Clear search
+                </Button>
+              }
+            >
+              Nothing {status === 'all' ? '' : `with status “${status}” `}matches “{search}”.
+            </EmptyState>
+          ) : (
+            <EmptyState title="No businesses found">
+              {status === 'all'
+                ? 'Businesses appear here once they are added or sign up.'
+                : 'No workspaces match the selected status filter.'}
+            </EmptyState>
+          )}
         </div>
       ) : (
-        <>
+        <div aria-busy={updating} className={updating ? 'opacity-60 transition-opacity' : ''}>
           {/* Mobile cards */}
           <ul className="divide-y divide-gray-100 md:hidden" aria-label="Businesses">
             {visible.map((tenant) => (
@@ -377,16 +417,18 @@ export function TenantList({
               ))}
             </TableShell>
           </div>
-        </>
+        </div>
       )}
 
-      {pagination.totalPages > 1 && (
+      {pagination && pagination.totalPages > 1 && (
         <div className="border-t border-gray-100 px-6 py-4">
           <Pagination
             page={page}
             totalPages={pagination.totalPages}
             total={pagination.total}
-            onPage={setPage}
+            onPage={(next) => {
+              onFiltersChange({ page: next });
+            }}
           />
         </div>
       )}

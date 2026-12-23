@@ -38,6 +38,8 @@ export async function listTenants(params: {
   page: number;
   limit: number;
   status?: TenantStatus;
+  /** Part of the name, slug or time zone; over all pages. */
+  search?: string;
 }): Promise<Paginated<TenantListItem>> {
   const res = await platformClient.get<Paginated<TenantListItem>>('/platform/tenants', { params });
   return res.data;

@@ -13,9 +13,12 @@ export function TimezoneSelector({ value, onChange, error }: TimezoneSelectorPro
   const listboxId = `${id}-listbox`;
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
+  const optionId = (index: number) => `${id}-option-${String(index)}`;
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -35,9 +38,9 @@ export function TimezoneSelector({ value, onChange, error }: TimezoneSelectorPro
   );
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options.slice(0, 80);
-    return options.filter((opt) => opt.searchText.includes(q)).slice(0, 80);
+    // "new york" finds America/New_York.
+    const words = query.toLowerCase().replaceAll('_', ' ').split(/\s+/).filter(Boolean);
+    return options.filter((opt) => words.every((word) => opt.searchText.includes(word)));
   }, [options, query]);
 
   useEffect(() => {
@@ -61,10 +64,27 @@ export function TimezoneSelector({ value, onChange, error }: TimezoneSelectorPro
     }
   }, [open]);
 
+  useEffect(() => {
+    if (open) listRef.current?.children[activeIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [open, activeIndex]);
+
+  const openList = () => {
+    setQuery('');
+    setActiveIndex(
+      Math.max(
+        options.findIndex((opt) => opt.id === value),
+        0,
+      ),
+    );
+    setOpen(true);
+  };
+  const closeList = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
   const selectOption = (tz: string) => {
     onChange(tz);
-    setOpen(false);
-    setQuery('');
+    closeList();
   };
 
   return (
@@ -74,6 +94,7 @@ export function TimezoneSelector({ value, onChange, error }: TimezoneSelectorPro
       </label>
 
       <button
+        ref={triggerRef}
         id={id}
         type="button"
         role="combobox"
@@ -83,30 +104,63 @@ export function TimezoneSelector({ value, onChange, error }: TimezoneSelectorPro
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : hintId}
         onClick={() => {
-          setOpen((prev) => !prev);
-          setActiveIndex(0);
+          if (open) closeList();
+          else openList();
+        }}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            openList();
+          }
         }}
         className={`mt-1 flex min-h-10 w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left text-sm text-gray-900 focus:outline-2 focus:outline-offset-0 ${
           error ? 'border-red-500 focus:outline-red-500' : 'border-gray-300 focus:outline-brand-500'
         }`}
       >
-        <span className="min-w-0 truncate">
-          <span className="font-medium text-gray-900">{selected.label}</span>{' '}
-          <span className="text-xs text-gray-500 tabular-nums">
-            · {selected.id} · {selected.offset}
+        {value === '' ? (
+          <span className="text-gray-500">Select a time zone</span>
+        ) : (
+          <span className="min-w-0 truncate">
+            <span className="font-medium text-gray-900">{selected.label}</span>{' '}
+            <span className="text-xs text-gray-500 tabular-nums">
+              · {selected.id} · {selected.offset}
+            </span>
           </span>
-        </span>
+        )}
         <ChevronDownIcon className="size-4 shrink-0 text-gray-500" />
       </button>
 
       {open && (
-        <div className="absolute right-0 left-0 z-30 mt-1.5 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
+        <div
+          onBlur={(e) => {
+            // Tabbed away: don't leave the list open over the next field.
+            if (e.relatedTarget && !containerRef.current?.contains(e.relatedTarget)) setOpen(false);
+          }}
+          // A press on the list leaves the focus in the search box.
+          onMouseDown={(e) => {
+            if (e.target !== searchInputRef.current) e.preventDefault();
+          }}
+          // Escape closes only this list, not the form around it.
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            e.stopPropagation();
+            closeList();
+          }}
+          className="absolute right-0 left-0 z-30 mt-1.5 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg"
+        >
           <div className="border-b border-gray-100 p-2">
             <div className="relative">
               <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-gray-400" />
               <input
                 ref={searchInputRef}
                 type="search"
+                role="combobox"
+                autoComplete="off"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls={listboxId}
+                aria-activedescendant={filtered[activeIndex] ? optionId(activeIndex) : undefined}
                 value={query}
                 aria-label="Search timezones"
                 placeholder="Search city, region, or IANA ID (e.g. Kolkata, London, UTC+05:30)"
@@ -121,12 +175,9 @@ export function TimezoneSelector({ value, onChange, error }: TimezoneSelectorPro
                   } else if (e.key === 'ArrowUp') {
                     e.preventDefault();
                     setActiveIndex((i) => Math.max(i - 1, 0));
-                  } else if (e.key === 'Enter' && filtered[activeIndex]) {
-                    e.preventDefault();
-                    selectOption(filtered[activeIndex].id);
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setOpen(false);
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault(); // never submits the form from here
+                    if (filtered[activeIndex]) selectOption(filtered[activeIndex].id);
                   }
                 }}
                 className="w-full rounded-lg border border-gray-200 bg-gray-50 py-1.5 pr-3 pl-8 text-sm text-gray-900 focus:border-brand-500 focus:bg-white focus:outline-none"
@@ -134,48 +185,54 @@ export function TimezoneSelector({ value, onChange, error }: TimezoneSelectorPro
             </div>
           </div>
 
+          <p
+            role="status"
+            className={filtered.length === 0 ? 'px-3 py-2 text-sm text-gray-500' : 'sr-only'}
+          >
+            {filtered.length === 0
+              ? 'No matching time zones.'
+              : `${String(filtered.length)} time zones`}
+          </p>
           <ul
+            ref={listRef}
             id={listboxId}
             role="listbox"
             aria-label="Time zones"
             className="max-h-60 overflow-y-auto py-1"
           >
-            {filtered.length === 0 ? (
-              <li className="px-3 py-2 text-sm text-gray-500">No matching IANA timezones.</li>
-            ) : (
-              filtered.map((opt, idx) => {
-                const isSelected = opt.id === value;
-                const isActive = idx === activeIndex;
-                return (
-                  <li
-                    key={opt.id}
-                    role="option"
-                    aria-selected={isSelected}
-                    onMouseEnter={() => {
-                      setActiveIndex(idx);
-                    }}
-                    onClick={() => {
-                      selectOption(opt.id);
-                    }}
-                    className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-sm ${
-                      isActive
-                        ? 'bg-brand-50 text-brand-900'
-                        : isSelected
-                          ? 'bg-gray-50 font-medium text-gray-900'
-                          : 'text-gray-700 hover:bg-gray-50'
-                    }`}
-                  >
-                    <span className="min-w-0 truncate">
-                      <span className="font-medium">{opt.label}</span>{' '}
-                      <span className="text-xs text-gray-500">{opt.id}</span>
-                    </span>
-                    <span className="shrink-0 text-xs font-medium text-gray-500 tabular-nums">
-                      {opt.offset}
-                    </span>
-                  </li>
-                );
-              })
-            )}
+            {filtered.map((opt, idx) => {
+              const isSelected = opt.id === value;
+              const isActive = idx === activeIndex;
+              return (
+                <li
+                  key={opt.id}
+                  id={optionId(idx)}
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseEnter={() => {
+                    setActiveIndex(idx);
+                  }}
+                  onClick={() => {
+                    selectOption(opt.id);
+                  }}
+                  className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-sm ${
+                    isActive
+                      ? 'bg-brand-50 text-brand-900'
+                      : isSelected
+                        ? 'bg-gray-50 font-medium text-gray-900'
+                        : 'text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  <span className="min-w-0 truncate">
+                    <span className="font-medium">{opt.label}</span>{' '}
+                    <span className="text-xs text-gray-500">{opt.id}</span>
+                  </span>
+                  <span className="shrink-0 text-xs font-medium text-gray-500 tabular-nums">
+                    {opt.offset}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

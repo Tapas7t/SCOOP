@@ -87,7 +87,7 @@ async function openDetails(user: ReturnType<typeof userEvent.setup>) {
   const buttons = await screen.findAllByRole('button', { name: 'Details for Acme Realty' });
   if (buttons[0]) await user.click(buttons[0]);
   const drawer = await screen.findByRole('dialog');
-  return within(within(drawer).getByRole('region', { name: 'Business admins' }));
+  return within(await within(drawer).findByRole('region', { name: 'Business admins' }));
 }
 const sent = (status: 'pending' | 'failed', auditRecorded = true) =>
   ok({
@@ -224,6 +224,7 @@ describe('adding a business', () => {
     await user.click(await screen.findByRole('button', { name: /Add business/i }));
     const drawer = within(await screen.findByRole('dialog'));
     await user.type(drawer.getByLabelText('Business name'), 'Apex');
+    await user.selectOptions(drawer.getByLabelText('Country'), 'India');
     await user.type(drawer.getByLabelText('First admin name'), 'Maya');
     await user.type(drawer.getByLabelText('First admin email'), 'asha@acme.example');
     await user.click(drawer.getByRole('button', { name: 'Create business' }));
@@ -400,6 +401,7 @@ describe('with the old or the new backend', () => {
     await user.click(await screen.findByRole('button', { name: /Add business/i }));
     const drawer = within(await screen.findByRole('dialog'));
     await user.type(drawer.getByLabelText('Business name'), 'Apex');
+    await user.selectOptions(drawer.getByLabelText('Country'), 'India');
     await user.type(drawer.getByLabelText('First admin name'), 'Maya');
     await user.type(drawer.getByLabelText('First admin email'), 'maya@apex.example');
     await user.click(drawer.getByRole('button', { name: 'Create business' }));
@@ -435,10 +437,12 @@ describe('with the old or the new backend', () => {
   it.each([
     ['a server error, old backend', oldRow(), fail(500, 'INTERNAL_ERROR', 'Something went wrong')],
     ['a server error, new backend', makeTenant([makeAdmin()]), fail(500, 'INTERNAL_ERROR', 'Oops')],
-    ['a 404 from the new backend', makeTenant([makeAdmin()]), notFound],
-  ])('still shows %s in the drawer', async (_what, row, reply) => {
+  ])('shows %s in the drawer instead of old details', async (_what, row, reply) => {
     const { user } = serve(row, reply);
-    await openDetails(user);
-    expect(await screen.findByRole('alert')).toHaveTextContent(/may be out of date/);
+    const [details] = await screen.findAllByRole('button', { name: 'Details for Acme Realty' });
+    if (details) await user.click(details);
+    const drawer = within(await screen.findByRole('dialog'));
+    expect(await drawer.findByRole('alert')).toHaveTextContent(/didn't load/);
+    expect(drawer.queryByRole('region', { name: 'Business admins' })).toBeNull();
   });
 });

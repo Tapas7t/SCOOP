@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { BuildingIcon } from '../../../components/icons';
@@ -11,33 +11,56 @@ import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
 import { INDUSTRIES, INDUSTRY_LABELS } from '../../auth/industries';
 import { emailField } from '../../auth/schemas';
+import { COUNTRY_OPTIONS, currenciesOf, currencyLabel } from '../countries';
 import { failureText } from '../invitations';
 import { useCreateTenant } from '../queries';
-import type { CreateTenantResult } from '../types';
+import type { CreateTenantInput, CreateTenantResult } from '../types';
 import { TimezoneSelector } from './TimezoneSelector';
-import { isValidIanaTimeZone } from './timezones';
+import { isValidIanaTimeZone, timeZonesOf } from './timezones';
 
-const createTenantSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(2, 'Use at least 2 characters')
-    .max(120, 'Use at most 120 characters'),
-  timezone: z
-    .string()
-    .trim()
-    .refine(isValidIanaTimeZone, { error: 'Select a valid IANA time zone, e.g. Asia/Kolkata' }),
-  adminName: z
-    .string()
-    .trim()
-    .min(1, "Enter the admin's name")
-    .max(100, 'Use at most 100 characters'),
-  adminEmail: emailField,
-  industry: z.enum(['real_estate', 'education', 'insurance', 'finance', 'other']),
-});
+const createTenantSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Use at least 2 characters')
+      .max(120, 'Use at most 120 characters'),
+    country: z.string().refine((c) => currenciesOf(c).length > 0, { error: 'Select a country' }),
+    currency: z.string(),
+    timezone: z.string().trim().refine(isValidIanaTimeZone, { error: 'Select a time zone' }),
+    adminName: z
+      .string()
+      .trim()
+      .min(1, "Enter the admin's name")
+      .max(100, 'Use at most 100 characters'),
+    adminEmail: emailField,
+    industry: z.enum(['real_estate', 'education', 'insurance', 'finance', 'other']),
+  })
+  .refine((v) => currenciesOf(v.country).includes(v.currency), {
+    path: ['currency'],
+    error: 'Select a currency used in this country',
+  });
 type CreateTenantValues = z.input<typeof createTenantSchema>;
 
-const FIELDS = ['name', 'timezone', 'adminName', 'adminEmail', 'industry'] as const;
+const FIELDS = [
+  'name',
+  'industry',
+  'country',
+  'currency',
+  'timezone',
+  'adminName',
+  'adminEmail',
+] as const;
+
+/** `saving`: sent to the server, no answer yet. */
+export type FormProgress = 'untouched' | 'edited' | 'saving';
+
+/** A backend older than this page ignores the two fields and uses its own defaults. */
+function regionWarning({ tenant }: CreateTenantResult, sent: CreateTenantInput): string {
+  return tenant.country === sent.country && tenant.currency === sent.currency
+    ? ''
+    : ` It was saved with country ${tenant.country} and currency ${tenant.currency}: its admin can correct this in Settings.`;
+}
 
 /** The business exists, but the email service didn't confirm the invite. */
 function undeliveredText({ tenant, admin, auditRecorded }: CreateTenantResult): string {
@@ -51,7 +74,11 @@ function undeliveredText({ tenant, admin, auditRecorded }: CreateTenantResult): 
   return `${tenant.name} was created, but the invite to ${admin.email} ${outcome}. ${failureText(reason)} Don't add the business again: open its details to resend the invite.`;
 }
 
-export function CreateTenantForm({ onCreated }: { onCreated?: () => void }) {
+export function CreateTenantForm({
+  onProgress,
+}: {
+  onProgress?: (progress: FormProgress) => void;
+}) {
   const createTenant = useCreateTenant();
   const [result, setResult] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -62,46 +89,74 @@ export function CreateTenantForm({ onCreated }: { onCreated?: () => void }) {
     control,
     setValue,
     setError,
-    formState: { errors, isSubmitting },
+    formState: { errors, isDirty, isSubmitting, isSubmitted },
   } = useForm<CreateTenantValues>({
     resolver: zodResolver(createTenantSchema),
     defaultValues: {
       name: '',
-      timezone: 'Asia/Kolkata',
+      country: '',
+      currency: '',
+      timezone: '',
       adminName: '',
       adminEmail: '',
       industry: 'other',
     },
   });
 
-  const timezoneValue = useWatch({ control, name: 'timezone' });
+  const [country, currency, timezoneValue] = useWatch({
+    control,
+    name: ['country', 'currency', 'timezone'],
+  });
+  const currencies = currenciesOf(country);
+  /** Picked by hand: another country doesn't change it. */
+  const [timezonePicked, setTimezonePicked] = useState(false);
+
+  const progress = isSubmitting ? 'saving' : isDirty ? 'edited' : 'untouched';
+  useEffect(() => {
+    onProgress?.(progress);
+  }, [onProgress, progress]);
+
+  // The country decides which currencies are possible, and suggests the rest.
+  const onCountryChange = (next: string) => {
+    const options = { shouldDirty: true, shouldValidate: isSubmitted };
+    setValue('currency', currenciesOf(next)[0] ?? '', options);
+    if (!timezonePicked) {
+      const zones = timeZonesOf(next);
+      setValue('timezone', zones.length === 1 ? (zones[0] ?? '') : '', options);
+    }
+  };
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
     setResult(null);
     try {
-      const created = await createTenant.mutateAsync({
+      const input: CreateTenantInput = {
         name: values.name.trim(),
+        country: values.country,
+        currency: values.currency,
         timezone: values.timezone.trim(),
         adminName: values.adminName.trim(),
         adminEmail: values.adminEmail.trim(),
         industry: values.industry,
-      });
-      const audit =
-        created.auditRecorded === false ? ' The delivery could not be added to the audit log.' : '';
+      };
+      const created = await createTenant.mutateAsync(input);
+      const extra =
+        (created.auditRecorded === false
+          ? ' The delivery could not be added to the audit log.'
+          : '') + regionWarning(created, input);
       setResult(
         created.inviteEmailSent
           ? {
-              tone: audit ? 'warning' : 'success',
-              text: `${created.tenant.name} created. Invite sent to ${created.admin.email}.${audit}`,
+              tone: extra ? 'warning' : 'success',
+              text: `${created.tenant.name} created. Invite sent to ${created.admin.email}.${extra}`,
             }
           : {
               tone: 'warning',
-              text: `${undeliveredText(created)}${audit}`,
+              text: `${undeliveredText(created)}${extra}`,
             },
       );
       reset();
-      onCreated?.();
+      setTimezonePicked(false);
     } catch (error) {
       const apiError = toApiError(error);
       // No answer, or a gateway gave up waiting for one (502-504).
@@ -146,9 +201,49 @@ export function CreateTenantForm({ onCreated }: { onCreated?: () => void }) {
         ))}
       </SelectField>
 
+      <div className="grid gap-4 sm:grid-cols-2">
+        <SelectField
+          label="Country"
+          hint="Also used to read phone numbers without a +country code."
+          error={errors.country?.message}
+          {...register('country', {
+            onChange: (e: { target: { value: string } }) => {
+              onCountryChange(e.target.value);
+            },
+          })}
+        >
+          <option value="">Select a country</option>
+          {COUNTRY_OPTIONS.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.name}
+            </option>
+          ))}
+        </SelectField>
+        {/* Controlled: its options change with the country. */}
+        <SelectField
+          label="Currency"
+          hint={
+            currencies.length > 1 ? 'More than one is in use in this country.' : 'For deal values.'
+          }
+          error={errors.currency?.message}
+          value={currency}
+          onChange={(e) => {
+            setValue('currency', e.target.value, { shouldDirty: true, shouldValidate: true });
+          }}
+        >
+          {currencies.length === 0 && <option value="">Select a country first</option>}
+          {currencies.map((code) => (
+            <option key={code} value={code}>
+              {currencyLabel(code)}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+
       <TimezoneSelector
         value={timezoneValue}
         onChange={(tz) => {
+          setTimezonePicked(true);
           setValue('timezone', tz, { shouldValidate: true, shouldDirty: true });
         }}
         error={errors.timezone?.message}

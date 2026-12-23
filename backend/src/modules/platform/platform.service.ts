@@ -17,7 +17,7 @@ import type { AuthService, IssuedInvite, RequestMeta } from '../auth/auth.servic
 import { hashPassword, upgradeHashIfNeeded, verifyPassword } from '../auth/password.js';
 import { Session } from '../auth/session.model.js';
 import { signPlatformAccessToken } from '../auth/tokens.js';
-import { Tenant, type TenantDocument, type TenantStatus } from '../tenants/tenant.model.js';
+import { Tenant, type TenantDocument } from '../tenants/tenant.model.js';
 import { User, type UserDocument } from '../users/user.model.js';
 import {
   PlatformAdmin,
@@ -60,6 +60,10 @@ function alreadyDecided(tenant: TenantDocument | null): AppError {
         }[tenant.status]
       : 'This business is not waiting for approval';
   return new AppError(409, 'CONFLICT', now);
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function systemContext(tenantId: Types.ObjectId): TenantContext {
@@ -413,13 +417,16 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
   }
 
   async function listTenants(query: ListTenantsQuery) {
-    const filter: { status: TenantStatus | { $ne: TenantStatus } } = {
-      status: query.status ?? { $ne: 'deleted' },
+    const pattern = query.search ? new RegExp(escapeRegex(query.search), 'i') : null;
+    const filter = {
+      status: query.status ?? { $ne: 'deleted' as const },
+      ...(pattern && { $or: [{ name: pattern }, { slug: pattern }, { timezone: pattern }] }),
     };
     const [total, tenants] = await Promise.all([
       Tenant.countDocuments(filter),
       Tenant.find(filter)
-        .sort({ createdAt: -1 })
+        // _id: businesses created at the same moment keep one order across pages.
+        .sort({ createdAt: -1, _id: -1 })
         .skip((query.page - 1) * query.limit)
         .limit(query.limit),
     ]);
@@ -476,6 +483,8 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
         name: input.name,
         slug: await uniqueSlug(input.name),
         timezone: input.timezone,
+        country: input.country,
+        currency: input.currency,
         industry: input.industry,
         settings: {
           leadSources: preset.leadSources,
