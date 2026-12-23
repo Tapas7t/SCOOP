@@ -11,7 +11,8 @@ import { Spinner } from '../../../components/ui/Spinner';
 import { TableShell, TD, TH } from '../../../components/ui/Table';
 import { toApiError } from '../../../lib/api/errors';
 import { INDUSTRY_LABELS } from '../../auth/industries';
-import { useApproveTenant, useTenants, useUpdateTenantStatus } from '../queries';
+import { type DecisionInput, type DecisionOutcome, useTenantDecision } from '../decisions';
+import { useTenants, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
 import { FirstAdmin } from './TenantAdmins';
 import { formatUtcOffset } from './timezones';
@@ -34,14 +35,24 @@ const STATUS_FILTERS: { value: 'all' | TenantStatus; label: string }[] = [
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
-function StatusAction({ tenant }: { tenant: TenantListItem }) {
+function StatusAction({
+  tenant,
+  deciding,
+  onApprove,
+}: {
+  tenant: TenantListItem;
+  deciding: DecisionInput | null;
+  onApprove: (tenant: TenantListItem) => void;
+}) {
   const update = useUpdateTenantStatus();
   const [confirming, setConfirming] = useState(false);
   const suspend = tenant.status === 'active';
   const error = update.error ? toApiError(update.error).message : null;
 
   if (tenant.status === 'deleted' || tenant.status === 'pending') return null;
-  if (tenant.status === 'rejected') return <ApproveRejected tenant={tenant} />;
+  if (tenant.status === 'rejected') {
+    return <ApproveRejected tenant={tenant} deciding={deciding} onApprove={onApprove} />;
+  }
   if (suspend && !confirming) {
     return (
       <Button
@@ -90,24 +101,30 @@ function StatusAction({ tenant }: { tenant: TenantListItem }) {
   );
 }
 
-function ApproveRejected({ tenant }: { tenant: TenantListItem }) {
-  const approve = useApproveTenant();
-  const error = approve.error ? toApiError(approve.error).message : null;
+function ApproveRejected({
+  tenant,
+  deciding,
+  onApprove,
+}: {
+  tenant: TenantListItem;
+  deciding: DecisionInput | null;
+  onApprove: (tenant: TenantListItem) => void;
+}) {
+  const verified = tenant.signup?.emailVerified ?? false;
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      {error && <span className="text-xs text-red-600">{error}</span>}
-      <Button
-        variant="secondary"
-        loading={approve.isPending}
-        aria-label={`Approve ${tenant.name}`}
-        onClick={() => {
-          approve.mutate(tenant.id);
-        }}
-      >
-        <CheckCircleIcon className="size-4" />
-        Approve
-      </Button>
-    </div>
+    <Button
+      variant="secondary"
+      loading={deciding?.tenant.id === tenant.id}
+      disabled={!verified || deciding !== null}
+      title={verified ? undefined : 'Email verification is required before approval'}
+      aria-label={`Approve ${tenant.name}`}
+      onClick={() => {
+        onApprove(tenant);
+      }}
+    >
+      <CheckCircleIcon className="size-4" />
+      Approve
+    </Button>
   );
 }
 
@@ -122,11 +139,21 @@ export function TenantList({
 }) {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  // Kept here, not in the row: an approved business leaves the "Rejected" list.
+  const { decide, deciding } = useTenantDecision();
+  const [notice, setNotice] = useState<DecisionOutcome | null>(null);
+  const approve = (tenant: TenantListItem) => {
+    setNotice(null);
+    void decide({ tenant, decision: 'approve' }).then((outcome) => {
+      if (outcome) setNotice(outcome);
+    });
+  };
 
   const tenants = useTenants(page, 20, statusFilter === 'all' ? undefined : statusFilter);
 
   const handleStatusChange = (next: 'all' | TenantStatus) => {
     setPage(1);
+    setNotice(null);
     onStatusFilterChange(next);
   };
 
@@ -138,7 +165,8 @@ export function TenantList({
       </div>
     );
   }
-  if (tenants.isError) {
+  // A failed refresh keeps the last list, and any message with it.
+  if (!tenants.data) {
     return <Alert tone="error">{toApiError(tenants.error).message}</Alert>;
   }
 
@@ -189,6 +217,12 @@ export function TenantList({
           ))}
         </SegmentedControl>
       </div>
+
+      {notice && (
+        <div className="px-6 pt-4 pb-2">
+          <Alert tone={notice.tone}>{notice.text}</Alert>
+        </div>
+      )}
 
       {visible.length === 0 ? (
         <div className="p-6">
@@ -249,7 +283,7 @@ export function TenantList({
                 </div>
 
                 <div className="flex justify-end">
-                  <StatusAction tenant={tenant} />
+                  <StatusAction tenant={tenant} deciding={deciding} onApprove={approve} />
                 </div>
               </li>
             ))}
@@ -330,7 +364,7 @@ export function TenantList({
                         >
                           Details
                         </Button>
-                        <StatusAction tenant={tenant} />
+                        <StatusAction tenant={tenant} deciding={deciding} onApprove={approve} />
                       </div>
                     </td>
                   </tr>

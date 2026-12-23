@@ -84,6 +84,13 @@ const tenantRejected = () =>
     'TENANT_REJECTED',
     "This business wasn't approved. Check your email for details.",
   );
+/** Same code as emailNotVerified: the login page then offers a new link. */
+const rejectedUnverified = () =>
+  new AppError(
+    403,
+    'EMAIL_NOT_VERIFIED',
+    "This business wasn't approved, and its email was never confirmed. Confirm your email and we'll review it again.",
+  );
 const emailNotVerified = () =>
   new AppError(
     403,
@@ -259,7 +266,10 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     // Signed-up owners (AUTH-10): the password was right, so say what they're waiting for.
     if (tenant.status === 'pending')
       throw user.emailVerified ? tenantPending() : emailNotVerified();
-    if (tenant.status === 'rejected') throw tenantRejected();
+    if (tenant.status === 'rejected')
+      throw user.emailVerified || !tenant.signup?.ownerUserId.equals(user._id)
+        ? tenantRejected()
+        : rejectedUnverified();
 
     await runWithTenant(contextFor(user), () =>
       User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockUntil: null } }),

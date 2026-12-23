@@ -30,6 +30,8 @@ export function LoginPage() {
   const [formError, setFormError] = useState<string | null>(null);
   /** EMAIL_NOT_VERIFIED: the signed-up owner's email, so they can ask for a new link. */
   const [unverified, setUnverified] = useState<string | null>(null);
+  /** Why: the business may also have been rejected in the meantime. */
+  const [unverifiedText, setUnverifiedText] = useState('');
   const [resent, setResent] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const {
@@ -70,6 +72,7 @@ export function LoginPage() {
       }
       if (apiError.code === 'EMAIL_NOT_VERIFIED') {
         setUnverified(identifier.includes('@') ? identifier : '');
+        setUnverifiedText(apiError.message);
         return;
       }
       setFormError(loginErrorMessage(apiError));
@@ -111,7 +114,7 @@ export function LoginPage() {
         {formError && <Alert tone="error">{formError}</Alert>}
         {unverified !== null && (
           <Alert tone="warning">
-            <p>Confirm your email first: open the link we sent you when you signed up.</p>
+            <p>{unverifiedText}</p>
             {resent ? (
               <p className="mt-2">{resent}</p>
             ) : (

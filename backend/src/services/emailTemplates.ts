@@ -214,6 +214,8 @@ export function signupDecisionEmail(input: {
   businessName: string;
   approved: boolean;
   reason: string | null;
+  /** Rejected before the owner confirmed their email: they can still do that. */
+  canStillVerify: boolean;
   loginLink: string;
 }): MailMessage {
   const lines = input.approved
@@ -226,6 +228,11 @@ export function signupDecisionEmail(input: {
         `Hi ${input.name},`,
         `We couldn't approve ${input.businessName} on Scoop.`,
         ...(input.reason ? [`Reason: ${input.reason}`] : []),
+        ...(input.canStillVerify
+          ? [
+              'Your email was never confirmed. Log in with your email and password to get a new link; once you confirm it, we will review the business again.',
+            ]
+          : []),
         'Reply to this email if you think this is a mistake.',
       ];
   return {

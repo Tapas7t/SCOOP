@@ -183,6 +183,11 @@ describe('LoginPage: a new verification link', () => {
     ]);
   });
 
+  it("shows the server's reason, e.g. a business rejected before it was confirmed", async () => {
+    await unverifiedLogin(sentOk);
+    expect(screen.getByText('Confirm your email first')).toBeInTheDocument();
+  });
+
   it('shows the hourly limit, allows another try, then clears the error', async () => {
     const { user, sent, button } = await unverifiedLogin(
       () => ({

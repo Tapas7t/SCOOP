@@ -75,6 +75,12 @@ export interface TenantListItem {
   signup?: TenantSignup | null;
 }
 
+/** An approval or rejection: the business as it is now, and whether its owner was emailed. */
+export interface DecisionResult {
+  tenant: Pick<TenantListItem, 'id' | 'status'>;
+  emailSent: boolean;
+}
+
 export interface CreateTenantInput {
   name: string;
   timezone: string;

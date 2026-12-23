@@ -5,6 +5,8 @@ import { getPlatformAdminId, requestMeta, requirePlatformAuth } from '../../midd
 import { platformInviteLimiter } from '../../middleware/security.js';
 import { validate } from '../../middleware/validate.js';
 import {
+  type ApproveTenantBody,
+  approveTenantBody,
   type CreateTenantBody,
   createTenantBody,
   type ListTenantsQuery,
@@ -102,11 +104,21 @@ export function createPlatformRouter(deps: {
   );
 
   // AUTH-10: the approval queue (GET /tenants?status=pending lists it).
-  router.post('/tenants/:id/approve', validate({ params: tenantIdParams }), async (req, res) => {
-    const { id } = req.params as TenantIdParams;
-    const result = await platform.approveTenant(id, getPlatformAdminId(req), requestMeta(req).ip);
-    res.status(200).json({ success: true, data: result });
-  });
+  router.post(
+    '/tenants/:id/approve',
+    validate({ params: tenantIdParams, body: approveTenantBody }),
+    async (req, res) => {
+      const { id } = req.params as TenantIdParams;
+      const { expectedStatus } = req.body as ApproveTenantBody;
+      const result = await platform.approveTenant(
+        id,
+        expectedStatus,
+        getPlatformAdminId(req),
+        requestMeta(req).ip,
+      );
+      res.status(200).json({ success: true, data: result });
+    },
+  );
 
   router.post(
     '/tenants/:id/reject',

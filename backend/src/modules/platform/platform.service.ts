@@ -44,6 +44,19 @@ const alreadyAccepted = () =>
     'This admin has already accepted their invite. If they can\'t sign in, they can use "Forgot password".',
   );
 const notFound = () => new AppError(404, 'NOT_FOUND', 'Resource not found');
+/** A decision on a signup that isn't waiting for it (any more), saying what it is now. */
+function alreadyDecided(tenant: TenantDocument | null): AppError {
+  const now =
+    tenant?.signup && tenant.status !== 'deleted'
+      ? {
+          pending: 'This business is waiting for approval again. Review it before deciding.',
+          active: 'This business has already been approved.',
+          rejected: 'This business has already been rejected.',
+          suspended: 'This business was approved and is now suspended.',
+        }[tenant.status]
+      : 'This business is not waiting for approval';
+  return new AppError(409, 'CONFLICT', now);
+}
 
 function systemContext(tenantId: Types.ObjectId): TenantContext {
   return { tenantId: tenantId.toString(), userId: null, role: 'system' };
@@ -612,9 +625,10 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     approved: boolean,
     reason: string | null,
   ): Promise<boolean> {
-    const owner = await signupOwner(tenant);
-    if (!owner?.email) return false;
+    // The decision is already saved: nothing here, the lookup included, may make it look failed.
     try {
+      const owner = await signupOwner(tenant);
+      if (!owner?.email) return false;
       await deps.mailer.send(
         signupDecisionEmail({
           to: owner.email,
@@ -622,6 +636,7 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
           businessName: tenant.name,
           approved,
           reason,
+          canStillVerify: !approved && !tenant.signup?.emailVerifiedAt,
           loginLink: `${config.clientUrl}/login`,
         }),
       );
@@ -635,38 +650,89 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     }
   }
 
+  /** Emails the owner a decision that is already saved, then records whether the email went. */
+  async function announceDecision(
+    tenant: TenantDocument,
+    decision: 'approved' | 'rejected',
+    reason: string | null,
+    adminId: string,
+    ip: string | null,
+  ) {
+    const emailSent = await sendDecision(tenant, decision === 'approved', reason);
+    try {
+      await recordPlatformAudit({
+        adminId,
+        action: 'tenant.decision_delivery',
+        tenantId: tenant._id,
+        target: { type: 'tenant', id: tenant._id },
+        meta: { decision, emailSent },
+        ip,
+      });
+    } catch (error) {
+      // The decision itself is saved and audited: don't report it as failed.
+      logger.error('Decision email could not be audited', {
+        tenantId: tenant.id,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+    return { tenant: tenantSummary(tenant), emailSent };
+  }
+
   /**
    * AUTH-10: approve a business that signed up (or one rejected earlier). The owner must have
    * confirmed their email first. Emails the owner.
+   *
+   * A rejected business may be approved, so an approval that races a rejection must not simply
+   * run after it: it only applies to the status the platform owner saw (`expectedStatus`, or
+   * else the status when the request arrived).
    */
-  async function approveTenant(tenantId: string, adminId: string, ip: string | null) {
-    const tenant = await Tenant.findById(tenantId);
-    if (!tenant?.signup || (tenant.status !== 'pending' && tenant.status !== 'rejected')) {
-      if (!tenant || tenant.status === 'deleted') throw notFound();
-      throw new AppError(409, 'CONFLICT', 'This business is not waiting for approval');
+  async function approveTenant(
+    tenantId: string,
+    expectedStatus: 'pending' | 'rejected' | undefined,
+    adminId: string,
+    ip: string | null,
+  ) {
+    const seen = await Tenant.findById(tenantId);
+    if (!seen || seen.status === 'deleted') throw notFound();
+    const previousStatus = expectedStatus ?? seen.status;
+    if (
+      !seen.signup ||
+      seen.status !== previousStatus ||
+      (previousStatus !== 'pending' && previousStatus !== 'rejected')
+    ) {
+      throw alreadyDecided(seen);
     }
-    if (!tenant.signup.emailVerifiedAt) {
+    if (!seen.signup.emailVerifiedAt) {
       throw new AppError(
         409,
         'CONFLICT',
         "The owner hasn't confirmed their email yet. Approve once they have.",
       );
     }
-    const previousStatus = tenant.status;
-    tenant.status = 'active';
-    tenant.set('signup.decidedAt', new Date());
-    tenant.set('signup.rejectionReason', null);
-    await tenant.save();
-    const emailSent = await sendDecision(tenant, true, null);
-    await recordPlatformAudit({
-      adminId,
-      action: 'tenant.approve',
-      tenantId: tenant._id,
-      target: { type: 'tenant', id: tenant._id },
-      meta: { previousStatus, emailSent },
-      ip,
+    const tenant = await inTransaction(async () => {
+      const updated = await Tenant.findOneAndUpdate(
+        { _id: seen._id, status: previousStatus, 'signup.emailVerifiedAt': { $ne: null } },
+        {
+          $set: {
+            status: 'active',
+            'signup.decidedAt': new Date(),
+            'signup.rejectionReason': null,
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      if (!updated) throw alreadyDecided(await Tenant.findById(seen._id));
+      await recordPlatformAudit({
+        adminId,
+        action: 'tenant.approve',
+        tenantId: updated._id,
+        target: { type: 'tenant', id: updated._id },
+        meta: { previousStatus },
+        ip,
+      });
+      return updated;
     });
-    return { tenant: tenantSummary(tenant), emailSent };
+    return announceDecision(tenant, 'approved', null, adminId, ip);
   }
 
   /** AUTH-10: reject a pending signup, with an optional reason for the owner. */
@@ -676,30 +742,40 @@ export function createPlatformService(deps: AuthDeps & { auth: AuthService }) {
     adminId: string,
     ip: string | null,
   ) {
-    const tenant = await Tenant.findById(tenantId);
-    if (!tenant || tenant.status === 'deleted') throw notFound();
-    if (!tenant.signup || tenant.status !== 'pending') {
-      throw new AppError(409, 'CONFLICT', 'This business is not waiting for approval');
-    }
     const cleanReason = reason && reason.length > 0 ? reason : null;
-    tenant.status = 'rejected';
-    tenant.set('signup.decidedAt', new Date());
-    tenant.set('signup.rejectionReason', cleanReason);
-    await tenant.save();
-    await runWithTenant(systemContext(tenant._id), () =>
-      Promise.all([Session.deleteMany({}), EmailVerification.deleteMany({})]),
-    );
-    const emailSent = await sendDecision(tenant, false, cleanReason);
-    await recordPlatformAudit({
-      adminId,
-      action: 'tenant.reject',
-      tenantId: tenant._id,
-      target: { type: 'tenant', id: tenant._id },
-      // The reason itself is free text: kept on the tenant, not copied into the log.
-      meta: { hasReason: cleanReason !== null, emailSent },
-      ip,
+    const tenant = await inTransaction(async () => {
+      const updated = await Tenant.findOneAndUpdate(
+        { _id: new Types.ObjectId(tenantId), status: 'pending', signup: { $ne: null } },
+        {
+          $set: {
+            status: 'rejected',
+            'signup.decidedAt': new Date(),
+            'signup.rejectionReason': cleanReason,
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      if (!updated) {
+        const current = await Tenant.findById(tenantId);
+        if (!current || current.status === 'deleted') throw notFound();
+        throw alreadyDecided(current);
+      }
+      await runWithTenant(systemContext(updated._id), async () => {
+        await Session.deleteMany({});
+        await EmailVerification.deleteMany({});
+      });
+      await recordPlatformAudit({
+        adminId,
+        action: 'tenant.reject',
+        tenantId: updated._id,
+        target: { type: 'tenant', id: updated._id },
+        // The reason itself is free text: kept on the tenant, not copied into the log.
+        meta: { hasReason: cleanReason !== null },
+        ip,
+      });
+      return updated;
     });
-    return { tenant: tenantSummary(tenant), emailSent };
+    return announceDecision(tenant, 'rejected', cleanReason, adminId, ip);
   }
 
   async function getSettings() {

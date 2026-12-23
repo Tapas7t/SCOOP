@@ -48,6 +48,14 @@ export const listTenantsQuery = z.object({
 });
 export type ListTenantsQuery = z.output<typeof listTenantsQuery>;
 
+export const approveTenantBody = z
+  .object({
+    /** The status the platform owner was shown; refused if it has changed since. */
+    expectedStatus: z.enum(['pending', 'rejected']).optional(),
+  })
+  .strict();
+export type ApproveTenantBody = z.output<typeof approveTenantBody>;
+
 export const rejectTenantBody = z
   .object({
     /** Optional; sent to the owner in the email. */

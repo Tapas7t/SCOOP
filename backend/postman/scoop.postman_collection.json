@@ -578,7 +578,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "auth", "resend-verification"]
             },
-            "description": "Public (PRD AUTH-10). Sends a new link if that email signed up and hasn't confirmed yet. Always 200 with the same message. 5 per hour per IP.",
+            "description": "Public (PRD AUTH-10). Sends a new link if that email signed up and hasn't confirmed yet, also after a rejection (then at most one a minute). Always 200 with the same message. 5 per hour per IP.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"priya@brightfuture.example\"\n}",
@@ -945,7 +945,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "platform", "tenants", "{{tenantId}}", "approve"]
             },
-            "description": "Approves a pending (or earlier rejected) signup: the business becomes active and the owner is emailed. Audit-logged. Errors: 409 CONFLICT if it isn't waiting for approval or the owner hasn't confirmed their email; 404 unknown id. PATCH status can't be used on pending/rejected businesses.",
+            "description": "Approves a pending (or earlier rejected) signup: the business becomes active and the owner is emailed. Audit-logged. Optional body `{ \"expectedStatus\": \"pending\" | \"rejected\" }`: the status you were shown; the approval is refused if it has changed since. Errors: 409 CONFLICT if it was already decided or the owner hasn't confirmed their email; 404 unknown id. PATCH status can't be used on pending/rejected businesses.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -982,7 +982,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "platform", "tenants", "{{tenantId}}", "reject"]
             },
-            "description": "Rejects a pending signup; `reason` is optional and goes in the email to the owner (not in the audit log). Their login then answers 403 TENANT_REJECTED. Errors: 409 CONFLICT if it isn't pending.",
+            "description": "Rejects a pending signup; `reason` is optional and goes in the email to the owner (not in the audit log). Their login then answers 403 TENANT_REJECTED, or EMAIL_NOT_VERIFIED if they never confirmed their email: they can still do that, and the business returns to the queue. Errors: 409 CONFLICT if it isn't pending.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reason\": \"We could not verify the business details.\"\n}",

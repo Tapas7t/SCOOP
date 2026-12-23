@@ -4,6 +4,7 @@ import type { ApiSuccess, Paginated, TokenResponse } from '../../lib/api/types';
 import type {
   CreateTenantInput,
   CreateTenantResult,
+  DecisionResult,
   InviteResult,
   PlatformAdmin,
   SignupMode,
@@ -72,19 +73,28 @@ export async function updateTenantStatus(
   return res.data.data;
 }
 
-/** AUTH-10: approve a signed-up business. The owner is emailed. */
-export async function approveTenant(id: string): Promise<{ emailSent: boolean }> {
-  const res = await platformClient.post<ApiSuccess<{ emailSent: boolean }>>(
+/**
+ * AUTH-10: approve a signed-up business. The owner is emailed. Refused if its status is no
+ * longer `expectedStatus`, the one shown here.
+ */
+export async function approveTenant(
+  id: string,
+  expectedStatus: TenantStatus,
+): Promise<DecisionResult> {
+  const res = await platformClient.post<ApiSuccess<DecisionResult>>(
     `/platform/tenants/${encodeURIComponent(id)}/approve`,
+    { expectedStatus },
+    SENDS_EMAIL,
   );
   return res.data.data;
 }
 
 /** AUTH-10: reject a pending signup; the optional reason goes in the email to the owner. */
-export async function rejectTenant(id: string, reason: string): Promise<{ emailSent: boolean }> {
-  const res = await platformClient.post<ApiSuccess<{ emailSent: boolean }>>(
+export async function rejectTenant(id: string, reason: string): Promise<DecisionResult> {
+  const res = await platformClient.post<ApiSuccess<DecisionResult>>(
     `/platform/tenants/${encodeURIComponent(id)}/reject`,
     reason ? { reason } : {},
+    SENDS_EMAIL,
   );
   return res.data.data;
 }

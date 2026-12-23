@@ -1,18 +1,29 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  approveTenant,
+  keepPreviousData,
+  type QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import type { Paginated } from '../../lib/api/types';
+import {
   createTenant,
   getPlatformSettings,
   getTenant,
   listTenants,
-  rejectTenant,
   resendInvite,
   updateSignupMode,
   updateTenantStatus,
 } from './api';
-import type { CreateTenantInput, SignupMode, TenantListItem, TenantStatus } from './types';
+import type {
+  CreateTenantInput,
+  DecisionResult,
+  SignupMode,
+  TenantListItem,
+  TenantStatus,
+} from './types';
 
-const tenantsKey = ['platform', 'tenants'] as const;
+export const tenantsKey = ['platform', 'tenants'] as const;
 
 export function useTenants(page: number, limit = 20, status?: TenantStatus) {
   return useQuery({
@@ -94,20 +105,29 @@ export function usePendingTenants() {
   });
 }
 
-export function useApproveTenant() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => approveTenant(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: tenantsKey }),
-  });
-}
-
-export function useRejectTenant() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; reason: string }) => rejectTenant(input.id, input.reason),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: tenantsKey }),
-  });
+/**
+ * Shows a decided business's new status everywhere at once, before the lists are fetched again
+ * (and even if fetching them fails).
+ */
+export async function applyDecision(
+  queryClient: QueryClient,
+  row: TenantListItem,
+  decided: DecisionResult['tenant'],
+): Promise<void> {
+  // An answer still on its way was read before the decision: don't let it bring the old status back.
+  await queryClient.cancelQueries({ queryKey: tenantsKey });
+  const { status } = decided;
+  queryClient.setQueryData<TenantListItem>([...tenantsKey, 'one', row.id], (old) => ({
+    ...(old ?? row),
+    status,
+  }));
+  queryClient.setQueriesData<Paginated<TenantListItem> | TenantListItem>(
+    { queryKey: tenantsKey },
+    (old) =>
+      old && 'pagination' in old
+        ? { ...old, data: old.data.map((t) => (t.id === row.id ? { ...t, status } : t)) }
+        : old,
+  );
 }
 
 const settingsKey = ['platform', 'settings'] as const;

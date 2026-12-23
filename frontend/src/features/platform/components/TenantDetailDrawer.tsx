@@ -7,7 +7,8 @@ import { Drawer } from '../../../components/ui/Drawer';
 import { toApiError } from '../../../lib/api/errors';
 import { formatPhone } from '../../../lib/format';
 import { INDUSTRY_LABELS } from '../../auth/industries';
-import { useApproveTenant, useTenant, useUpdateTenantStatus } from '../queries';
+import { type DecisionOutcome, useTenantDecision } from '../decisions';
+import { useTenant, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
 import { TenantAdmins } from './TenantAdmins';
 import { formatUtcOffset } from './timezones';
@@ -27,7 +28,12 @@ interface TenantDetailDrawerProps {
   onClose: () => void;
 }
 
-export function TenantDetailDrawer({ tenant: row, onClose }: TenantDetailDrawerProps) {
+/** Keyed by business: messages, errors and confirmations of one never show up on another. */
+export function TenantDetailDrawer({ tenant, onClose }: TenantDetailDrawerProps) {
+  return <TenantDetails key={tenant?.id ?? 'none'} tenant={tenant} onClose={onClose} />;
+}
+
+function TenantDetails({ tenant: row, onClose }: TenantDetailDrawerProps) {
   const current = useTenant(row);
   const tenant = row && (current.data ?? row);
   // A backend older than this page has no such route (404) and sends no `admins`: expected for a
@@ -37,16 +43,16 @@ export function TenantDetailDrawer({ tenant: row, onClose }: TenantDetailDrawerP
       ? toApiError(current.error)
       : null;
   const updateStatus = useUpdateTenantStatus();
-  const approve = useApproveTenant();
+  const { decide, deciding } = useTenantDecision();
   const [confirmSuspend, setConfirmSuspend] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [decision, setDecision] = useState<DecisionOutcome | null>(null);
 
-  const error = updateStatus.error ?? approve.error;
+  const error = updateStatus.error;
 
+  // Stays open until the server answers a decision: closing would hide whether it worked.
   const handleClose = () => {
-    setConfirmSuspend(false);
-    setActionNotice(null);
-    onClose();
+    if (deciding === null) onClose();
   };
 
   const verified = tenant?.signup ? tenant.signup.emailVerified : true;
@@ -179,7 +185,8 @@ export function TenantDetailDrawer({ tenant: row, onClose }: TenantDetailDrawerP
                   </Badge>
                   {tenant.signup.decidedAt && (
                     <span className="text-xs text-gray-500">
-                      Decided {dateFormat.format(new Date(tenant.signup.decidedAt))}
+                      {tenant.status === 'pending' ? 'Rejected earlier, on' : 'Decided'}{' '}
+                      {dateFormat.format(new Date(tenant.signup.decidedAt))}
                     </span>
                   )}
                 </div>
@@ -220,6 +227,12 @@ export function TenantDetailDrawer({ tenant: row, onClose }: TenantDetailDrawerP
               <h3 className="text-xs font-semibold tracking-wide text-gray-500 uppercase">
                 Management actions
               </h3>
+              {/* By the button that caused it: the top of the drawer may be scrolled away. */}
+              {decision && (
+                <div className="mt-3">
+                  <Alert tone={decision.tone}>{decision.text}</Alert>
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {tenant.status === 'active' &&
                   (!confirmSuspend ? (
@@ -228,6 +241,7 @@ export function TenantDetailDrawer({ tenant: row, onClose }: TenantDetailDrawerP
                       onClick={() => {
                         setConfirmSuspend(true);
                         setActionNotice(null);
+                        setDecision(null);
                       }}
                     >
                       <BanIcon className="size-4" />
@@ -289,15 +303,12 @@ export function TenantDetailDrawer({ tenant: row, onClose }: TenantDetailDrawerP
                 {(tenant.status === 'rejected' || tenant.status === 'pending') && (
                   <div className="space-y-2">
                     <Button
-                      loading={approve.isPending}
-                      disabled={!verified || approve.isPending}
+                      loading={deciding !== null}
+                      disabled={!verified}
                       onClick={() => {
-                        approve.mutate(tenant.id, {
-                          onSuccess: (res) => {
-                            setActionNotice(
-                              `${tenant.name} approved.${res.emailSent ? ' Owner emailed.' : ''}`,
-                            );
-                          },
+                        setDecision(null);
+                        void decide({ tenant, decision: 'approve' }).then((outcome) => {
+                          if (outcome) setDecision(outcome);
                         });
                       }}
                     >
