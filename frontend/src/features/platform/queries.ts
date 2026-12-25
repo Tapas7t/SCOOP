@@ -1,22 +1,66 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Paginated } from '../../lib/api/types';
 import {
-  approveTenant,
   createTenant,
   getPlatformSettings,
+  getTenant,
   listTenants,
-  rejectTenant,
+  resendInvite,
   updateSignupMode,
   updateTenantStatus,
 } from './api';
-import type { CreateTenantInput, SignupMode } from './types';
+import type {
+  CreateTenantInput,
+  DecisionResult,
+  SignupMode,
+  TenantListItem,
+  TenantStatus,
+} from './types';
 
-const tenantsKey = ['platform', 'tenants'] as const;
+export const tenantsKey = ['platform', 'tenants'] as const;
 
-export function useTenants(page: number, limit = 20) {
+export function useTenants(page: number, limit = 20, status?: TenantStatus, search = '') {
+  const filters = { page, limit, status: status ?? 'all', search };
   return useQuery({
-    queryKey: [...tenantsKey, { page, limit }],
-    queryFn: () => listTenants({ page, limit }),
-    placeholderData: keepPreviousData,
+    queryKey: [...tenantsKey, filters],
+    queryFn: () =>
+      listTenants({ page, limit, ...(status ? { status } : {}), ...(search ? { search } : {}) }),
+    // The last rows stay while another page loads, but never under another status's heading.
+    placeholderData: (previous, query) => {
+      const last = query?.queryKey[2] as typeof filters | undefined;
+      return last?.status === filters.status ? previous : undefined;
+    },
+  });
+}
+
+/**
+ * Queries exact server totals via pagination.total (limit=1) so overview metrics never
+ * miscount from a single paginated page.
+ */
+export function usePlatformOverviewCounts() {
+  const total = useQuery({
+    queryKey: [...tenantsKey, 'count', 'all'],
+    queryFn: () => listTenants({ page: 1, limit: 1 }),
+  });
+  const active = useQuery({
+    queryKey: [...tenantsKey, 'count', 'active'],
+    queryFn: () => listTenants({ page: 1, limit: 1, status: 'active' }),
+  });
+  const suspended = useQuery({
+    queryKey: [...tenantsKey, 'count', 'suspended'],
+    queryFn: () => listTenants({ page: 1, limit: 1, status: 'suspended' }),
+  });
+  return { total, active, suspended };
+}
+
+/** One business, asked for every time it is opened and kept current after every action. */
+export function useTenant(row: TenantListItem | null) {
+  const id = row?.id ?? '';
+  return useQuery({
+    queryKey: [...tenantsKey, 'one', id],
+    queryFn: () => getTenant(id),
+    enabled: row !== null,
+    refetchOnMount: 'always',
   });
 }
 
@@ -24,7 +68,23 @@ export function useCreateTenant() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateTenantInput) => createTenant(input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: tenantsKey }),
+    // After a failure too: a lost response may hide a business that was created. Not awaited, so
+    // the result shows at once.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: tenantsKey });
+    },
+  });
+}
+
+export function useResendInvite() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { tenantId: string; userId: string }) =>
+      resendInvite(input.tenantId, input.userId),
+    // After a refusal too: the admin may have joined in the meantime.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: tenantsKey });
+    },
   });
 }
 
@@ -45,20 +105,29 @@ export function usePendingTenants() {
   });
 }
 
-export function useApproveTenant() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => approveTenant(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: tenantsKey }),
-  });
-}
-
-export function useRejectTenant() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; reason: string }) => rejectTenant(input.id, input.reason),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: tenantsKey }),
-  });
+/**
+ * Shows a decided business's new status everywhere at once, before the lists are fetched again
+ * (and even if fetching them fails).
+ */
+export async function applyDecision(
+  queryClient: QueryClient,
+  row: TenantListItem,
+  decided: DecisionResult['tenant'],
+): Promise<void> {
+  // An answer still on its way was read before the decision: don't let it bring the old status back.
+  await queryClient.cancelQueries({ queryKey: tenantsKey });
+  const { status } = decided;
+  queryClient.setQueryData<TenantListItem>([...tenantsKey, 'one', row.id], (old) => ({
+    ...(old ?? row),
+    status,
+  }));
+  queryClient.setQueriesData<Paginated<TenantListItem> | TenantListItem>(
+    { queryKey: tenantsKey },
+    (old) =>
+      old && 'pagination' in old
+        ? { ...old, data: old.data.map((t) => (t.id === row.id ? { ...t, status } : t)) }
+        : old,
+  );
 }
 
 const settingsKey = ['platform', 'settings'] as const;

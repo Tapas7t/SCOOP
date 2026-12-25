@@ -72,7 +72,7 @@ function ScheduleDialog({
               onClick={() => {
                 setWhen(toLocalInput(pick.value));
               }}
-              className="rounded-full px-3 py-1.5 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50"
+              className="rounded-full px-3 py-1.5 max-md:min-h-11 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50"
             >
               {pick.label}
             </button>

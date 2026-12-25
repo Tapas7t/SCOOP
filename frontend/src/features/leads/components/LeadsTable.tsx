@@ -97,15 +97,17 @@ export function LeadsTable({
         {leads.map((lead) => (
           <li key={lead.id} className="flex gap-3 px-4 py-3">
             {selection && (
-              <input
-                type="checkbox"
-                className="mt-1 size-4 accent-brand-600"
-                aria-label={`Select ${lead.name}`}
-                checked={selection.selected.has(lead.id)}
-                onChange={() => {
-                  selection.toggle(lead.id);
-                }}
-              />
+              <label className="-m-3.5 grid size-11 shrink-0 cursor-pointer place-items-center pt-2">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-brand-600"
+                  aria-label={`Select ${lead.name}`}
+                  checked={selection.selected.has(lead.id)}
+                  onChange={() => {
+                    selection.toggle(lead.id);
+                  }}
+                />
+              </label>
             )}
             <div className="min-w-0 flex-1">
               <Link to={href(lead.id)} className="block rounded-lg">

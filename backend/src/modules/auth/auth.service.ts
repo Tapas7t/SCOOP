@@ -2,8 +2,10 @@
 //
 // Cross-tenant lookups (by email or by token hash) run in withoutTenantScope with a reason;
 // everything after the lookup runs in runWithTenant for the user's own tenant.
-import type { Types } from 'mongoose';
+import { Types } from 'mongoose';
 import { runWithTenant, type TenantContext, withoutTenantScope } from '../../db/tenantContext.js';
+import { inTransaction } from '../../db/transaction.js';
+import { disconnectSession, disconnectUser } from '../../realtime/hub.js';
 import { inviteEmail, passwordResetEmail } from '../../services/emailTemplates.js';
 import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
@@ -12,11 +14,12 @@ import { logger } from '../../utils/logger.js';
 import { recordUserAudit } from '../audit/audit.service.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { toE164 } from '../../utils/phone.js';
-import { User, type UserDocument } from '../users/user.model.js';
+import { type InviteFailure, User, type UserDocument } from '../users/user.model.js';
 import type { UserRole } from '../users/user.roles.js';
 import { type AuthDeps, LOCKOUT_MS, MAX_FAILED_LOGINS } from './auth.config.js';
+import { inviteFailureReason } from './invitation.js';
 import { Invite, INVITE_TTL_HOURS } from './invite.model.js';
-import { hashPassword, verifyPassword } from './password.js';
+import { hashPassword, upgradeHashIfNeeded, verifyPassword } from './password.js';
 import { PASSWORD_RESET_TTL_MINUTES, PasswordReset } from './passwordReset.model.js';
 import {
   MAX_GRACE_TOKENS,
@@ -26,6 +29,7 @@ import {
   type SessionDocument,
 } from './session.model.js';
 import { generateToken, hashToken, signTenantAccessToken } from './tokens.js';
+import { isDemoEmail, isDemoTenant } from '../demo/demoPolicy.js';
 
 export interface RequestMeta {
   ip: string | null;
@@ -38,6 +42,8 @@ export interface AuthContext {
   tenantId: string;
   role: UserRole;
   sessionId: string;
+  /** Set by tenantContext(): the business is a public demo (C8). Unset before it runs. */
+  demo?: boolean;
 }
 
 export interface IssuedTokens {
@@ -78,6 +84,13 @@ const tenantRejected = () =>
     'TENANT_REJECTED',
     "This business wasn't approved. Check your email for details.",
   );
+/** Same code as emailNotVerified: the login page then offers a new link. */
+const rejectedUnverified = () =>
+  new AppError(
+    403,
+    'EMAIL_NOT_VERIFIED',
+    "This business wasn't approved, and its email was never confirmed. Confirm your email and we'll review it again.",
+  );
 const emailNotVerified = () =>
   new AppError(
     403,
@@ -105,6 +118,17 @@ function contextFor(user: { _id: Types.ObjectId; tenantId: Types.ObjectId; role:
 
 function systemContext(tenantId: Types.ObjectId, userId: Types.ObjectId | null): TenantContext {
   return { tenantId: tenantId.toString(), userId: userId?.toString() ?? null, role: 'system' };
+}
+
+/** A new invite link that has been saved but not emailed yet. Holds the raw token: never log it. */
+export interface IssuedInvite {
+  attemptId: Types.ObjectId;
+  attemptAt: Date;
+  expiresAt: Date;
+  userId: Types.ObjectId;
+  email: string;
+  name: string;
+  token: string;
 }
 
 export type AuthService = ReturnType<typeof createAuthService>;
@@ -219,11 +243,19 @@ export function createAuthService({ config, mailer }: AuthDeps) {
       await verifyPassword(password, null); // same work as a real check
       throw invalidCredentials();
     }
-    if (user.lockUntil && user.lockUntil.getTime() > Date.now()) throw accountLocked();
+    // A published demo login (C8) is shared and its password is public: a per-account lockout
+    // would only let one visitor lock everyone else out. It isn't counted or locked; guessing
+    // stays bounded by the per-IP sign-in limit. Every other account keeps AUTH-7's lockout.
+    const publicDemo = isDemoEmail(user.email) && (await isDemoTenant(user.tenantId));
+    if (!publicDemo && user.lockUntil && user.lockUntil.getTime() > Date.now()) {
+      throw accountLocked();
+    }
 
     const passwordOk = await verifyPassword(password, user.passwordHash);
     if (!passwordOk) {
-      if (user.status === 'active' && (await registerFailedLogin(user))) throw accountLocked();
+      if (user.status === 'active' && !publicDemo && (await registerFailedLogin(user))) {
+        throw accountLocked();
+      }
       throw invalidCredentials();
     }
     if (user.status !== 'active') throw invalidCredentials();
@@ -234,11 +266,27 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     // Signed-up owners (AUTH-10): the password was right, so say what they're waiting for.
     if (tenant.status === 'pending')
       throw user.emailVerified ? tenantPending() : emailNotVerified();
-    if (tenant.status === 'rejected') throw tenantRejected();
+    if (tenant.status === 'rejected')
+      throw user.emailVerified || !tenant.signup?.ownerUserId.equals(user._id)
+        ? tenantRejected()
+        : rejectedUnverified();
 
     await runWithTenant(contextFor(user), () =>
       User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockUntil: null } }),
     );
+    // Sign-in is the only moment the password is known: a bcrypt (or weaker Argon2id) hash is
+    // replaced with Argon2id here. Compare-and-swap on the old hash (see upgradeHashIfNeeded).
+    if (user.passwordHash) {
+      await upgradeHashIfNeeded(password, user.passwordHash, (oldHash, newHash) =>
+        runWithTenant(contextFor(user), async () => {
+          const result = await User.updateOne(
+            { _id: user._id, passwordHash: oldHash },
+            { $set: { passwordHash: newHash } },
+          );
+          return result.modifiedCount === 1;
+        }),
+      );
+    }
     await Tenant.updateOne({ _id: tenant._id }, { $set: { 'usage.lastActiveAt': new Date() } });
 
     const tokens = await startSession(user, meta);
@@ -300,6 +348,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
         await runWithTenant(systemContext(reused.tenantId, reused.userId), () =>
           Session.deleteMany({ userId: reused.userId }),
         );
+        disconnectUser(reused.userId.toString());
         logger.warn('Refresh token reuse detected; revoked all sessions for the user', {
           userId: reused.userId.toString(),
           tenantId: reused.tenantId.toString(),
@@ -315,6 +364,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     ]);
     if (user?.status !== 'active' || tenant?.status !== 'active') {
       await runWithTenant(ctx, () => Session.deleteOne({ _id: session._id }));
+      disconnectSession(session.id);
       throw tenant?.status === 'suspended' ? tenantSuspended() : refreshInvalid();
     }
 
@@ -325,18 +375,45 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     } satisfies IssuedTokens;
   }
 
+  /**
+   * Which live session a refresh token belongs to (its current token, or one rotated away
+   * within the grace window), without rotating anything: the refresh rate limit counts per
+   * session. null for anything else (unknown, expired, revoked or long-rotated tokens).
+   */
+  async function liveSessionIdForRefresh(refreshToken: string | undefined): Promise<string | null> {
+    if (!refreshToken) return null;
+    const hash = hashToken(refreshToken);
+    const now = new Date();
+    const session = await withoutTenantScope('refresh rate limit: find session by token hash', () =>
+      Session.findOne({
+        expiresAt: { $gt: now },
+        $or: [
+          { refreshTokenHash: hash },
+          { graceTokens: { $elemMatch: { hash, until: { $gt: now } } } },
+        ],
+      })
+        .select('_id')
+        .lean(),
+    );
+    return session ? session._id.toString() : null;
+  }
+
   async function logout(refreshToken: string | undefined): Promise<void> {
     if (!refreshToken) return;
     const hash = hashToken(refreshToken);
     // A cookie that is a few seconds behind (just rotated by another tab) still logs out.
-    await withoutTenantScope('logout: delete session by token hash', () =>
-      Session.deleteOne({
+    const ended = await withoutTenantScope('logout: delete session by token hash', () =>
+      Session.findOneAndDelete({
         $or: [
           { refreshTokenHash: hash },
           { graceTokens: { $elemMatch: { hash, until: { $gt: new Date() } } } },
         ],
-      }),
+      })
+        .select('_id')
+        .lean(),
     );
+    // Only this sign-in's live connections close; the user's other devices stay connected.
+    if (ended) disconnectSession(ended._id.toString());
   }
 
   /** Runs in the request's tenant context (tenantContext middleware). */
@@ -362,49 +439,136 @@ export function createAuthService({ config, mailer }: AuthDeps) {
   async function revokeSession(auth: AuthContext, sessionId: string): Promise<void> {
     const session = await assertTenantResource(Session, sessionId, { userId: auth.userId });
     await Session.deleteOne({ _id: session._id });
+    disconnectSession(session.id);
   }
 
   /**
-   * Creates an invite for an existing 'invited' user and emails the link. Must run in the
-   * user's tenant context. Replaces any earlier invite for that user.
-   * Returns whether the email was handed to the mailer.
+   * Makes a new invite link for a user who is still 'invited', replacing any earlier one, or
+   * returns null when they aren't (or, with `cooldownMs`, were sent one too recently). Must run
+   * in the user's tenant context. Nothing is emailed: call deliverInvite after the commit.
+   *
+   * Every attempt first writes the user, so two at once conflict and run one after the other:
+   * the second sees and deletes the first's link, and only one link is ever live.
    */
+  async function issueInvite(input: {
+    userId: Types.ObjectId;
+    invitedBy: Types.ObjectId | null;
+    cooldownMs?: number;
+  }): Promise<IssuedInvite | null> {
+    return inTransaction(async () => {
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + INVITE_TTL_HOURS * 3_600_000);
+      const attemptId = new Types.ObjectId();
+      const user = await User.findOneAndUpdate(
+        {
+          _id: input.userId,
+          status: 'invited',
+          ...(input.cooldownMs === undefined
+            ? {}
+            : {
+                $or: [
+                  { 'invitation.attemptAt': { $exists: false } },
+                  { 'invitation.attemptAt': { $lte: new Date(now.getTime() - input.cooldownMs) } },
+                ],
+              }),
+        },
+        {
+          $set: {
+            invitation: {
+              attemptId,
+              attemptAt: now,
+              expiresAt,
+              sentAt: null,
+              failedAt: null,
+              failureReason: null,
+              acceptedAt: null,
+            },
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      if (!user) return null;
+      if (!user.email) throw new Error('issueInvite: an invited user always has an email');
+      const token = generateToken();
+      await Invite.deleteMany({ userId: user._id });
+      await Invite.create({
+        userId: user._id,
+        email: user.email,
+        role: user.role,
+        invitedBy: input.invitedBy,
+        tokenHash: hashToken(token),
+        expiresAt,
+      });
+      return {
+        attemptId,
+        attemptAt: now,
+        expiresAt,
+        userId: user._id,
+        email: user.email,
+        name: user.name,
+        token,
+      };
+    });
+  }
+
+  /**
+   * Emails an issued link and records on the user whether the email service took it. Never
+   * throws: the invitation exists either way and can be sent again. Runs in the same tenant
+   * context as issueInvite, outside any transaction.
+   */
+  async function deliverInvite(
+    issued: IssuedInvite,
+    tenantName: string,
+  ): Promise<{ emailSent: boolean; failureReason: InviteFailure | null }> {
+    let failureReason: InviteFailure | null = null;
+    try {
+      await mailer.send(
+        inviteEmail({
+          to: issued.email,
+          inviteeName: issued.name,
+          tenantName,
+          link: `${config.clientUrl}/accept-invite#token=${issued.token}`,
+          expiresInHours: INVITE_TTL_HOURS,
+        }),
+      );
+    } catch (error) {
+      failureReason = inviteFailureReason(error);
+      logger.error('Invite email failed', {
+        userId: issued.userId.toString(),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+    const now = new Date();
+    try {
+      await User.updateOne(
+        { _id: issued.userId, 'invitation.attemptId': issued.attemptId },
+        {
+          $set:
+            failureReason === null
+              ? { 'invitation.sentAt': now }
+              : { 'invitation.failedAt': now, 'invitation.failureReason': failureReason },
+        },
+      );
+    } catch (error) {
+      // The answer below is still true; the stored status stays 'not_sent', which allows a resend.
+      logger.error('Invite delivery result could not be saved', {
+        userId: issued.userId.toString(),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+    return { emailSent: failureReason === null, failureReason };
+  }
+
+  /** issueInvite + deliverInvite, for a business admin inviting a member (AUTH-5). */
   async function sendInvite(input: {
     user: UserDocument;
     tenantName: string;
     invitedBy: Types.ObjectId | null;
   }): Promise<{ emailSent: boolean }> {
-    const { user } = input;
-    const email = user.email;
-    if (!email) throw new Error('sendInvite: an invited user always has an email');
-    const token = generateToken();
-    await Invite.deleteMany({ userId: user._id });
-    await Invite.create({
-      userId: user._id,
-      email,
-      role: user.role,
-      invitedBy: input.invitedBy,
-      tokenHash: hashToken(token),
-      expiresAt: new Date(Date.now() + INVITE_TTL_HOURS * 3_600_000),
-    });
-    try {
-      await mailer.send(
-        inviteEmail({
-          to: email,
-          inviteeName: user.name,
-          tenantName: input.tenantName,
-          link: `${config.clientUrl}/accept-invite#token=${token}`,
-          expiresInHours: INVITE_TTL_HOURS,
-        }),
-      );
-      return { emailSent: true };
-    } catch (error) {
-      logger.error('Invite email failed', {
-        userId: user._id.toString(),
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
-      return { emailSent: false };
-    }
+    const issued = await issueInvite({ userId: input.user._id, invitedBy: input.invitedBy });
+    if (!issued) throw new AppError(409, 'CONFLICT', 'This person has already joined');
+    const { emailSent } = await deliverInvite(issued, input.tenantName);
+    return { emailSent };
   }
 
   /**
@@ -446,17 +610,30 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     if (tenant?.status !== 'active') throw linkInvalid();
 
     const passwordHash = await hashPassword(password);
-    await runWithTenant(systemContext(invite.tenantId, invite.userId), async () => {
-      // Consume first (atomic): a second use of the same link finds nothing.
-      const consumed = await Invite.findOneAndDelete({ _id: invite._id });
-      if (!consumed) throw linkInvalid();
-      const user = await User.findOneAndUpdate(
-        { _id: invite.userId, status: 'invited' },
-        { $set: { name, passwordHash, status: 'active', failedLogins: 0, lockUntil: null } },
-        { returnDocument: 'after', runValidators: true },
-      );
-      if (!user) throw linkInvalid();
-    });
+    await runWithTenant(systemContext(invite.tenantId, invite.userId), () =>
+      // Together: a link is never used up without activating the user, and one replaced by a
+      // resend a moment ago no longer works.
+      inTransaction(async () => {
+        // Consume first (atomic): a second use of the same link finds nothing.
+        const consumed = await Invite.findOneAndDelete({ _id: invite._id });
+        if (!consumed) throw linkInvalid();
+        const user = await User.findOneAndUpdate(
+          { _id: invite.userId, status: 'invited' },
+          {
+            $set: {
+              name,
+              passwordHash,
+              status: 'active',
+              failedLogins: 0,
+              lockUntil: null,
+              'invitation.acceptedAt': new Date(),
+            },
+          },
+          { returnDocument: 'after', runValidators: true },
+        );
+        if (!user) throw linkInvalid();
+      }),
+    );
   }
 
   /**
@@ -513,6 +690,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
         PasswordReset.deleteMany({ userId: reset.userId }),
       ]);
     });
+    disconnectUser(reset.userId.toString());
   }
 
   /**
@@ -541,6 +719,7 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     user.mustChangePassword = false;
     await user.save();
     await Session.deleteMany({ userId: user._id, _id: { $ne: auth.sessionId } });
+    disconnectUser(auth.userId, auth.sessionId);
     await recordUserAudit({
       actorId: auth.userId,
       action: 'user.password_change',
@@ -554,10 +733,13 @@ export function createAuthService({ config, mailer }: AuthDeps) {
     login,
     changePassword,
     refresh,
+    liveSessionIdForRefresh,
     logout,
     listSessions,
     revokeSession,
     sendInvite,
+    issueInvite,
+    deliverInvite,
     previewInvite,
     acceptInvite,
     requestPasswordReset,

@@ -1,4 +1,5 @@
-// Audit log (PRD §5): admin and platform actions. Append-only.
+// Audit log (PRD §5): admin and platform actions. Append-only: the usual ways to change or
+// delete an entry through this model throw. Only jobs/purgeDeleted.ts removes entries.
 // Tenant-scoped, but tenantId is optional: platform-level records (e.g. platform owner login)
 // have tenantId null and are never visible inside a tenant context.
 import { type InferSchemaType, model, Schema, type Types } from 'mongoose';
@@ -23,6 +24,26 @@ const auditLogSchema = new Schema(
   },
   { timestamps: { createdAt: true, updatedAt: false }, minimize: false },
 );
+
+const appendOnly = () => {
+  throw new Error('Audit entries are append-only');
+};
+auditLogSchema.pre(
+  [
+    'updateOne',
+    'updateMany',
+    'replaceOne',
+    'findOneAndUpdate',
+    'findOneAndReplace',
+    'findOneAndDelete',
+    'deleteOne',
+    'deleteMany',
+  ],
+  appendOnly,
+);
+auditLogSchema.pre('save', function () {
+  if (!this.isNew) appendOnly();
+});
 
 auditLogSchema.plugin(tenantScope, { tenantIdRequired: false });
 auditLogSchema.index({ tenantId: 1, createdAt: -1 });

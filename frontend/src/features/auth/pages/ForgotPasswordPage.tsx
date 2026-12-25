@@ -41,7 +41,7 @@ export function ForgotPasswordPage() {
       footer={<BackLink to="/login" label="Back to log in" />}
     >
       {sentMessage ? (
-        <Alert tone="success">{sentMessage} The link expires in 1 hour.</Alert>
+        <Alert tone="success">{sentMessage} The link expires in 15 minutes.</Alert>
       ) : (
         <form onSubmit={(event) => void onSubmit(event)} noValidate className="space-y-4">
           {formError && <Alert tone="error">{formError}</Alert>}

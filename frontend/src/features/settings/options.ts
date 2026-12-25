@@ -1,4 +1,5 @@
 // Choices for the General settings, built from the browser's Intl data (no lists to maintain).
+import { currentName } from '../platform/components/timezones';
 
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency', fallback: 'none' });
@@ -28,10 +29,15 @@ export function currencyOptions(): { code: string; name: string }[] {
     .filter((c) => c.name !== c.code);
 }
 
-/** IANA time zones, with the saved one kept even if this browser doesn't list it. */
+let zones: string[] | null = null;
+/**
+ * IANA time zones, each once under its current name (browsers also list former ones, such as
+ * Asia/Calcutta). The saved one is always there as saved, in place of its current name.
+ */
 export function timeZoneOptions(current: string): string[] {
-  const zones = Intl.supportedValuesOf('timeZone');
-  return zones.includes(current) ? zones : [current, ...zones];
+  zones ??= [...new Set(Intl.supportedValuesOf('timeZone').map(currentName))].sort();
+  if (zones.includes(current)) return zones;
+  return [current, ...zones.filter((zone) => zone !== currentName(current))];
 }
 
 /** "UTC+05:30" for a zone, now. */

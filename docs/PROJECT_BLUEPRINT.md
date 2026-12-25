@@ -434,7 +434,7 @@ All errors across the entire API must follow this shape. Define it once, use it 
     "message": "Human readable",    // Display to user
     "fields": {                     // Only present on VALIDATION_ERROR
       "email": ["Invalid email address"],
-      "password": ["Must be at least 8 characters"]
+      "password": ["Must be at least 12 characters"]
     }
   }
 }

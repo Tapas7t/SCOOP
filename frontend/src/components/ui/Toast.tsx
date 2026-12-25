@@ -73,7 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               onClick={() => {
                 dismiss(toast.id);
               }}
-              className="grid size-8 shrink-0 place-items-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+              className="grid size-8 max-md:size-11 shrink-0 place-items-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-800"
             >
               <CloseIcon className="size-4" />
             </button>

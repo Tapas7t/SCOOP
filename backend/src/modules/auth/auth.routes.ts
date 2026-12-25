@@ -3,6 +3,7 @@ import { type CookieOptions, type Request, type Response, Router } from 'express
 import { getAuth, requestMeta, requireAuth } from '../../middleware/auth.js';
 import { tenantContext } from '../../middleware/tenantContext.js';
 import { validate } from '../../middleware/validate.js';
+import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../utils/logger.js';
 import { type AuthConfig, REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH } from './auth.config.js';
 import {
@@ -29,9 +30,18 @@ import {
 } from './auth.schemas.js';
 import type { AuthService } from './auth.service.js';
 import type { SignupService } from './signup.service.js';
-import { signupRateLimiter } from '../../middleware/security.js';
+import {
+  allowedOriginOnly,
+  refreshRateLimiter,
+  resolveRefreshSession,
+  type SessionLimits,
+  sessionTrafficIpLimiter,
+  signedInPasswordLimiter,
+  signupRateLimiter,
+} from '../../middleware/security.js';
 import { getSignupMode } from '../platform/platformSettings.model.js';
 import { INDUSTRIES, INDUSTRY_PRESETS } from '../tenants/industries.js';
+import { DEMO_REFUSALS, demoBlocked } from '../demo/demoPolicy.js';
 
 const FORGOT_PASSWORD_MESSAGE =
   'If an account exists for that email, we have sent a link to reset the password.';
@@ -60,11 +70,30 @@ export function createAuthRouter(deps: {
   auth: AuthService;
   signup: SignupService;
   config: AuthConfig;
+  /** The SPA origins: the only browser origins refresh and logout accept. */
+  corsOrigins: readonly string[];
   signupsPerHour?: number | undefined;
+  /** Refresh and logout limits (the strict credential limit in app.ts skips them). */
+  sessionLimits?: SessionLimits | undefined;
+  /** change-password checks per minute per signed-in user. */
+  passwordChecksPerMinute?: number | undefined;
 }): Router {
   const { auth, signup, config } = deps;
   const router = Router();
   const signupLimit = signupRateLimiter(deps.signupsPerHour);
+  // Session upkeep: a per-IP ceiling first (no database work), then refresh is counted per
+  // live session, or per IP with the strict budget when the cookie matches none.
+  const sessionIpLimit = sessionTrafficIpLimiter(deps.sessionLimits);
+  // Cookie routes accept only the SPA's origins. The global CORS check already refuses other
+  // origins before any of this runs; this keeps refresh and logout safe even if that changes,
+  // and runs before any database work.
+  const spaOriginOnly = allowedOriginOnly(deps.corsOrigins);
+  const refreshLimit = [
+    sessionIpLimit,
+    spaOriginOnly,
+    resolveRefreshSession((req) => auth.liveSessionIdForRefresh(readRefreshCookie(req))),
+    refreshRateLimiter(deps.sessionLimits),
+  ];
 
   const setRefreshCookie = (res: Response, token: string) => {
     res.cookie(REFRESH_COOKIE_NAME, token, {
@@ -91,7 +120,7 @@ export function createAuthRouter(deps: {
     });
   });
 
-  router.post('/refresh', async (req, res) => {
+  router.post('/refresh', ...refreshLimit, async (req, res) => {
     try {
       const result = await auth.refresh(readRefreshCookie(req), requestMeta(req));
       setRefreshCookie(res, result.refreshToken);
@@ -100,12 +129,14 @@ export function createAuthRouter(deps: {
         data: { accessToken: result.accessToken, tokenType: 'Bearer', expiresIn: result.expiresIn },
       });
     } catch (error) {
-      clearRefreshCookie(res);
+      // Only a refusal ends the session. After a database problem the cookie is still good, and
+      // deleting it would sign the user out for nothing.
+      if (error instanceof AppError && error.statusCode < 500) clearRefreshCookie(res);
       throw error;
     }
   });
 
-  router.post('/logout', async (req, res) => {
+  router.post('/logout', sessionIpLimit, spaOriginOnly, async (req, res) => {
     await auth.logout(readRefreshCookie(req));
     clearRefreshCookie(res);
     res.status(200).json({ success: true, data: { loggedOut: true } });
@@ -199,6 +230,8 @@ export function createAuthRouter(deps: {
   router.post(
     '/change-password',
     ...signedIn,
+    demoBlocked(DEMO_REFUSALS.password),
+    signedInPasswordLimiter(deps.passwordChecksPerMinute),
     validate({ body: changePasswordBody }),
     async (req, res) => {
       const { currentPassword, newPassword } = req.body as ChangePasswordBody;
@@ -207,16 +240,24 @@ export function createAuthRouter(deps: {
     },
   );
 
-  router.get('/sessions', ...signedIn, async (req, res) => {
+  // Demo accounts are shared: listing or ending "your" sign-ins would show or end other
+  // visitors' (with their addresses and browsers), so the demo can't use these (C8).
+  router.get('/sessions', ...signedIn, demoBlocked(DEMO_REFUSALS.sessions), async (req, res) => {
     const sessions = await auth.listSessions(getAuth(req));
     res.status(200).json({ success: true, data: sessions });
   });
 
-  router.delete('/sessions/:id', ...signedIn, validate({ params: idParams }), async (req, res) => {
-    const { id } = req.params as IdParams;
-    await auth.revokeSession(getAuth(req), id);
-    res.status(200).json({ success: true, data: { id, revoked: true } });
-  });
+  router.delete(
+    '/sessions/:id',
+    ...signedIn,
+    demoBlocked(DEMO_REFUSALS.sessions),
+    validate({ params: idParams }),
+    async (req, res) => {
+      const { id } = req.params as IdParams;
+      await auth.revokeSession(getAuth(req), id);
+      res.status(200).json({ success: true, data: { id, revoked: true } });
+    },
+  );
 
   return router;
 }

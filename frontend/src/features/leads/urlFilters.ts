@@ -7,6 +7,8 @@ import type { LeadQuery, LeadSort } from './types';
 export const FILTER_KEYS = [
   'status',
   'agent',
+  'contactOwner',
+  'closedOwner',
   'source',
   'lostReason',
   'from',
@@ -33,6 +35,10 @@ const SORTS: LeadSort[] = [
 export interface LeadFilters {
   status: string | null;
   agent: string | null;
+  /** Whose lead it was at the first contact (report drill-downs). */
+  contactOwner: string | null;
+  /** Whose lead it was when it closed (report drill-downs). */
+  closedOwner: string | null;
   source: string | null;
   lostReason: string | null;
   from: string | null;
@@ -59,6 +65,8 @@ export function readFilters(params: URLSearchParams): LeadFilters {
   return {
     status: get('status'),
     agent: get('agent'),
+    contactOwner: get('contactOwner'),
+    closedOwner: get('closedOwner'),
     source: get('source'),
     lostReason: get('lostReason'),
     from: isDateKey(from) ? from : null,
@@ -78,6 +86,8 @@ export function toLeadQuery(f: LeadFilters, limit = 25): LeadQuery {
   const q: LeadQuery = { page: f.page, limit, sort: f.sort };
   if (f.status) q.status = f.status;
   if (f.agent) q.assignedTo = f.agent;
+  if (f.contactOwner) q.firstContactOwner = f.contactOwner;
+  if (f.closedOwner) q.closedOwner = f.closedOwner;
   if (f.source) q.source = f.source;
   if (f.lostReason) q.lostReason = f.lostReason;
   if (f.search) q.search = f.search;

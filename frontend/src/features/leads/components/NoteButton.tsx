@@ -83,7 +83,7 @@ export function NoteButton({ note, leadHref }: { note: Lead['lastNote']; leadHre
         onClick={() => {
           setOpen((o) => !o);
         }}
-        className={`inline-flex min-h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-xs max-md:min-h-9 max-md:px-3 font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
+        className={`inline-flex min-h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-xs max-md:min-h-11 max-md:px-3 font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
           recent
             ? 'bg-accent-50 text-accent-800 ring-1 ring-accent-200 ring-inset hover:bg-accent-100'
             : 'bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-800'

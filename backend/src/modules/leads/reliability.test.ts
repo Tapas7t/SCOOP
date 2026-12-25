@@ -12,6 +12,9 @@ import {
   type TestUser,
 } from '../../test/fixtures.js';
 import { inTransaction } from '../../db/transaction.js';
+import { addWorkingHours, workingMsBetween } from '../../utils/workingHours.js';
+import { rulesOf } from '../settings/rules.js';
+import { dateKeyIn } from '../../utils/timezone.js';
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
 import { createTestApp } from '../../test/testApp.js';
 import { FollowUp } from '../followUps/followUp.model.js';
@@ -594,6 +597,7 @@ describe('retried transactions write everything again', () => {
       });
       leadIds.push(dataOf<{ id: string }>(made).id);
     }
+    const revisionBefore = (await Tenant.findById(tenant._id).orFail()).rrRevision;
     const claims = vi.spyOn(Tenant, 'updateOne');
     // Another transaction holds the business's rotation, so the deactivation's round-robin
     // (after it has already deactivated the agent in its first attempt) conflicts and retries.
@@ -622,8 +626,9 @@ describe('retried transactions write everything again', () => {
     expect(moves.every((m) => (m.payload as { to?: unknown }).to?.toString() === staying.id)).toBe(
       true,
     );
-    // The holder's increment and the deactivation's, nothing from the aborted attempts.
-    expect((await Tenant.findById(tenant._id).orFail()).rrRevision).toBe(2);
+    // The holder's increment and the deactivation's two (its team lock, then the round-robin's),
+    // nothing from the aborted attempts.
+    expect((await Tenant.findById(tenant._id).orFail()).rrRevision).toBe(revisionBefore + 3);
   }, 30_000);
 });
 
@@ -709,5 +714,191 @@ describe('first-contact credit', () => {
       }),
     );
     expect(contactedOf(await report(admin), owner.id)).toBe(1);
+  });
+});
+
+describe('response time and SLA, recorded at the first contact', () => {
+  /** Puts the lead's assignment at a known instant (as if assigned then). */
+  const assignedAtTime = (tenant: TenantDocument, id: string, when: Date) =>
+    inTenant(tenant, () => Lead.updateOne({ _id: id }, { $set: { assignedAt: when } }));
+
+  it("records the owner's working-time response and SLA from the assignment in force", async () => {
+    const { tenant, admin, agents } = await business(1);
+    const agent = at(agents, 0);
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Timed', phone: nextPhone(), assignedTo: agent.id }),
+    );
+    const assignedAt = new Date(Date.now() - 3 * 86_400_000);
+    await assignedAtTime(tenant, lead.id, assignedAt);
+    await logCall(admin, lead.id).expect(201);
+
+    const stored = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    const rules = rulesOf((await Tenant.findById(tenant._id).orFail()).settings);
+    const contactAt = stored.firstContactAt ?? new Date(0);
+    expect(stored.firstContactBy?.toString()).toBe(admin.id);
+    expect(stored.firstContactOwner?.toString()).toBe(agent.id);
+    expect(stored.firstContactAssignedAt?.getTime()).toBe(assignedAt.getTime());
+    expect(stored.firstContactResponseMs).toBe(
+      workingMsBetween(assignedAt, contactAt, rules.workingHours, tenant.timezone),
+    );
+    const due = addWorkingHours(
+      assignedAt,
+      rules.firstContactHours,
+      rules.workingHours,
+      tenant.timezone,
+    );
+    expect(stored.firstContactSlaDueAt?.getTime()).toBe(due.getTime());
+    expect(stored.firstContactSlaMet).toBe(contactAt <= due);
+  });
+
+  it('keeps the recorded values after a reassignment and a settings change', async () => {
+    const { tenant, admin, agents } = await business(2);
+    const [first, next] = [at(agents, 0), at(agents, 1)];
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Kept', phone: nextPhone(), assignedTo: first.id }),
+    );
+    await logCall(first, lead.id).expect(201);
+    const before = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    await assign(admin, [lead.id], next.id).expect(200);
+    await Tenant.updateOne({ _id: tenant._id }, { $set: { 'settings.firstContactHours': 1 } });
+    const after = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(after.assignedTo?.toString()).toBe(next.id);
+    for (const key of [
+      'firstContactOwner',
+      'firstContactAssignedAt',
+      'firstContactResponseMs',
+      'firstContactSlaDueAt',
+      'firstContactSlaMet',
+    ] as const) {
+      expect(String(after[key])).toBe(String(before[key]));
+    }
+  });
+
+  it('records no response time or SLA for a lead nobody owned', async () => {
+    const { tenant, admin } = await business(0);
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Pool', phone: nextPhone() }),
+    );
+    await logCall(admin, lead.id).expect(201);
+    const stored = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(stored).toMatchObject({
+      firstContactOwner: null,
+      firstContactAssignedAt: null,
+      firstContactResponseMs: null,
+      firstContactSlaDueAt: null,
+      firstContactSlaMet: null,
+    });
+  });
+
+  it('credits the owner after a reassignment that races the first contact', async () => {
+    const { tenant, admin, agents } = await business(2);
+    const [first, next] = [at(agents, 0), at(agents, 1)];
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Raced', phone: nextPhone(), assignedTo: first.id }),
+    );
+    const movedAt = new Date(Date.now() - 60_000);
+    // The holder's write, then the contact's first write at least twice (it conflicts, retries).
+    const writes = vi.spyOn(Lead, 'updateOne');
+    const held = holdWrite(
+      () =>
+        inTenant(tenant, () =>
+          Lead.updateOne(
+            { _id: lead.id },
+            { $set: { assignedTo: new Types.ObjectId(next.id), assignedAt: movedAt } },
+          ),
+        ),
+      () => writes.mock.calls.length >= 3,
+    );
+    await held.written;
+    const res = await logCall(admin, lead.id);
+    await held.done;
+    expect(res.status).toBe(201);
+    const stored = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(stored.firstContactOwner?.toString()).toBe(next.id);
+    expect(stored.firstContactAssignedAt?.getTime()).toBe(movedAt.getTime());
+  }, 30_000);
+
+  it('records when a lead first reached Qualified, and keeps it', async () => {
+    const { tenant, admin, agents } = await business(1);
+    const agent = at(agents, 0);
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Climb', phone: nextPhone(), assignedTo: agent.id }),
+    );
+    await logCall(agent, lead.id).expect(201);
+    await setStatus(agent, lead.id, { status: 'qualified' }).expect(200);
+    const qualified = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(qualified.reachedQualifiedAt).toBeInstanceOf(Date);
+    await setStatus(agent, lead.id, { status: 'lost', lostReason: 'Price' }).expect(200);
+    const lost = await inTenant(tenant, () => Lead.findById(lead.id).orFail().lean());
+    expect(lost.reachedQualifiedAt?.getTime()).toBe(qualified.reachedQualifiedAt?.getTime());
+  });
+});
+
+describe('report drill-downs reproduce their numbers after a reassignment', () => {
+  it('first contact, closing owner, actor and assignment workload', async () => {
+    const { tenant, admin, agents } = await business(2);
+    const [asha, ravi] = [at(agents, 0), at(agents, 1)];
+    const moved = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Moves', phone: nextPhone(), assignedTo: asha.id }),
+    );
+    await createLead(admin, { name: 'Ravi own', phone: nextPhone(), assignedTo: ravi.id }).expect(
+      201,
+    );
+    await logCall(asha, moved.id).expect(201);
+    await assign(admin, [moved.id], ravi.id).expect(200);
+    await setStatus(ravi, moved.id, { status: 'lost', lostReason: 'Price' }).expect(200);
+
+    const day = dateKeyIn(tenant.timezone);
+    const range = { from: day, to: day };
+    const summary = async (agentId?: string) =>
+      dataOf<ReportSummary>(
+        await request(app)
+          .get('/api/v1/reports/summary')
+          .query({ ...range, ...(agentId ? { agentId } : {}) })
+          .set(admin.headers)
+          .expect(200),
+      );
+    const total = async (query: Record<string, string>) => {
+      const res = await request(app)
+        .get('/api/v1/leads')
+        .query({ ...range, ...query })
+        .set(admin.headers)
+        .expect(200);
+      return (res.body as { pagination: { total: number } }).pagination.total;
+    };
+    const rowOf = (r: ReportSummary, id: string) => r.agents.find((a) => a.agentId === id);
+
+    const team = await summary();
+    const ashaRow = rowOf(team, asha.id);
+    const raviRow = rowOf(team, ravi.id);
+    expect(ashaRow).toMatchObject({ assigned: 0, contacted: 1, lost: 0 });
+    expect(raviRow).toMatchObject({ assigned: 2, contacted: 0, lost: 1 });
+    // Each number's drill-down finds exactly its leads.
+    expect(await total({ firstContactOwner: asha.id, reached: 'contacted' })).toBe(1);
+    expect(await total({ firstContactOwner: ravi.id, reached: 'contacted' })).toBe(0);
+    expect(await total({ closedOwner: ravi.id, status: 'lost', dateField: 'closedAt' })).toBe(1);
+    expect(await total({ assignedTo: ravi.id })).toBe(raviRow?.assigned);
+    // The Agent page shows the same numbers as the agent's row (D2).
+    expect(rowOf(await summary(asha.id), asha.id)).toMatchObject({ contacted: 1, lost: 0 });
+    expect(rowOf(await summary(ravi.id), ravi.id)).toMatchObject({ contacted: 0, lost: 1 });
+    // Who actually made the contact, and the workload received (created-with-agent counts).
+    expect(await total({ firstContactBy: asha.id, dateField: 'firstContactAt' })).toBe(1);
+    expect(await total({ assignedInRange: asha.id })).toBe(1);
+    expect(await total({ assignedInRange: ravi.id })).toBe(2);
+  });
+
+  it('agents cannot use the report filters to reach other leads', async () => {
+    const { admin, agents } = await business(2);
+    const [asha, ravi] = [at(agents, 0), at(agents, 1)];
+    const lead = dataOf<{ id: string }>(
+      await createLead(admin, { name: 'Ravi only', phone: nextPhone(), assignedTo: ravi.id }),
+    );
+    await logCall(ravi, lead.id).expect(201);
+    const res = await request(app)
+      .get('/api/v1/leads')
+      .query({ firstContactOwner: ravi.id, assignedInRange: ravi.id })
+      .set(asha.headers)
+      .expect(200);
+    expect((res.body as { pagination: { total: number } }).pagination.total).toBe(0);
   });
 });

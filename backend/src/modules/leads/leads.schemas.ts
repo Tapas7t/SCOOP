@@ -66,11 +66,22 @@ const listLeadsObject = z.object({
   // "Follow-ups due": open leads with nextFollowUpAt before this instant (client sends end of today).
   followUpDueBefore: z.iso.datetime({ offset: true }).optional(),
   sort: z.enum(LEAD_SORTS).default('newest'),
-  // Calendar days in the business time zone, on the creation or the closing date.
+  // Calendar days in the business time zone, on the creation, closing or first-contact date
+  // (with assignedInRange: on the assignment's date instead).
   from: dateKey.optional(),
   to: dateKey.optional(),
-  dateField: z.enum(['createdAt', 'closedAt']).default('createdAt'),
+  dateField: z.enum(['createdAt', 'closedAt', 'firstContactAt']).default('createdAt'),
   reached: z.enum(LEAD_STAGES).optional(),
+  // Report drill-downs (reports/populations.ts). Admins only: an agent id, or 'unassigned'.
+  // Owner at the first contact / when the lead closed (older leads: their current owner).
+  firstContactOwner: z.union([z.literal('unassigned'), objectIdSchema]).optional(),
+  closedOwner: z.union([z.literal('unassigned'), objectIdSchema]).optional(),
+  // Who actually made the first contact.
+  firstContactBy: objectIdSchema.optional(),
+  // The first-contact SLA result recorded with the first contact.
+  sla: z.enum(['met', 'missed']).optional(),
+  // Leads given to this agent by an assignment event in from..to (workload).
+  assignedInRange: objectIdSchema.optional(),
   // "Recent notes" quick view: leads with a note in the last RECENT_NOTE_HOURS.
   recentNote: z.literal('true').optional(),
 });

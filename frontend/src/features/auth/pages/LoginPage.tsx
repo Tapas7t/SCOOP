@@ -13,7 +13,7 @@ import { applyServerFieldErrors } from '../../../lib/forms';
 import { AuthCard } from '../AuthCard';
 import { resendVerification } from '../api';
 import { useAuth } from '../authContext';
-import { loginErrorMessage } from '../messages';
+import { loginErrorMessage, resendErrorMessage } from '../messages';
 import { type LoginValues, loginSchema } from '../schemas';
 import { canVisit, homePathFor } from '../types';
 
@@ -30,11 +30,14 @@ export function LoginPage() {
   const [formError, setFormError] = useState<string | null>(null);
   /** EMAIL_NOT_VERIFIED: the signed-up owner's email, so they can ask for a new link. */
   const [unverified, setUnverified] = useState<string | null>(null);
+  /** Why: the business may also have been rejected in the meantime. */
+  const [unverifiedText, setUnverifiedText] = useState('');
   const [resent, setResent] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const {
     register,
     handleSubmit,
+    getValues,
     setError,
     formState: { errors, isSubmitting },
   } = useForm<LoginValues>({ resolver: zodResolver(loginSchema), mode: 'onTouched' });
@@ -69,6 +72,7 @@ export function LoginPage() {
       }
       if (apiError.code === 'EMAIL_NOT_VERIFIED') {
         setUnverified(identifier.includes('@') ? identifier : '');
+        setUnverifiedText(apiError.message);
         return;
       }
       setFormError(loginErrorMessage(apiError));
@@ -77,11 +81,14 @@ export function LoginPage() {
 
   const resend = async () => {
     if (!unverified) return;
+    // The address may have been corrected since the log-in attempt.
+    const current = getValues('identifier').trim();
     setResending(true);
+    setFormError(null);
     try {
-      setResent(await resendVerification(unverified));
+      setResent(await resendVerification(current.includes('@') ? current : unverified));
     } catch (error) {
-      setFormError(loginErrorMessage(toApiError(error)));
+      setFormError(resendErrorMessage(toApiError(error)));
     } finally {
       setResending(false);
     }
@@ -107,7 +114,7 @@ export function LoginPage() {
         {formError && <Alert tone="error">{formError}</Alert>}
         {unverified !== null && (
           <Alert tone="warning">
-            <p>Confirm your email first: open the link we sent you when you signed up.</p>
+            <p>{unverifiedText}</p>
             {resent ? (
               <p className="mt-2">{resent}</p>
             ) : (
@@ -142,7 +149,7 @@ export function LoginPage() {
         <div className="flex justify-end">
           <Link
             to="/forgot-password"
-            className="text-sm font-medium text-brand-600 hover:text-brand-700"
+            className="text-sm font-medium text-brand-600 hover:text-brand-700 max-md:-my-3 max-md:py-3"
           >
             Forgot password?
           </Link>

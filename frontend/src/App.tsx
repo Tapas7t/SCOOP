@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ScrollToTop } from './components/ScrollToTop';
 import { FullPageSpinner } from './components/ui/Spinner';
 import { ToastProvider } from './components/ui/Toast';
+import { ServerWarmupNotice } from './components/ServerWarmupNotice';
 import { AuthProvider } from './features/auth/AuthProvider';
 import { RedirectIfAuthenticated, RequireAuth, RequireRole } from './features/auth/guards';
 import { LoginPage } from './features/auth/pages/LoginPage';
@@ -74,6 +75,9 @@ const ProfilePage = lazy(() =>
 );
 const DashboardPage = lazy(() =>
   import('./features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const ReportsPage = lazy(() =>
+  import('./features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })),
 );
 const NotificationsPage = lazy(() =>
   import('./features/notifications/NotificationsPage').then((m) => ({
@@ -146,6 +150,7 @@ export function AppRoutes() {
           <Route element={<RequireRole roles={['admin']} />}>
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<DashboardPage />} />
+              <Route path="reports" element={<ReportsPage />} />
               <Route path="leads" element={<AdminLeadsPage />} />
               {/* Old lead links open the drawer on the Leads page. */}
               <Route path="leads/:id" element={<AdminLeadRedirect />} />
@@ -193,6 +198,7 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <ScrollToTop />
+          <ServerWarmupNotice />
           <AuthProvider>
             <PlatformAuthProvider>
               <ToastProvider>

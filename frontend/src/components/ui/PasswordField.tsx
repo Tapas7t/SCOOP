@@ -14,12 +14,17 @@ export function PasswordField({
   hint,
   id,
   className = '',
+  'aria-describedby': extraDescription,
   ...rest
 }: PasswordFieldProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const [visible, setVisible] = useState(false);
-  const describedBy = [error ? `${inputId}-error` : null, hint ? `${inputId}-hint` : null]
+  const describedBy = [
+    error ? `${inputId}-error` : null,
+    hint && !error ? `${inputId}-hint` : null,
+    extraDescription,
+  ]
     .filter(Boolean)
     .join(' ');
   return (
@@ -33,7 +38,7 @@ export function PasswordField({
           type={visible ? 'text' : 'password'}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy || undefined}
-          className={`block min-h-10 w-full rounded-lg border bg-white py-0 pr-11 pl-3 text-base text-gray-900 placeholder:text-gray-400 focus:outline-2 focus:outline-offset-0 sm:text-sm ${
+          className={`block min-h-10 max-md:min-h-11 w-full rounded-lg border bg-white py-0 pr-11 pl-3 text-base text-gray-900 placeholder:text-gray-400 focus:outline-2 focus:outline-offset-0 sm:text-sm ${
             error
               ? 'border-red-400 focus:outline-red-500'
               : 'border-gray-300 focus:border-brand-500 focus:outline-brand-500'
@@ -42,6 +47,10 @@ export function PasswordField({
         />
         <button
           type="button"
+          // Keeps the cursor in the field: leaving it mid-word would show an error too early.
+          onMouseDown={(event) => {
+            event.preventDefault();
+          }}
           onClick={() => {
             setVisible((v) => !v);
           }}

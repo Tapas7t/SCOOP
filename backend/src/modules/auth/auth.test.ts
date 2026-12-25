@@ -255,7 +255,7 @@ describe('access tokens', () => {
 
   it('a platform token is rejected on tenant routes', async () => {
     const platformToken = signPlatformAccessToken(
-      tenantA.toString(),
+      { adminId: tenantA.toString(), tokenVersion: 0 },
       TEST_AUTH_CONFIG.platformTokenSecret,
       60,
     );
@@ -393,6 +393,19 @@ describe('refresh and logout', () => {
     expect(res.status).toBe(200);
     expect(await sessionCount(user._id)).toBe(0);
     expect((await refresh(current)).status).toBe(401);
+  });
+
+  it('a database failure during refresh keeps the cookie, so the session survives it', async () => {
+    await makeUser(tenantA, 'dbdown@a.example');
+    const { cookie } = await loginOk('dbdown@a.example');
+    const spy = vi.spyOn(Session, 'findOneAndUpdate').mockImplementationOnce((() => {
+      throw new Error('database down');
+    }) as never);
+    const res = await refresh(cookie);
+    spy.mockRestore();
+    expect(res.status).toBe(500);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect((await refresh(cookie)).status).toBe(200);
   });
 
   it('refresh without a cookie or with garbage is REFRESH_TOKEN_INVALID', async () => {
@@ -534,9 +547,9 @@ describe('POST /auth/accept-invite', () => {
 
     const res = await request(app)
       .post('/api/v1/auth/accept-invite')
-      .send({ token, name: 'Ira Invitee', password: 'brand-new-password' });
+      .send({ token, name: 'Ira Invitee', password: 'Brand-new-password-1' });
     expect(res.status).toBe(200);
-    const logged = await login('invitee@a.example', 'brand-new-password');
+    const logged = await login('invitee@a.example', 'Brand-new-password-1');
     expect(logged.status).toBe(200);
     expect(dataOf<{ user: { name: string; status: string } }>(logged).user).toMatchObject({
       name: 'Ira Invitee',
@@ -545,7 +558,7 @@ describe('POST /auth/accept-invite', () => {
 
     const again = await request(app)
       .post('/api/v1/auth/accept-invite')
-      .send({ token, name: 'X', password: 'another-password' });
+      .send({ token, name: 'X', password: 'Another-password-1' });
     expect(again.status).toBe(400);
     expect(again.body).toEqual({
       success: false,
@@ -567,7 +580,7 @@ describe('POST /auth/accept-invite', () => {
     // The link still works afterwards.
     const accepted = await request(app)
       .post('/api/v1/auth/accept-invite')
-      .send({ token, name: 'Pre View', password: 'brand-new-password' });
+      .send({ token, name: 'Pre View', password: 'Brand-new-password-1' });
     expect(accepted.status).toBe(200);
     const used = await request(app).post('/api/v1/auth/invite-preview').send({ token });
     expect(used.status).toBe(400);
@@ -589,7 +602,7 @@ describe('POST /auth/accept-invite', () => {
     for (const t of [token, 'x'.repeat(43)]) {
       const res = await request(app)
         .post('/api/v1/auth/accept-invite')
-        .send({ token: t, name: 'X', password: 'another-password' });
+        .send({ token: t, name: 'X', password: 'Another-password-1' });
       expect(res.status).toBe(400);
       expect(errorCode(res)).toBe('INVALID_REQUEST');
     }
@@ -602,7 +615,17 @@ describe('POST /auth/accept-invite', () => {
       .send({ token, name: 'Weak', password: 'short' });
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({
-      error: { code: 'VALIDATION_ERROR', fields: { password: ['Must be at least 8 characters'] } },
+      error: {
+        code: 'VALIDATION_ERROR',
+        fields: {
+          password: [
+            'Must be at least 12 characters',
+            'Must include an uppercase letter (A-Z)',
+            'Must include a number (0-9)',
+            'Must include a special character, e.g. ! @ # $ %',
+          ],
+        },
+      },
     });
   });
 });
@@ -645,12 +668,12 @@ describe('forgot and reset password', () => {
     const token = tokenFromMail(mails.at(-1));
     expect(mails.at(-1)?.text).toContain('http://localhost:5173/reset-password#token=');
 
-    expect((await reset(token, 'a-fresh-password')).status).toBe(200);
+    expect((await reset(token, 'A-fresh-password-1')).status).toBe(200);
     expect((await login('reset@a.example')).status).toBe(401);
-    expect((await login('reset@a.example', 'a-fresh-password')).status).toBe(200);
+    expect((await login('reset@a.example', 'A-fresh-password-1')).status).toBe(200);
     expect((await refresh(session.cookie)).status).toBe(401);
 
-    const reused = await reset(token, 'yet-another-password');
+    const reused = await reset(token, 'Yet-another-password-1');
     expect(reused.status).toBe(400);
     expect(errorCode(reused)).toBe('INVALID_REQUEST');
   });
@@ -666,19 +689,31 @@ describe('forgot and reset password', () => {
     await withoutTenantScope('test: expire reset', () =>
       PasswordReset.updateMany({}, { $set: { expiresAt: new Date(Date.now() - 1000) } }),
     );
-    expect(errorCode(await reset(token, 'a-fresh-password'))).toBe('INVALID_REQUEST');
+    expect(errorCode(await reset(token, 'A-fresh-password-1'))).toBe('INVALID_REQUEST');
   });
 });
 
 // ── rate limit ─────────────────────────────────────────────────────────────
 describe('auth rate limit', () => {
-  it('allows 10 requests per minute on /api/v1/auth, then 429', async () => {
+  it('allows 10 credential requests per minute per IP on /api/v1/auth, then 429', async () => {
     const limited = createTestApp({ rateLimits: {} }).app;
     for (let i = 0; i < 10; i += 1) {
-      expect((await request(limited).post('/api/v1/auth/logout')).status).toBe(200);
+      const res = await request(limited)
+        .post('/api/v1/auth/login')
+        .send({ email: `unknown${String(i)}@a.example`, password: 'wrong-password' });
+      expect(res.status).toBe(401);
     }
-    const res = await request(limited).post('/api/v1/auth/logout');
+    const res = await request(limited)
+      .post('/api/v1/auth/login')
+      .send({ email: 'unknown@a.example', password: 'wrong-password' });
     expect(res.status).toBe(429);
     expect(errorCode(res)).toBe('RATE_LIMIT_EXCEEDED');
+  });
+
+  it('keeps logout out of the credential budget (session upkeep has its own limit)', async () => {
+    const limited = createTestApp({ rateLimits: {} }).app;
+    for (let i = 0; i < 15; i += 1) {
+      expect((await request(limited).post('/api/v1/auth/logout')).status).toBe(200);
+    }
   });
 });

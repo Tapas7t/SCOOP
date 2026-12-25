@@ -1,5 +1,8 @@
 import { type RefObject, useEffect, useRef } from 'react';
 
+/** Open modals, the top one last: only that one answers the keyboard. */
+const openModals: symbol[] = [];
+
 /**
  * Shared by Dialog and Drawer: focus moves in on open and back to the opener on close, Tab
  * stays inside, Escape closes, and the page behind doesn't scroll.
@@ -28,7 +31,10 @@ export function useModal(
       'input:not([type=hidden]), select, textarea, button:not([data-dialog-close])',
     );
     (first ?? panel)?.focus();
+    const self = Symbol('modal');
+    openModals.push(self);
     const onKey = (event: KeyboardEvent) => {
+      if (openModals.at(-1) !== self) return;
       if (event.key === 'Escape') {
         event.stopPropagation();
         onCloseRef.current();
@@ -52,6 +58,7 @@ export function useModal(
     document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
+      openModals.splice(openModals.indexOf(self), 1);
       document.body.style.overflow = overflow;
       if (opener?.isConnected) opener.focus();
     };

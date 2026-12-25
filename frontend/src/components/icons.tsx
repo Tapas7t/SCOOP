@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Ban,
+  BarChart3,
   Briefcase,
   Bell,
   Building2,
@@ -80,6 +81,7 @@ function icon(Lucide: LucideIcon, name: string) {
 
 // Navigation and layout
 export const HomeIcon = icon(House, 'HomeIcon');
+export const ChartIcon = icon(BarChart3, 'ChartIcon');
 export const InboxIcon = icon(Inbox, 'InboxIcon');
 export const UsersIcon = icon(Users, 'UsersIcon');
 export const UploadIcon = icon(Upload, 'UploadIcon');

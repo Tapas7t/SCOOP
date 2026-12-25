@@ -60,9 +60,13 @@ export function useMemberActivity(id: string, limit = 15) {
   });
 }
 
-function useTeamMutation<TInput, TResult>(fn: (input: TInput) => Promise<TResult>) {
+function useTeamMutation<TInput, TResult>(
+  fn: (input: TInput) => Promise<TResult>,
+  options: { gcTime?: number } = {},
+) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: fn,
     onSuccess: async () => {
       await Promise.all([
@@ -92,11 +96,15 @@ export interface CreateMemberInput {
   temporaryPassword: string;
 }
 
-/** TEAM-6: an active member with a temporary password (no invite email). */
+/**
+ * TEAM-6: an active member with a temporary password (no invite email). gcTime 0: the input holds
+ * that password, so it is dropped as soon as the caller resets or unmounts.
+ */
 export function useCreateMember() {
   return useTeamMutation(
     async (input: CreateMemberInput) =>
       (await client.post<ApiSuccess<TeamMember>>('/team/members', input)).data.data,
+    { gcTime: 0 },
   );
 }
 

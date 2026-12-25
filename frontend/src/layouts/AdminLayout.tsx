@@ -1,7 +1,9 @@
 import { type ComponentType, Suspense, type SVGProps, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
+import { DemoNotice } from '../components/DemoNotice';
 import { PageSkeleton } from '../components/ui/Skeleton';
 import {
+  ChartIcon,
   CloseIcon,
   HomeIcon,
   InboxIcon,
@@ -30,6 +32,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { to: '/admin', label: 'Dashboard', icon: HomeIcon, end: true },
   { to: '/admin/leads', label: 'Leads', icon: InboxIcon },
+  { to: '/admin/reports', label: 'Reports', icon: ChartIcon },
   { to: '/admin/team', label: 'Team', icon: UsersIcon },
   { to: '/admin/imports', label: 'Imports', icon: UploadIcon },
   { to: '/admin/settings', label: 'Settings', icon: SettingsIcon },
@@ -209,6 +212,7 @@ export function AdminLayout() {
       )}
 
       <main className="page-pad mx-auto w-full max-w-7xl min-w-0 flex-1 md:py-8">
+        <DemoNotice className="mb-4" />
         <SectionBack className="mb-4" />
         <Suspense fallback={<PageSkeleton />}>
           <Outlet />

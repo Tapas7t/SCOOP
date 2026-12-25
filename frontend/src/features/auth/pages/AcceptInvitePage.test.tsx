@@ -70,15 +70,15 @@ describe('AcceptInvitePage', () => {
     expect(screen.getByText(INVITE.email)).toBeInTheDocument();
     expect(screen.getByLabelText('Your name')).toHaveValue('Esha Patel');
 
-    await user.type(screen.getByLabelText('Password'), 'long-enough-1');
-    await user.type(screen.getByLabelText('Confirm password'), 'long-enough-1');
+    await user.type(screen.getByLabelText('Password'), 'Long-enough-1');
+    await user.type(screen.getByLabelText('Confirm password'), 'Long-enough-1');
     await user.click(screen.getByRole('button', { name: 'Set password' }));
 
     expect(await screen.findByText('login page')).toBeInTheDocument();
     expect(accept).toHaveBeenCalledWith({
       token: TOKEN,
       name: 'Esha Patel',
-      password: 'long-enough-1',
+      password: 'Long-enough-1',
     });
     expect(logout).not.toHaveBeenCalled();
   });

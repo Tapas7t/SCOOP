@@ -14,7 +14,7 @@ import { User } from '../users/user.model.js';
 import { signPlatformAccessToken } from './tokens.js';
 
 const { app, mails } = createTestApp();
-const PASSWORD = 'owner-pass-123';
+const PASSWORD = 'Owner-pass-123';
 
 let platformHeaders: { Authorization: string };
 let tenantAdmin: TestUser;
@@ -63,7 +63,11 @@ beforeAll(async () => {
     email: 'platform@scoop.example',
     passwordHash: 'x',
   });
-  const token = signPlatformAccessToken(admin.id, TEST_AUTH_CONFIG.platformTokenSecret, 900);
+  const token = signPlatformAccessToken(
+    { adminId: admin.id, tokenVersion: 0 },
+    TEST_AUTH_CONFIG.platformTokenSecret,
+    900,
+  );
   platformHeaders = { Authorization: `Bearer ${token}` };
   tenantAdmin = await makeMember(
     await makeTenant('Existing Biz'),

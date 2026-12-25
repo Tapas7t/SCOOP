@@ -19,7 +19,7 @@ import type { TenantDocument } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 
 const { app } = createTestApp();
-const TEMP = 'temp-pass-123';
+const TEMP = 'Temp-pass-123';
 
 let tenantA: TenantDocument;
 let adminA: TestUser;
@@ -155,17 +155,17 @@ describe('first login with a temporary password', () => {
     const wrong = await request(app)
       .post('/api/v1/auth/change-password')
       .set(headers)
-      .send({ currentPassword: 'not-the-temp', newPassword: 'my-own-pass-1' });
+      .send({ currentPassword: 'not-the-temp', newPassword: 'My-own-pass-1' });
     expect(errorOf(wrong).fields?.currentPassword).toBeDefined();
 
     const changed = await request(app)
       .post('/api/v1/auth/change-password')
       .set(headers)
-      .send({ currentPassword: TEMP, newPassword: 'my-own-pass-1' });
+      .send({ currentPassword: TEMP, newPassword: 'My-own-pass-1' });
     expect(changed.status).toBe(200);
     expect((await request(app).get('/api/v1/leads').set(headers)).status).toBe(200);
     expect((await login(phone, TEMP)).status).toBe(401);
-    const again = await loggedIn(e164(phone), 'my-own-pass-1');
+    const again = await loggedIn(e164(phone), 'My-own-pass-1');
     expect(again.user.mustChangePassword).toBe(false);
   });
 
@@ -181,7 +181,7 @@ describe('first login with a temporary password', () => {
     await request(app)
       .post('/api/v1/auth/change-password')
       .set(bearer(a.accessToken))
-      .send({ currentPassword: TEMP, newPassword: 'my-own-pass-2' });
+      .send({ currentPassword: TEMP, newPassword: 'My-own-pass-2' });
     expect(await count()).toBe(1);
   });
 });

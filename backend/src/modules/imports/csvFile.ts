@@ -2,6 +2,7 @@
 // Excel workbooks are refused (no audited parser yet; see docs/BACKLOG.md).
 import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { pipeline, type Readable, Transform } from 'node:stream';
 import { parse } from 'csv-parse';
 import { AppError } from '../../utils/AppError.js';
 
@@ -9,6 +10,8 @@ export const EXCEL_HINT = 'Excel files: open in Excel and use File → Save As �
 const EXCEL_EXTENSIONS = /\.(xlsx|xlsm|xlsb|xls|ods|numbers)$/i;
 const MAX_COLUMNS = 100;
 const PREVIEW_ROWS = 20;
+/** Cells kept from beyond the header row's width: enough to see what is wrong with the row. */
+const MAX_SURPLUS_CELLS = 10;
 
 export function invalidFile(message: string): AppError {
   return new AppError(400, 'IMPORT_INVALID_FILE', message);
@@ -24,7 +27,7 @@ export function checkFileName(name: string): void {
   }
 }
 
-type Delimiter = ',' | ';' | '\t';
+export type Delimiter = ',' | ';' | '\t';
 
 /** Looks at the first bytes: refuses workbooks / binaries renamed .csv, picks the delimiter. */
 async function sniff(path: string): Promise<Delimiter> {
@@ -39,7 +42,13 @@ async function sniff(path: string): Promise<Delimiter> {
       throw invalidFile(`This is an Excel file renamed to .csv. ${EXCEL_HINT}.`);
     }
     if (head.includes(0)) throw invalidFile('This file is not a text CSV file.');
-    const firstLine = head.toString('utf8').split(/\r?\n/, 1)[0] ?? '';
+    // The header line, without its quoted parts: a delimiter inside quotes is just text.
+    const firstLine =
+      head
+        .toString('utf8')
+        .replace(/"[^"]*"/g, '')
+        .split(/[\r\n]+/)
+        .find((line) => line.replace('\uFEFF', '').trim() !== '') ?? '';
     const counts: [Delimiter, number][] = [
       [',', firstLine.split(',').length],
       [';', firstLine.split(';').length],
@@ -50,6 +59,35 @@ async function sniff(path: string): Promise<Delimiter> {
   } finally {
     await handle.close();
   }
+}
+
+/** Refuses a file that is not UTF-8 text, wherever in the file that shows. */
+function textOnly(): Transform {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const refuse = () =>
+    invalidFile(
+      'This file is not a UTF-8 text file. In your spreadsheet, use Save As → CSV (UTF-8) and upload it again.',
+    );
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      try {
+        decoder.decode(chunk, { stream: true });
+      } catch {
+        callback(refuse());
+        return;
+      }
+      if (chunk.includes(0)) callback(refuse());
+      else callback(null, chunk);
+    },
+    flush(callback) {
+      try {
+        decoder.decode();
+        callback();
+      } catch {
+        callback(refuse());
+      }
+    },
+  });
 }
 
 function parser(delimiter: Delimiter, withInfo = false) {
@@ -66,15 +104,20 @@ function parser(delimiter: Delimiter, withInfo = false) {
   });
 }
 
+/** Makes `base` unique among the names already in `used` (letter case ignored). */
+export function uniqueName(base: string, used: Set<string>): string {
+  let name = base;
+  for (let n = 2; used.has(name.toLowerCase()); n += 1) name = `${base} (${String(n)})`;
+  used.add(name.toLowerCase());
+  return name;
+}
+
 /** Unique, non-empty header names: blanks become "Column 3", repeats "Phone (2)". */
 export function cleanHeaders(raw: string[]): string[] {
-  const seen = new Map<string, number>();
-  return raw.map((value, i) => {
-    const base = value.replace(/\s+/g, ' ').trim().slice(0, 100) || `Column ${String(i + 1)}`;
-    const n = (seen.get(base.toLowerCase()) ?? 0) + 1;
-    seen.set(base.toLowerCase(), n);
-    return n === 1 ? base : `${base} (${String(n)})`;
-  });
+  const used = new Set<string>();
+  return raw.map((value, i) =>
+    uniqueName(value.replace(/\s+/g, ' ').trim().slice(0, 100) || `Column ${String(i + 1)}`, used),
+  );
 }
 
 function readError(error: unknown): AppError {
@@ -99,7 +142,13 @@ export async function inspectCsv(path: string, maxRows: number): Promise<CsvInsp
   const preview: string[][] = [];
   let totalRows = 0;
   try {
-    const records = createReadStream(path).pipe(parser(delimiter));
+    // pipeline() hands a read error to the loop below (which throws it) and closes the file.
+    const records = pipeline(
+      createReadStream(path),
+      textOnly(),
+      parser(delimiter),
+      () => undefined,
+    );
     for await (const record of records as AsyncIterable<string[]>) {
       if (headers === null) {
         if (record.length > MAX_COLUMNS) {
@@ -110,7 +159,6 @@ export async function inspectCsv(path: string, maxRows: number): Promise<CsvInsp
       }
       totalRows += 1;
       if (totalRows > maxRows) {
-        records.destroy();
         throw invalidFile(
           `This file has more than ${maxRows.toLocaleString('en-IN')} rows. Split it into smaller files.`,
         );
@@ -131,18 +179,47 @@ interface WithInfo {
   info: { lines: number };
 }
 
-/** Streams data rows (header skipped) with their spreadsheet row number. */
-export async function* readRows(path: string): AsyncGenerator<{ row: number; values: string[] }> {
-  const delimiter = await sniff(path);
-  const records = createReadStream(path).pipe(parser(delimiter, true));
-  let first = true;
+export interface CsvRow {
+  /** Row number as a spreadsheet shows it (the header is row 1). */
+  row: number;
+  values: string[];
+}
+
+/**
+ * The cells of a row worth keeping. A small file can hold rows of tens of thousands of cells
+ * (",,,,"): a batch of those, and the rows reported from it, would fill the server's memory and
+ * the database. So blank cells at the end go, and of the cells the header row has no column for
+ * only the first few with text stay, which still makes the row invalid (importRows.ts).
+ */
+function usefulCells(record: string[], width: number): string[] {
+  const values = record.slice(0, width);
+  for (let i = width, kept = 0; i < record.length && kept < MAX_SURPLUS_CELLS; i += 1) {
+    const value = record[i] ?? '';
+    if (value.trim() === '') continue;
+    values.push(value);
+    kept += 1;
+  }
+  while (values.length > 0 && values.at(-1) === '') values.pop();
+  return values;
+}
+
+/** Streams the data rows of a file already accepted by inspectCsv (header skipped). */
+export async function* readRows(
+  source: Readable,
+  delimiter: Delimiter,
+): AsyncGenerator<CsvRow, void, undefined> {
+  const records = pipeline(source, parser(delimiter, true), () => undefined);
+  let width: number | null = null; // columns in the header row
+  let breaksInCells = 0;
   for await (const { record, info } of records as AsyncIterable<WithInfo>) {
-    if (first) {
-      first = false;
+    // info.lines counts every line break so far, also those inside quoted cells (\r\n as two).
+    // A spreadsheet shows such a record as one row, so those breaks are taken off again.
+    for (const value of record) breaksInCells += value.match(/[\r\n]/g)?.length ?? 0;
+    if (width === null) {
+      width = record.length;
       continue;
     }
-    // info.lines = the line the record ends on = its spreadsheet row for one-line records.
-    yield { row: info.lines, values: record };
+    yield { row: info.lines - breaksInCells, values: usefulCells(record, width) };
   }
 }
 
@@ -155,6 +232,11 @@ export async function* readRows(path: string): AsyncGenerator<{ row: number; val
 export function csvCell(value: string): string {
   const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/** Undoes csvCell's quote mark, so a file Scoop wrote can be corrected and imported again. */
+export function plainCell(value: string): string {
+  return value.replace(/^'(?=[=+\-@\t\r])/, '');
 }
 
 export function csvLine(values: string[]): string {

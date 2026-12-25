@@ -10,6 +10,7 @@ export function Drawer({
   onClose,
   children,
   headerExtra,
+  closeOnDismiss = true,
 }: {
   open: boolean;
   /** Visible heading; `label` names the drawer while the title is still loading. */
@@ -18,17 +19,22 @@ export function Drawer({
   onClose: () => void;
   children: ReactNode;
   headerExtra?: ReactNode;
+  /** false: Escape and the backdrop do nothing, only the close button does (forms). */
+  closeOnDismiss?: boolean;
 }) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  useModal(open, panelRef, onClose);
+  const onDismiss = () => {
+    if (closeOnDismiss) onClose();
+  };
+  useModal(open, panelRef, onDismiss);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
       <div
         aria-hidden="true"
         className="absolute inset-0 animate-fade-in bg-gray-950/30"
-        onClick={onClose}
+        onClick={onDismiss}
       />
       <div
         ref={panelRef}
@@ -49,7 +55,7 @@ export function Drawer({
             data-dialog-close
             onClick={onClose}
             aria-label={`Close ${label.toLowerCase()}`}
-            className="-mr-1 rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+            className="-mr-1 rounded-lg p-1.5 max-md:-my-1.5 max-md:-mr-2.5 max-md:p-3 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
           >
             <CloseIcon />
           </button>

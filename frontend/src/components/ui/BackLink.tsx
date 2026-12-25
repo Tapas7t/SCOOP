@@ -2,7 +2,7 @@ import { Link } from 'react-router';
 import { ArrowLeftIcon } from '../icons';
 
 const CLASS =
-  'group inline-flex min-h-9 items-center gap-2 rounded-full border border-gray-200 bg-white py-1 pr-3.5 pl-1 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:border-brand-200 hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600';
+  'group inline-flex min-h-9 max-md:min-h-11 items-center gap-2 rounded-full border border-gray-200 bg-white py-1 pr-3.5 pl-1 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:border-brand-200 hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600';
 
 function Inner({ label }: { label: string }) {
   return (

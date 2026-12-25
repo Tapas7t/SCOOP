@@ -1,5 +1,6 @@
 // /api/v1 router: mounts the feature modules.
 import { Router } from 'express';
+import type { SessionLimits } from '../middleware/security.js';
 import type { AuthConfig } from '../modules/auth/auth.config.js';
 import { createAuthRouter } from '../modules/auth/auth.routes.js';
 import type { AuthService } from '../modules/auth/auth.service.js';
@@ -23,10 +24,15 @@ import type { ReportsService } from '../modules/reports/reports.service.js';
 
 export interface V1Deps {
   config: AuthConfig;
+  /** The SPA origins (CORS_ORIGINS): the only origins the refresh cookie routes accept. */
+  corsOrigins: readonly string[];
   auth: AuthService;
   signup: SignupService;
   signupsPerHour?: number | undefined;
+  sessionLimits?: SessionLimits;
+  passwordChecksPerMinute?: number | undefined;
   platform: PlatformService;
+  inviteResendsPerHour?: number | undefined;
   team: TeamService;
   leads: LeadsService;
   followUps: FollowUpsService;
@@ -46,7 +52,10 @@ export function createV1Router(deps: V1Deps): Router {
       auth: deps.auth,
       signup: deps.signup,
       config: deps.config,
+      corsOrigins: deps.corsOrigins,
       signupsPerHour: deps.signupsPerHour,
+      sessionLimits: deps.sessionLimits,
+      passwordChecksPerMinute: deps.passwordChecksPerMinute,
     }),
   );
   const accessTokenSecret = deps.config.accessTokenSecret;
@@ -79,12 +88,22 @@ export function createV1Router(deps: V1Deps): Router {
     }),
   );
   router.use('/settings', createSettingsRouter({ accessTokenSecret }));
-  router.use('/reports', createReportsRouter({ reports: deps.reports, accessTokenSecret }));
+  router.use(
+    '/reports',
+    createReportsRouter({
+      reports: deps.reports,
+      accessTokenSecret,
+      ...(deps.exportsPerHour === undefined ? {} : { exportsPerHour: deps.exportsPerHour }),
+    }),
+  );
   router.use(
     '/platform',
     createPlatformRouter({
       platform: deps.platform,
-      platformTokenSecret: deps.config.platformTokenSecret,
+      config: deps.config,
+      corsOrigins: deps.corsOrigins,
+      sessionLimits: deps.sessionLimits,
+      inviteResendsPerHour: deps.inviteResendsPerHour,
     }),
   );
   return router;

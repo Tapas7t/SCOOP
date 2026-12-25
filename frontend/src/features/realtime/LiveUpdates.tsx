@@ -51,7 +51,8 @@ export function LiveUpdates({ role }: { role: 'admin' | 'agent' }) {
     });
     socket.on('import:progress', ({ importId, status }) => {
       void queryClient.invalidateQueries({ queryKey: ['imports', importId] });
-      if (status === 'completed') void queryClient.invalidateQueries({ queryKey: ['imports'] });
+      if (status === 'completed' || status === 'failed')
+        void queryClient.invalidateQueries({ queryKey: ['imports'] });
     });
 
     return () => {

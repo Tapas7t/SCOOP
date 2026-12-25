@@ -13,6 +13,8 @@ import { type AppError, errorBody } from '../../utils/AppError.js';
 import { type IdParams, idParams } from '../auth/auth.schemas.js';
 import { checkFileName, EXCEL_HINT, invalidFile } from './csvFile.js';
 import {
+  type CheckImportBody,
+  checkImportBody,
   type ConfirmImportBody,
   confirmImportBody,
   type ListImportsQuery,
@@ -62,18 +64,26 @@ function uploadMiddleware(config: ImportsConfig): RequestHandler {
   };
 }
 
-/** PRD §8: 10 imports per hour per business. */
-function importRateLimiter(perHour: number): RequestHandler {
+/** Checks read the whole file, so they are limited too: this many times the upload limit. */
+const CHECKS_PER_IMPORT = 10;
+
+/** Per business (PRD §8: 10 imports per hour). */
+function importRateLimiter(perHour: number, what: 'imports' | 'import-checks'): RequestHandler {
   return rateLimit({
     windowMs: 3_600_000,
     limit: perHour,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    keyGenerator: (req) => `imports:${getAuth(req).tenantId}`,
+    keyGenerator: (req) => `${what}:${getAuth(req).tenantId}`,
     handler: (_req, res) => {
       res
         .status(429)
-        .json(errorBody('RATE_LIMIT_EXCEEDED', 'Too many imports this hour. Try again later.'));
+        .json(
+          errorBody(
+            'RATE_LIMIT_EXCEEDED',
+            `Too many ${what === 'imports' ? 'imports' : 'file checks'} this hour. Try again later.`,
+          ),
+        );
     },
   });
 }
@@ -85,12 +95,13 @@ export function createImportsRouter(deps: {
   importsPerHour?: number;
 }): Router {
   const { imports } = deps;
+  const importsPerHour = deps.importsPerHour ?? 10;
   const router = Router();
   router.use(requireAuth(deps.accessTokenSecret), tenantContext(), roleGuard('admin'));
 
   router.post(
     '/',
-    importRateLimiter(deps.importsPerHour ?? 10),
+    importRateLimiter(importsPerHour, 'imports'),
     uploadMiddleware(deps.config),
     async (req, res) => {
       if (!req.file) throw invalidFile(`Choose a CSV file to upload. ${EXCEL_HINT}.`);
@@ -111,6 +122,18 @@ export function createImportsRouter(deps: {
     const { id } = req.params as IdParams;
     res.status(200).json({ success: true, data: await imports.get(id) });
   });
+
+  // Says what would happen to each row; saves nothing.
+  router.post(
+    '/:id/check',
+    importRateLimiter(importsPerHour * CHECKS_PER_IMPORT, 'import-checks'),
+    validate({ params: idParams, body: checkImportBody }),
+    async (req, res) => {
+      const { id } = req.params as IdParams;
+      const result = await imports.check(id, req.body as CheckImportBody, getAuth(req));
+      res.status(200).json({ success: true, data: result });
+    },
+  );
 
   router.post(
     '/:id/confirm',

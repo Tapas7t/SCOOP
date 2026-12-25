@@ -3,13 +3,17 @@ import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { FullPageSpinner } from '../../components/ui/Spinner';
 import { useAuth } from './authContext';
+import { SessionUnavailable } from './SessionUnavailable';
 import { homePathFor, type UserRole } from './types';
 
 /** Signed-in tenant users only; others go to /login and come back afterwards. */
 export function RequireAuth({ children }: { children?: ReactNode }) {
-  const { state } = useAuth();
+  const { state, notice } = useAuth();
   const location = useLocation();
   if (state.status === 'loading') return <FullPageSpinner label="Loading your session" />;
+  if (state.status === 'unavailable') {
+    return <SessionUnavailable message={notice} loginPath="/login" />;
+  }
   if (state.status === 'anonymous') {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }

@@ -315,7 +315,7 @@
             "description": "Sets name + password for an invited user and activates them (PRD AUTH-5). The token is the `#token=` part of the invite link (logged to the API console in dev when SMTP isn't set). Single use, 72 h. Error: 400 INVALID_REQUEST (generic) or VALIDATION_ERROR (password < 8 chars).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"token\": \"{{inviteToken}}\",\n  \"name\": \"New Admin\",\n  \"password\": \"choose-a-password\"\n}",
+              "raw": "{\n  \"token\": \"{{inviteToken}}\",\n  \"name\": \"New Admin\",\n  \"password\": \"Choose-a-password-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -393,7 +393,7 @@
             "description": "Sets a new password from the `#token=` part of the reset link, unlocks the account and signs the user out of every session (PRD AUTH-6). Error: 400 INVALID_REQUEST (generic).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"password\": \"a-new-password\"\n}",
+              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"password\": \"A-new-password-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -432,7 +432,7 @@
             "description": "Signed-in user changes their own password (PRD TEAM-6). Required first for a member created with a temporary password. Signs out every other device. Errors: 400 VALIDATION_ERROR on `currentPassword` (wrong) or `newPassword` (too short, or the same as now).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"currentPassword\": \"temp-pass-123\",\n  \"newPassword\": \"my-own-password-1\"\n}",
+              "raw": "{\n  \"currentPassword\": \"Temp-pass-123\",\n  \"newPassword\": \"My-own-password-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -503,7 +503,7 @@
             "description": "Public (PRD AUTH-10). Creates a PENDING business and its owner (an admin) and emails a verification link (24 h, single use; logged to the backend console without SMTP). Always 202 with the same message, also when the email or phone is taken (that person gets an email instead) or the hidden `website` honeypot is filled. Industry: real_estate | education | insurance | finance | other (pre-fills lead sources, lost reasons, deal value label). 5 per hour per IP. Errors: 400 VALIDATION_ERROR, 403 SIGNUP_CLOSED, 429.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"businessName\": \"Bright Future Academy\",\n  \"industry\": \"education\",\n  \"name\": \"Priya Sharma\",\n  \"email\": \"priya@brightfuture.example\",\n  \"phone\": \"98100 12345\",\n  \"password\": \"choose-a-password\"\n}",
+              "raw": "{\n  \"businessName\": \"Bright Future Academy\",\n  \"industry\": \"education\",\n  \"name\": \"Priya Sharma\",\n  \"email\": \"priya@brightfuture.example\",\n  \"phone\": \"98100 12345\",\n  \"password\": \"Choose-a-password-1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -578,7 +578,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "auth", "resend-verification"]
             },
-            "description": "Public (PRD AUTH-10). Sends a new link if that email signed up and hasn't confirmed yet. Always 200 with the same message. 5 per hour per IP.",
+            "description": "Public (PRD AUTH-10). Sends a new link if that email signed up and hasn't confirmed yet, also after a rejection (then at most one a minute). Always 200 with the same message. 5 per hour per IP.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"priya@brightfuture.example\"\n}",
@@ -648,6 +648,37 @@
               }
             }
           ]
+        },
+        {
+          "name": "Platform session (after a page reload)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/auth/session",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "auth", "session"]
+            },
+            "description": "Hands back the token of the sign-in made in this client, from its HttpOnly scoop_pt cookie. Nothing is renewed: it ends 15 minutes after signing in. 401 once the session is over (expired, signed out, owner removed or deactivated).",
+            "auth": { "type": "noauth" }
+          }
+        },
+        {
+          "name": "Platform logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "auth", "logout"]
+            },
+            "description": "Ends every access token this owner holds, on all their devices. Afterwards those tokens answer 401 TOKEN_INVALID, as do the tokens of an owner who was removed or deactivated.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{platformToken}}", "type": "string" }]
+            }
+          }
         },
         {
           "name": "List tenants",
@@ -736,6 +767,77 @@
                   "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
                   "if (pm.response.code < 300) pm.collectionVariables.set(\"tenantId\", pm.response.json().data.tenant.id);"
                 ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get tenant",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/tenants/{{tenantId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "platform", "tenants", "{{tenantId}}"]
+            },
+            "description": "One business with its admins, each with an account status and a separate invitation status.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resend admin invite",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/tenants/{{tenantId}}/admins/{{adminUserId}}/resend-invite",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenantId}}",
+                "admins",
+                "{{adminUserId}}",
+                "resend-invite"
+              ]
+            },
+            "description": "Emails a new 72 h link to an admin who has not joined; the earlier link stops working. inviteEmailSent says whether the email service took it. 409 if they already joined, 429 within 60 s of the last attempt. Set adminUserId from Get tenant.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test(\"Status 200\", () => pm.response.to.have.status(200));"]
               }
             }
           ]
@@ -874,7 +976,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "platform", "tenants", "{{tenantId}}", "approve"]
             },
-            "description": "Approves a pending (or earlier rejected) signup: the business becomes active and the owner is emailed. Audit-logged. Errors: 409 CONFLICT if it isn't waiting for approval or the owner hasn't confirmed their email; 404 unknown id. PATCH status can't be used on pending/rejected businesses.",
+            "description": "Approves a pending (or earlier rejected) signup: the business becomes active and the owner is emailed. Audit-logged. Optional body `{ \"expectedStatus\": \"pending\" | \"rejected\" }`: the status you were shown; the approval is refused if it has changed since. Errors: 409 CONFLICT if it was already decided or the owner hasn't confirmed their email; 404 unknown id. PATCH status can't be used on pending/rejected businesses.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -911,7 +1013,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "platform", "tenants", "{{tenantId}}", "reject"]
             },
-            "description": "Rejects a pending signup; `reason` is optional and goes in the email to the owner (not in the audit log). Their login then answers 403 TENANT_REJECTED. Errors: 409 CONFLICT if it isn't pending.",
+            "description": "Rejects a pending signup; `reason` is optional and goes in the email to the owner (not in the audit log). Their login then answers 403 TENANT_REJECTED, or EMAIL_NOT_VERIFIED if they never confirmed their email: they can still do that, and the business returns to the queue. Errors: 409 CONFLICT if it isn't pending.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reason\": \"We could not verify the business details.\"\n}",
@@ -1211,7 +1313,7 @@
             "description": "Admins only (PRD TEAM-6). Creates an ACTIVE member with a temporary password you hand over; they log in with their phone (or email) and must set their own password first (`mustChangePassword`). Phone required, email optional; both unique across Scoop. Errors: 409 CONFLICT with `fields.phone` / `fields.email`, 400 VALIDATION_ERROR.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Sunil Kumar\",\n  \"phone\": \"97300 12345\",\n  \"email\": \"\",\n  \"role\": \"agent\",\n  \"temporaryPassword\": \"temp-pass-123\"\n}",
+              "raw": "{\n  \"name\": \"Sunil Kumar\",\n  \"phone\": \"97300 12345\",\n  \"email\": \"\",\n  \"role\": \"agent\",\n  \"temporaryPassword\": \"Temp-pass-123\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2683,7 +2785,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "imports"]
             },
-            "description": "Admins only, 10 per hour per business (PRD IMP-1, §8). Multipart field `file`: a .csv up to IMPORT_MAX_MB (default 10 MB) and IMPORT_MAX_ROWS (50,000). Type is checked on the server (extension and content): .xlsx / .xls are refused with 400 IMPORT_INVALID_FILE and the hint \"Excel files: open in Excel and use File → Save As → CSV (UTF-8)\". Returns headers, a 20-row preview, totalRows and `suggestedMapping`. Pick docs/samples/leads-sample.csv in the body tab.",
+            "description": "Admins only, 10 per hour per business (PRD IMP-1, §8). Multipart field `file`: a .csv up to IMPORT_MAX_MB (default 10 MB) and IMPORT_MAX_ROWS (50,000). Type is checked on the server (extension and content): .xlsx / .xls are refused with 400 IMPORT_INVALID_FILE and the hint \"Excel files: open in Excel and use File → Save As → CSV (UTF-8)\". Returns headers, a 20-row preview, totalRows, `suggestedMapping` and `uncertainMapping` (possible columns the admin should confirm). Pick docs/samples/leads-sample.csv in the body tab.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2719,6 +2821,54 @@
           ]
         },
         {
+          "name": "Check rows",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/imports/{{importId}}/check",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "imports", "{{importId}}", "check"]
+            },
+            "description": "Reads the whole file with this mapping and says what an import would do; saves nothing. Returns `counts` { valid, invalid, duplicatesInFile, duplicatesExisting }, `preview` (the first 20 rows), `problems` (the first 50 rows that are not valid) with a reason each, and `extraColumns`. `mapping` and `keepExtra` as for Confirm import. 100 per hour per business. Errors: 400 VALIDATION_ERROR, 409 CONFLICT if already started or expired.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mapping\": {{importMapping}},\n  \"keepExtra\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Confirm import",
           "request": {
             "method": "POST",
@@ -2733,7 +2883,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "imports", "{{importId}}", "confirm"]
             },
-            "description": "Starts background processing (202). `mapping`: field → header (name, phone, email, city, source, notes; phone or email required). `keepExtra`: unmapped columns become extra fields. `duplicatePolicy`: skip | update (matched by phone, then email; phone/email never overwritten). `distribution`: auto (round-robin) | none | an agent id. Errors: 400 VALIDATION_ERROR, 409 CONFLICT if already started or expired (unconfirmed uploads expire after 24 h).",
+            "description": "Starts background processing (202). `mapping`: field → header (name, or firstName and lastName; phone, email, city, source, notes; phone or email required). `keepExtra`: unmapped columns become extra fields. `duplicatePolicy`: skip | update (matched by phone, then email; phone/email never overwritten). `distribution`: auto (round-robin) | none | an agent id. Errors: 400 VALIDATION_ERROR, 409 CONFLICT if already started or expired (unconfirmed uploads expire after 24 h).",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2776,7 +2926,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "imports", "{{importId}}"]
             },
-            "description": "Status (uploaded, queued, processing, completed, failed, expired) and counts { processed, created, updated, duplicates, failed, assigned, unassigned } against totalRows. Poll every second or two while processing.",
+            "description": "Status (uploaded, queued, processing, completed, failed, expired) and counts { processed, created, updated, duplicates, failed, errors, assigned, unassigned } against totalRows (`failed` includes `errors`: valid rows that could not be saved). When finished, `problems` lists the first rows left out. Poll every second or two while processing.",
             "auth": {
               "type": "bearer",
               "bearer": [

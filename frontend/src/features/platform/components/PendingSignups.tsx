@@ -10,17 +10,26 @@ import { TextAreaField } from '../../../components/ui/TextAreaField';
 import { toApiError } from '../../../lib/api/errors';
 import { formatPhone, formatRelative } from '../../../lib/format';
 import { INDUSTRY_LABELS } from '../../auth/industries';
-import { useApproveTenant, usePendingTenants, useRejectTenant } from '../queries';
+import {
+  type DecisionInput,
+  type DecisionOutcome,
+  useDecisionNotice,
+  useTenantDecision,
+} from '../decisions';
+import { usePendingTenants } from '../queries';
 import type { TenantListItem } from '../types';
 
 export function PendingSignups() {
   const pending = usePendingTenants();
+  const { decide, deciding } = useTenantDecision();
   const [rejecting, setRejecting] = useState<TenantListItem | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const rows = pending.data?.data ?? [];
+  const [notice, setNotice] = useDecisionNotice();
+  // Decided ones leave at once, before the list is fetched again.
+  const rows = (pending.data?.data ?? []).filter((t) => t.status === 'pending');
+  const loadError = pending.error ? toApiError(pending.error).message : null;
 
-  if (pending.isError) return <Alert tone="error">{toApiError(pending.error).message}</Alert>;
-  if (pending.isPending || (rows.length === 0 && notice === null)) return null;
+  // The last result and an open dialog stay, whatever happens to the list around them.
+  if (rows.length === 0 && notice === null && rejecting === null && loadError === null) return null;
 
   return (
     <section aria-labelledby="pending-heading" className="space-y-3">
@@ -29,21 +38,26 @@ export function PendingSignups() {
           <span aria-hidden="true" className="size-2 rounded-full bg-accent-500" />
           Waiting for approval
         </h2>
-        <span className="text-sm text-gray-500">{rows.length} to review</span>
+        {pending.data && <span className="text-sm text-gray-500">{rows.length} to review</span>}
       </div>
-      {notice && <Alert tone="success">{notice}</Alert>}
+      {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
+      {loadError && <Alert tone="error">{loadError}</Alert>}
       {rows.length > 0 && (
         <ul className="divide-y divide-gray-200 overflow-hidden rounded-xl border border-gray-200 border-l-4 border-l-accent-500 bg-white shadow-panel">
           {rows.map((tenant) => (
             <PendingRow
               key={tenant.id}
               tenant={tenant}
-              onApproved={(emailSent) => {
-                setNotice(
-                  `${tenant.name} is approved.${emailSent ? ' The owner has been emailed.' : ' The email to the owner could not be sent.'}`,
-                );
+              approving={deciding?.decision === 'approve' && deciding.tenant.id === tenant.id}
+              disabled={deciding !== null}
+              onApprove={() => {
+                setNotice(null);
+                void decide({ tenant, decision: 'approve' }).then((outcome) => {
+                  if (outcome) setNotice(outcome);
+                });
               }}
               onReject={() => {
+                setNotice(null);
                 setRejecting(tenant);
               }}
             />
@@ -52,14 +66,15 @@ export function PendingSignups() {
       )}
       {rejecting && (
         <RejectDialog
+          key={rejecting.id}
           tenant={rejecting}
+          loading={deciding !== null}
+          decide={decide}
           onClose={() => {
             setRejecting(null);
           }}
-          onRejected={(emailSent) => {
-            setNotice(
-              `${rejecting.name} is rejected.${emailSent ? ' The owner has been emailed.' : ''}`,
-            );
+          onRejected={(outcome) => {
+            setNotice(outcome);
             setRejecting(null);
           }}
         />
@@ -70,17 +85,19 @@ export function PendingSignups() {
 
 function PendingRow({
   tenant,
-  onApproved,
+  approving,
+  disabled,
+  onApprove,
   onReject,
 }: {
   tenant: TenantListItem;
-  onApproved: (emailSent: boolean) => void;
+  approving: boolean;
+  disabled: boolean;
+  onApprove: () => void;
   onReject: () => void;
 }) {
-  const approve = useApproveTenant();
   const owner = tenant.signup?.owner ?? null;
   const verified = tenant.signup?.emailVerified ?? false;
-  const error = approve.error ? toApiError(approve.error).message : null;
   return (
     <li className="flex flex-col gap-4 p-4 md:flex-row md:items-start md:justify-between">
       <div className="min-w-0 space-y-1.5">
@@ -111,25 +128,36 @@ function PendingRow({
           </div>
         )}
         <p className="text-xs text-gray-500">Signed up {formatRelative(tenant.createdAt)}</p>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {tenant.signup?.decidedAt && (
+          <p className="text-xs text-gray-600">
+            Rejected {formatRelative(tenant.signup.decidedAt)}, before the owner confirmed their
+            email.
+            {tenant.signup.rejectionReason ? ` Reason: ${tenant.signup.rejectionReason}` : ''}
+          </p>
+        )}
+        {!verified && (
+          <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800">
+            Email verification is required before approval. The owner must confirm their email
+            first.
+          </p>
+        )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 md:justify-end">
-        <Button variant="secondary" onClick={onReject} aria-label={`Reject ${tenant.name}`}>
+        <Button
+          variant="secondary"
+          disabled={disabled}
+          onClick={onReject}
+          aria-label={`Reject ${tenant.name}`}
+        >
           <LostIcon className="size-4" />
           Reject
         </Button>
         <Button
-          loading={approve.isPending}
-          disabled={!verified}
-          title={verified ? undefined : 'Approve once the owner has confirmed their email'}
+          loading={approving}
+          disabled={!verified || disabled}
+          title={verified ? undefined : 'Email verification is required before approval'}
           aria-label={`Approve ${tenant.name}`}
-          onClick={() => {
-            approve.mutate(tenant.id, {
-              onSuccess: (data) => {
-                onApproved(data.emailSent);
-              },
-            });
-          }}
+          onClick={onApprove}
         >
           <CheckCircleIcon className="size-4" />
           Approve
@@ -141,59 +169,66 @@ function PendingRow({
 
 function RejectDialog({
   tenant,
+  loading,
+  decide,
   onClose,
   onRejected,
 }: {
   tenant: TenantListItem;
+  loading: boolean;
+  decide: (input: DecisionInput) => Promise<DecisionOutcome | null>;
   onClose: () => void;
-  onRejected: (emailSent: boolean) => void;
+  onRejected: (outcome: DecisionOutcome) => void;
 }) {
-  const reject = useRejectTenant();
   const [reason, setReason] = useState('');
-  const error = reject.error ? toApiError(reject.error).message : null;
+  const [failure, setFailure] = useState<DecisionOutcome | null>(null);
+  const over = failure !== null && !failure.canRetry;
+
+  const submit = async () => {
+    setFailure(null);
+    const outcome = await decide({ tenant, decision: 'reject', reason: reason.trim() });
+    if (outcome?.tone === 'success') onRejected(outcome);
+    else if (outcome) setFailure(outcome);
+  };
+
   return (
     <Dialog
       open
-      onClose={onClose}
+      // Stays open until the server answers: closing would hide whether it worked.
+      onClose={() => {
+        if (!loading) onClose();
+      }}
       role="alertdialog"
       title={`Reject ${tenant.name}?`}
       description="They can't log in, and the owner gets an email saying the business wasn't approved."
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
+          <Button variant="secondary" disabled={loading} onClick={onClose}>
+            {over ? 'Close' : 'Cancel'}
           </Button>
-          <Button
-            variant="danger"
-            loading={reject.isPending}
-            onClick={() => {
-              reject.mutate(
-                { id: tenant.id, reason: reason.trim() },
-                {
-                  onSuccess: (data) => {
-                    onRejected(data.emailSent);
-                  },
-                },
-              );
-            }}
-          >
-            Reject business
-          </Button>
+          {!over && (
+            <Button variant="danger" loading={loading} onClick={() => void submit()}>
+              Reject business
+            </Button>
+          )}
         </>
       }
     >
       <div className="space-y-3">
-        {error && <Alert tone="error">{error}</Alert>}
-        <TextAreaField
-          label="Reason (optional)"
-          hint="Included in the email to the owner."
-          rows={3}
-          maxLength={500}
-          value={reason}
-          onChange={(event) => {
-            setReason(event.target.value);
-          }}
-        />
+        {failure && <Alert tone="error">{failure.text}</Alert>}
+        {!over && (
+          <TextAreaField
+            label="Reason (optional)"
+            hint="Included in the email to the owner."
+            rows={3}
+            maxLength={500}
+            readOnly={loading}
+            value={reason}
+            onChange={(event) => {
+              setReason(event.target.value);
+            }}
+          />
+        )}
       </div>
     </Dialog>
   );

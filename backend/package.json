@@ -19,6 +19,8 @@
     "db:ping": "tsx scripts/ping-db.ts",
     "env:check": "tsx scripts/env-check.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "db:seed-demo": "tsx scripts/seed-demo.ts",
+    "db:reset-demo": "tsx scripts/reset-demo.ts",
     "db:backfill-closed-at": "tsx scripts/backfill-closed-at.ts",
     "db:backfill-last-note": "tsx scripts/backfill-last-note.ts",
     "db:migrate-user-indexes": "tsx scripts/migrate-user-indexes.ts",
@@ -26,10 +28,12 @@
     "rules:run": "tsx scripts/run-rules.ts",
     "perf:check": "tsx scripts/perf-check.ts",
     "platform:create-admin": "tsx scripts/create-platform-admin.ts",
-    "platform:reset-mfa": "tsx scripts/reset-platform-mfa.ts"
+    "platform:reset-mfa": "tsx scripts/reset-platform-mfa.ts",
+    "platform:set-status": "tsx scripts/set-platform-status.ts"
   },
   "dependencies": {
     "@sentry/node": "^11.27.0",
+    "argon2": "^0.45.3",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",

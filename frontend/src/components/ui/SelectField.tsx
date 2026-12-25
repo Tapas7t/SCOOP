@@ -32,7 +32,7 @@ export function SelectField({
         id={selectId}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
-        className={`${hideLabel ? '' : 'mt-1'} block min-h-10 w-full rounded-lg border bg-white px-3 text-base text-gray-900  focus:outline-2 focus:outline-offset-0 sm:text-sm ${
+        className={`${hideLabel ? '' : 'mt-1'} block min-h-10 max-md:min-h-11 w-full rounded-lg border bg-white px-3 text-base text-gray-900  focus:outline-2 focus:outline-offset-0 sm:text-sm ${
           error ? 'border-red-400 focus:outline-red-500' : 'border-gray-300 focus:outline-brand-500'
         }`}
         {...rest}

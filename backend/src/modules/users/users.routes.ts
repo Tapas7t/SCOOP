@@ -20,6 +20,7 @@ import { AppError } from '../../utils/AppError.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from './user.model.js';
 import { dealValueOf } from '../settings/rules.js';
+import { DEMO_REFUSALS, demoBlocked } from '../demo/demoPolicy.js';
 
 const emailPrefsBody = z
   .object({ followUpReminders: z.boolean().optional(), dailyDigest: z.boolean().optional() })
@@ -44,7 +45,7 @@ export function createUsersRouter(deps: { accessTokenSecret: string; team: TeamS
     const [user, tenant] = await Promise.all([
       User.findById(auth.userId),
       Tenant.findById(auth.tenantId).select(
-        'name slug timezone country currency industry settings',
+        'name slug timezone country currency industry settings demo',
       ),
     ]);
     if (user?.status !== 'active' || !tenant) {
@@ -68,6 +69,8 @@ export function createUsersRouter(deps: { accessTokenSecret: string; team: TeamS
           industry: tenant.industry,
           // SET-6: whether Won asks for an amount, and what it's called.
           dealValue: dealValueOf(tenant),
+          // Public demo business (C8): the app shows a "data resets nightly" notice.
+          demo: tenant.demo,
         },
       },
     });
@@ -79,11 +82,15 @@ export function createUsersRouter(deps: { accessTokenSecret: string; team: TeamS
   router.get('/me/export', async (req, res) => {
     const auth = getAuth(req);
     const userId = new Types.ObjectId(auth.userId);
+    // A demo account is shared by every visitor (C8): its sign-ins (with their addresses and
+    // browsers) and its notifications (naming leads other visitors entered) belong to other
+    // people, so a demo export leaves both out. They aren't even read.
+    const shared = auth.demo === true;
     const [user, tenant, sessions, notifications, actions] = await Promise.all([
       User.findById(userId),
       Tenant.findById(auth.tenantId).select('name'),
-      Session.find({ userId }).sort({ createdAt: -1 }),
-      Notification.find({ userId }).sort({ createdAt: -1 }).limit(1_000),
+      shared ? [] : Session.find({ userId }).sort({ createdAt: -1 }),
+      shared ? [] : Notification.find({ userId }).sort({ createdAt: -1 }).limit(1_000),
       Activity.aggregate<{ _id: string; count: number }>([
         { $match: { actorId: userId } },
         { $group: { _id: '$type', count: { $sum: 1 } } },
@@ -116,6 +123,7 @@ export function createUsersRouter(deps: { accessTokenSecret: string; team: TeamS
   router.patch(
     '/me',
     roleGuard('admin', 'agent'),
+    demoBlocked(DEMO_REFUSALS.profile),
     validate({ body: updateMeBody }),
     async (req, res) => {
       const result = await deps.team.updateOwnProfile(

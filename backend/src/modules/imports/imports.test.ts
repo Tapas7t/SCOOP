@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Types } from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -16,6 +17,7 @@ import { createTestApp } from '../../test/testApp.js';
 import { Activity } from '../leads/activity.model.js';
 import { Lead } from '../leads/lead.model.js';
 import { Notification } from '../notifications/notification.model.js';
+import { Import, ImportFileChunk } from './import.model.js';
 import type { TenantDocument } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 
@@ -60,8 +62,14 @@ async function waitFor(user: TestUser, id: string, timeoutMs = 60_000): Promise<
   }
 }
 
-function uploadedFiles(): string[] {
-  return existsSync(uploadDir) ? readdirSync(uploadDir).sort() : [];
+/** What is still stored of uploaded files: in MongoDB, and left on the server's disk. */
+async function storedFiles(importId: string) {
+  return {
+    pieces: await ImportFileChunk.collection.countDocuments({
+      importId: new Types.ObjectId(importId),
+    }),
+    onDisk: existsSync(uploadDir) ? readdirSync(uploadDir) : [],
+  };
 }
 
 async function runImport(
@@ -73,10 +81,12 @@ async function runImport(
     distribution?: string;
   } = {},
 ) {
-  const filesBefore = uploadedFiles();
   const up = await upload(user, csv);
   expect(up.status).toBe(201);
   const imp = dataOf<ImportView>(up);
+  // The request's own copy is gone already; the import's copy waits in the database.
+  expect(await storedFiles(imp.id)).toMatchObject({ onDisk: [] });
+  expect((await storedFiles(imp.id)).pieces).toBeGreaterThan(0);
   const confirm = await request(app)
     .post(`/api/v1/imports/${imp.id}/confirm`)
     .set(user.headers)
@@ -88,7 +98,8 @@ async function runImport(
   expect(confirm.status).toBe(202);
   const done = await waitFor(user, imp.id);
   // IMP-9: the uploaded file is deleted once processing ends.
-  expect(uploadedFiles()).toEqual(filesBefore);
+  expect(await storedFiles(imp.id)).toEqual({ pieces: 0, onDisk: [] });
+  expect(done.preview).toEqual([]);
   return done;
 }
 
@@ -139,6 +150,8 @@ describe('POST /imports (upload)', () => {
       city: 'City',
       source: 'Source',
       notes: 'Remarks',
+      firstName: null,
+      lastName: null,
     });
     expect(JSON.stringify(res.body)).not.toContain(uploadDir);
   });
@@ -218,6 +231,53 @@ describe('import processing', () => {
     expect(done.length).toBeGreaterThan(0);
   });
 
+  it('is never "completed" without its notification (audit L2)', async () => {
+    // A normal run. While the notification is being written, the import (as anyone else would
+    // read it, outside the transaction) must not already say "completed".
+    const insertMany = Notification.insertMany.bind(Notification);
+    const statusWhileNotifying: string[] = [];
+    const watching = vi.spyOn(Notification, 'insertMany').mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      const docs = args[0] as { importId?: unknown }[];
+      const importId = docs[0]?.importId;
+      if (importId) {
+        const row = await Import.collection.findOne({ _id: importId });
+        statusWhileNotifying.push(String(row?.status));
+      }
+      return (insertMany as (...a: unknown[]) => Promise<unknown>)(...args);
+    }) as never);
+    const ok = await runImport(adminA, 'Name,Phone\nNotified One,98200 70001\n');
+    watching.mockRestore();
+    expect(ok.status).toBe('completed');
+    expect(statusWhileNotifying.length).toBeGreaterThan(0);
+    expect(statusWhileNotifying).not.toContain('completed');
+    const note = await inTenant(tenantA, () =>
+      Notification.findOne({ importId: ok.id, type: 'import_finished' }),
+    );
+    expect(note?.userId.toString()).toBe(adminA.id);
+
+    // The notification can't be written: the import doesn't claim to be completed. It is tried
+    // again a little later, and then ends once, without importing anything twice.
+    const failing = vi
+      .spyOn(Notification, 'insertMany')
+      .mockRejectedValueOnce(new Error('simulated notification failure'));
+    try {
+      const retried = await runImport(adminA, 'Name,Phone\nNotified Two,98200 70002\n');
+      expect(failing.mock.calls.length).toBeGreaterThan(1);
+      expect(retried).toMatchObject({ status: 'completed', counts: { processed: 1, created: 1 } });
+      const notes = await inTenant(tenantA, () =>
+        Notification.countDocuments({ importId: retried.id }),
+      );
+      expect(notes).toBe(1);
+      expect(
+        await inTenant(tenantA, () => Lead.countDocuments({ phoneE164: '+919820070002' })),
+      ).toBe(1);
+    } finally {
+      failing.mockRestore();
+    }
+  });
+
   it('reports invalid rows and in-file duplicates in errors.csv (formula cells escaped)', async () => {
     const csv = [
       'Name,Phone,Email',
@@ -242,9 +302,9 @@ describe('import processing', () => {
       .split('\r\n');
     expect(lines[0]).toBe('Row,Result,Reason,Name,Phone,Email');
     expect(lines.slice(1)).toEqual([
-      '3,Failed,Phone or email is required,No Contact,,',
-      '4,Failed,Invalid phone number,Bad Phone,12345,',
-      '5,Failed,Invalid email address,Bad Email,,not-an-email',
+      '3,Invalid,Phone or email is required,No Contact,,',
+      '4,Invalid,Invalid phone number,Bad Phone,12345,',
+      '5,Invalid,Invalid email address,Bad Email,,not-an-email',
       '6,Skipped duplicate,Same phone as row 2 in this file,Twin,98200 00001,',
     ]);
   });

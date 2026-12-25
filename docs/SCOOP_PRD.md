@@ -141,10 +141,10 @@ v1 = Phases 0–2 of the roadmap. Each requirement has an ID for tickets and tes
 | ID | Requirement | Priority |
 | --- | --- | --- |
 | IMP-1 | Upload `.csv`, `.xlsx`, `.xls` up to 10 MB / 50,000 rows; type and size checked client and server side. | P0 |
-| IMP-2 | Column mapping screen: Scoop guesses mappings from headers (name, phone, email, city, source, notes); admin confirms; unmapped columns can be kept as extra fields. Mapping can be saved as a template. | P0 |
-| IMP-3 | Preview of the first 20 mapped rows before anything is saved. | P0 |
+| IMP-2 | Column mapping screen: Scoop guesses mappings from headers (name, or first and last name; phone, email, city, source, notes); a guess it is not sure of is applied only when the admin confirms it; the status is never imported (new leads start as New); unmapped columns can be kept as extra fields. Mapping can be saved as a template. | P0 |
+| IMP-3 | Preview of the first 20 mapped rows before anything is saved, with every row of the file checked: valid, invalid or duplicate, and why. | P0 |
 | IMP-4 | Validation: phone or email required; phones normalised to E.164 using the business's default country (India `+91`); emails lowercased. | P0 |
-| IMP-5 | Duplicate check within the file and against existing leads in the business (by normalised phone, then email). Admin picks: skip duplicates, or update existing leads. | P0 |
+| IMP-5 | Duplicate check within the file and against existing leads in the business (by normalised phone, then email). A match on either is a duplicate; within the file the first row wins. Admin picks: skip duplicates, or update existing leads (never their phone or email). | P0 |
 | IMP-6 | Large files processed in the background; progress shown; admin can leave the page. | P0 |
 | IMP-7 | Import summary: total, created, updated, skipped as duplicate, failed; downloadable CSV of failed rows with the reason per row. | P0 |
 | IMP-8 | Each lead records its import batch and source; admin can undo an import within 24 h if none of its leads has been worked. | P1 |
@@ -271,8 +271,8 @@ The browser never talks to the database or storage directly; every read and writ
 | --- | --- | --- |
 | Spreadsheet parsing | `exceljs` (xlsx) + `csv-parse` (csv), streamed | Handles 50,000 rows without loading the whole file; verify versions and advisories first. |
 | Phone normalisation | `libphonenumber-js` | E.164 for duplicate checks and `wa.me` links. |
-| File upload | `multer` to memory / temp disk, then object storage | Size and type limits at the edge. |
-| Background work | In-process queue in v1 (import jobs stored in `imports`, picked up by a worker loop); BullMQ + Redis when one server is not enough | No extra infrastructure for the pilot. |
+| File upload | `multer` to temp disk, then MongoDB until processed (no object storage needed) | Size and type limits at the edge. |
+| Background work | Import jobs stored in `imports`, claimed by a worker loop with a lease, so they survive restarts and never run twice; BullMQ + Redis when one server is not enough | No extra infrastructure for the pilot. |
 | Charts | Recharts | Blueprint's analytics add-on. |
 | UI kit | Tailwind CSS + a headless component library | Fast, accessible, mobile-first. |
 | Hosting | Vercel (web), Render (API), MongoDB Atlas, S3-compatible storage; Mumbai region where offered | Blueprint defaults. |
@@ -331,6 +331,7 @@ All routes live under `/api/v1`, use the blueprint's response shapes (`{ success
 | leads | `GET /leads/export` | Admin | CSV of current filter; audited. |
 | follow-ups | `GET /follow-ups`, `POST /leads/:id/follow-up`, `PATCH /follow-ups/:id` | Admin, Agent (own) | Due list; schedule; complete or cancel. |
 | imports | `POST /imports` | Admin | Upload file (multipart); returns detected headers and suggested mapping. |
+| imports | `POST /imports/:id/check` | Admin | Checks every row with a mapping; saves nothing. |
 | imports | `POST /imports/:id/confirm` | Admin | Mapping, duplicate policy, distribution choice; starts processing. |
 | imports | `GET /imports`, `GET /imports/:id`, `GET /imports/:id/errors.csv` | Admin | History, progress, failed-row report. |
 | reports | `GET /reports/summary`, `/reports/agents`, `/reports/sources`, `/reports/lost-reasons` | Admin | Dashboard data for a date range. |
@@ -338,6 +339,7 @@ All routes live under `/api/v1`, use the blueprint's response shapes (`{ success
 | notifications | `GET /notifications`, `POST /notifications/read` | Any | In-app notifications. |
 | settings | `GET /settings`, `PATCH /settings` | Admin | Business settings, lists and rules. |
 | audit | `GET /audit` | Admin | Audit log. |
+| platform | `POST /platform/auth/session` | Cookie | After a page reload: the session of the sign-in in this browser, until it ends (15 minutes). |
 | platform | `POST /platform/auth/login`, `GET/POST /platform/tenants`, `PATCH /platform/tenants/:id` | Platform owner | Separate router and secret; create, suspend, view usage. |
 
 Socket.io events (server → client): `lead:assigned`, `lead:updated`, `followup:due`, `notification:new`, `import:progress`.
@@ -368,7 +370,7 @@ Scoop adopts the blueprint's backend (Section 6) and frontend (Section 8) securi
 - Import hardening: parse files server-side with a streaming parser, reject macros and formulas (cells starting with `=`, `+`, `-`, `@` are stored as text), cap rows and file size.
 - CSV export escapes cells that start with `=`, `+`, `-`, `@` to prevent spreadsheet formula injection.
 - Phone numbers and emails never appear in Winston logs or Sentry events; log lead ids only.
-- Uploaded files go to private object storage (or local disk in dev) and are deleted after processing.
+- Uploaded files are kept in MongoDB, scoped to their business, and are deleted after processing.
 - Fix-list for the reference repo: audit its auth, password storage, upload handling and missing ownership checks before reusing any code; nothing is copied without review.
 
 ### Privacy and data handling

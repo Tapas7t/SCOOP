@@ -36,6 +36,7 @@ import { EmailPrefsPanel } from '../features/profile/EmailPrefsPanel';
 import { setMyAvailability } from '../features/team/api';
 import { LogoutButton } from '../layouts/LogoutButton';
 import { toApiError } from '../lib/api/errors';
+import { isValidPhone, PHONE_ERROR } from '../lib/phone';
 import { formatDateTime, formatRelative } from '../lib/format';
 
 interface Section {
@@ -271,6 +272,11 @@ function DetailsForm({ user, onDone }: { user: CurrentUser; onDone: () => void }
       onDone();
       return;
     }
+    if (body.phone && !isValidPhone(body.phone, user.tenant.country)) {
+      setErrors({ phone: PHONE_ERROR });
+      document.getElementById('profile-phone')?.focus();
+      return;
+    }
     setSaving(true);
     setErrors({});
     try {
@@ -315,8 +321,10 @@ function DetailsForm({ user, onDone }: { user: CurrentUser; onDone: () => void }
           }}
         />
         <TextField
+          id="profile-phone"
           label="Phone"
           type="tel"
+          inputMode="tel"
           maxLength={32}
           autoComplete="tel"
           value={phone}
@@ -386,11 +394,17 @@ function Availability({ user }: { user: CurrentUser }) {
 }
 
 function Security({ user }: { user: CurrentUser }) {
+  // A demo account is shared by every visitor, so its sign-ins aren't theirs to see or end
+  // (the API refuses them too). The list isn't shown or even requested there.
+  const shared = user.tenant.demo === true;
   return (
-    <Panel title="Account & security" description="Your password and where you're signed in.">
+    <Panel
+      title="Account & security"
+      description={shared ? 'Your password.' : "Your password and where you're signed in."}
+    >
       <div className="divide-y divide-gray-100">
         <PasswordRow email={user.email} />
-        <Devices />
+        {!shared && <Devices />}
       </div>
     </Panel>
   );

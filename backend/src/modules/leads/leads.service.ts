@@ -9,6 +9,7 @@ import { AppError } from '../../utils/AppError.js';
 import { assertTenantResource } from '../../utils/assertTenantResource.js';
 import { rangeBounds } from '../../utils/dateRange.js';
 import { normalisePhoneField } from '../../utils/phone.js';
+import { addWorkingHours, workingMsBetween } from '../../utils/workingHours.js';
 import type { AuthContext } from '../auth/auth.service.js';
 import { announceAssignments } from '../../realtime/announce.js';
 import { leadsChanged } from '../../realtime/hub.js';
@@ -19,11 +20,21 @@ import {
 } from '../distribution/distribution.service.js';
 import { FollowUp } from '../followUps/followUp.model.js';
 import { cancelPendingFollowUps, moveFollowUps } from '../followUps/followUps.service.js';
-import { dealValueOf } from '../settings/rules.js';
+import { dealValueOf, rulesOf } from '../settings/rules.js';
+import { lockTeam } from '../tenants/teamLock.js';
+import { addLeadUsage } from '../demo/demoPolicy.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { User } from '../users/user.model.js';
 import { Activity, type ActivityDocument } from './activity.model.js';
 import { Lead, type LeadDocument } from './lead.model.js';
+import {
+  CONTACTED_FILTER,
+  closedOwnerIs,
+  firstContactOwnerIs,
+  leadsAssignedInRange,
+  legacyQualifiedLeadIds,
+  qualifiedFilter,
+} from '../reports/populations.js';
 import {
   isReopen,
   NOTE_EDIT_MINUTES,
@@ -183,6 +194,19 @@ async function activeAgent(id: string, field: string) {
   return agent;
 }
 
+/**
+ * Inside the assignment's transaction: lock the team (teamLock.ts) and check again that the
+ * agent is still active, so a deactivation running at the same moment can't leave them
+ * holding the leads. Either the deactivation commits first and this fails, or this commits
+ * first and the deactivation (retried) hands these leads over too.
+ */
+async function claimActiveAgent(id: Types.ObjectId, field: string): Promise<void> {
+  await lockTeam();
+  if (!(await User.exists({ _id: id, role: 'agent', status: 'active' }))) {
+    throw fieldError(field, 'Choose an active agent');
+  }
+}
+
 /** 409 DUPLICATE_LEAD if another live lead has this phone or email. */
 async function assertNotDuplicate(
   phone: string | null,
@@ -262,32 +286,39 @@ export async function leadListFilter(
     filter.nextFollowUpAt = { $ne: null, $lte: new Date(query.followUpDueBefore) };
     filter.status ??= { $in: [...OPEN_STATUSES] };
   }
+  const and = (filter.$and ??= []) as Record<string, unknown>[];
+  const owner = (value: string) => (value === 'unassigned' ? null : new Types.ObjectId(value));
+  let bounds: { $gte?: Date; $lte?: Date } | undefined;
   if (query.from || query.to) {
     const tenant = await currentTenant();
-    filter[query.dateField] = rangeBounds(tenant.timezone, query.from, query.to);
+    bounds = rangeBounds(tenant.timezone, query.from, query.to);
+  }
+  if (actor.role === 'admin') {
+    if (query.firstContactOwner) and.push(firstContactOwnerIs(owner(query.firstContactOwner)));
+    if (query.closedOwner) and.push(closedOwnerIs(owner(query.closedOwner)));
+    if (query.firstContactBy) filter.firstContactBy = new Types.ObjectId(query.firstContactBy);
+    if (query.assignedInRange) {
+      const ids = await leadsAssignedInRange(
+        new Types.ObjectId(query.assignedInRange),
+        bounds ?? {},
+      );
+      and.push({ _id: { $in: ids } });
+    }
+  }
+  if (query.sla) filter.firstContactSlaMet = query.sla === 'met';
+  // With assignedInRange the dates select the assignment events, not a field of the lead.
+  if (bounds && !(actor.role === 'admin' && query.assignedInRange)) {
+    filter[query.dateField] = bounds;
   }
   if (query.reached) {
-    // Same definitions as the dashboard funnel (reports.service).
-    const and = (filter.$and ??= []) as Record<string, unknown>[];
+    // Same definitions as the dashboard funnel (reports/populations.ts).
     if (query.reached === 'contacted') {
-      and.push({
-        $or: [
-          { firstContactAt: { $ne: null } },
-          { status: { $in: ['contacted', 'qualified', 'won'] } },
-        ],
-      });
+      and.push(CONTACTED_FILTER);
     } else {
-      // A Lost lead counts when its history shows it was Qualified first.
-      const lostAfterQualified = await Activity.distinct('leadId', {
-        type: 'status_changed',
-        'payload.to': 'qualified',
-      });
-      and.push({
-        $or: [
-          { status: { $in: ['qualified', 'won'] } },
-          { status: 'lost', _id: { $in: lostAfterQualified } },
-        ],
-      });
+      // Older Lost-after-Qualified leads are found in their history, bounded by the creation
+      // range start (as the dashboard); never an unbounded scan.
+      const since = query.dateField === 'createdAt' ? bounds?.$gte : undefined;
+      and.push(qualifiedFilter(await legacyQualifiedLeadIds(since)));
     }
   }
   if (query.search) {
@@ -296,42 +327,75 @@ export async function leadListFilter(
       filter.phoneE164 = new RegExp(escapeRegex(digits));
     } else {
       const pattern = new RegExp(escapeRegex(query.search), 'i');
-      const and = (filter.$and ??= []) as Record<string, unknown>[];
       and.push({ $or: [{ name: pattern }, { email: pattern }, { city: pattern }] });
     }
   }
+  if (and.length === 0) delete filter.$and; // MongoDB refuses an empty $and
   return filter;
 }
 
 /**
- * The first contact, once: who made it (firstContactBy) and whose lead it was at that moment
- * (firstContactOwner, read from the stored lead in the same atomic update, so a reassignment
- * can't slip in between). Both are kept when the lead changes hands. Guarded on
- * firstContactAt, so of two contacts at the same moment only the first counts.
+ * The first contact, once, inside the caller's transaction: who made it (firstContactBy), whose
+ * lead it was (firstContactOwner), and that owner's response time and first-contact SLA, all
+ * from the assignment in force right now and the business's current working hours. Stored, so
+ * later reassignments or settings changes never rewrite them. The update is guarded on the
+ * owner and assignment read here, so a reassignment racing it makes the transaction retry.
+ * `wasNew`: the lead was New before this contact (only New leads have a first-contact SLA,
+ * as in the rules job).
  */
 async function recordFirstContact(
   lead: LeadDocument,
   actorId: Types.ObjectId,
   now: Date,
+  wasNew: boolean,
 ): Promise<void> {
-  const first = await Lead.updateOne(
-    { _id: lead._id, firstContactAt: null },
-    [
-      {
-        $set: {
-          firstContactAt: now,
-          firstContactBy: actorId,
-          firstContactOwner: { $ifNull: ['$assignedTo', null] },
-        },
-      },
-    ],
-    { updatePipeline: true },
-  );
-  if (first.modifiedCount === 1) {
-    lead.firstContactAt = now;
-    lead.firstContactBy = actorId;
-    lead.firstContactOwner = lead.assignedTo ?? null;
+  const current = await Lead.findOne({ _id: lead._id, firstContactAt: null })
+    .select('assignedTo assignedAt createdAt doNotCall')
+    .lean();
+  if (!current) return;
+  const owner = current.assignedTo ?? null;
+  // Same start as the rules job (slaRules.ts): the assignment, or creation for older leads.
+  const assignedAt = owner ? (current.assignedAt ?? current.createdAt) : null;
+  let responseMs: number | null = null;
+  let slaDueAt: Date | null = null;
+  let slaMet: boolean | null = null;
+  if (assignedAt) {
+    const tenant = await currentTenant();
+    const rules = rulesOf(tenant.settings);
+    responseMs = workingMsBetween(assignedAt, now, rules.workingHours, tenant.timezone);
+    if (wasNew && !current.doNotCall) {
+      slaDueAt = addWorkingHours(
+        assignedAt,
+        rules.firstContactHours,
+        rules.workingHours,
+        tenant.timezone,
+      );
+      slaMet = now <= slaDueAt;
+    }
   }
+  const set = {
+    firstContactAt: now,
+    firstContactBy: actorId,
+    firstContactOwner: owner,
+    firstContactAssignedAt: assignedAt,
+    firstContactResponseMs: responseMs,
+    firstContactSlaDueAt: slaDueAt,
+    firstContactSlaMet: slaMet,
+  };
+  const first = await Lead.updateOne(
+    {
+      _id: lead._id,
+      firstContactAt: null,
+      assignedTo: owner,
+      assignedAt: current.assignedAt ?? null,
+    },
+    { $set: set },
+  );
+  if (first.modifiedCount !== 1) {
+    // Only reachable without transactions (development on a standalone server).
+    throw new AppError(409, 'CONFLICT', 'The lead changed while you were editing. Reload it.');
+  }
+  lead.set(set);
 }
 
 export function createLeadsService() {
@@ -390,6 +454,8 @@ export function createLeadsService() {
     const lead = await guardDuplicate(
       () =>
         inTransaction(async () => {
+          // Also an agent creating their own lead: they may be deactivated this very moment.
+          if (assignedTo) await claimActiveAgent(assignedTo, 'assignedTo');
           const [created] = await Lead.create([
             {
               name: input.name,
@@ -413,7 +479,8 @@ export function createLeadsService() {
               payload: { source: created.source ?? null, assignedTo },
             },
           ]);
-          await Tenant.updateOne({ _id: tenant._id }, { $inc: { 'usage.leads': 1 } });
+          // Refuses (and rolls back) when a demo business is full (C8).
+          await addLeadUsage(tenant._id, 1);
           return created;
         }),
       phone,
@@ -603,7 +670,13 @@ export function createLeadsService() {
       if (!changedLead) {
         throw new AppError(409, 'CONFLICT', 'The lead changed while you were editing. Reload it.');
       }
-      if (to === 'contacted') await recordFirstContact(changedLead, actorId, now);
+      if (to === 'contacted') await recordFirstContact(changedLead, actorId, now, from === 'new');
+      if (to === 'qualified') {
+        await Lead.updateOne(
+          { _id: lead._id, reachedQualifiedAt: null },
+          { $set: { reachedQualifiedAt: now } },
+        );
+      }
       if (closing) {
         await cancelPendingFollowUps([lead._id]);
         changedLead.nextFollowUpAt = null;
@@ -653,7 +726,7 @@ export function createLeadsService() {
           },
         },
       );
-      if (isContact) await recordFirstContact(lead, actorId, now);
+      if (isContact) await recordFirstContact(lead, actorId, now, lead.status === 'new');
       const [entry] = await Activity.create([
         {
           leadId: lead._id,
@@ -755,6 +828,7 @@ export function createLeadsService() {
     const agent = await activeAgent(input.agentId, 'agentId');
     const now = new Date();
     const { leads, toMove } = await inTransaction(async () => {
+      await claimActiveAgent(agent._id, 'agentId');
       const found = await findLeads();
       const moving = found.filter((lead) => lead.assignedTo?.equals(agent._id) !== true);
       if (moving.length > 0) {

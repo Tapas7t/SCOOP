@@ -24,7 +24,9 @@ import { applyServerFieldErrors } from '../../../lib/forms';
 import { fetchSignupOptions, resendVerification, signup, type SignupOptions } from '../api';
 import { AuthCard } from '../AuthCard';
 import { useAuth } from '../authContext';
-import { type SignupValues, signupSchema } from '../schemas';
+import { resendErrorMessage } from '../messages';
+import { ConfirmPasswordField, NewPasswordField } from '../NewPasswordFields';
+import { type SignupValues, signupSchema } from '../signupSchema';
 import { homePathFor, type Industry } from '../types';
 
 const INDUSTRY_ICONS: Record<Industry, ComponentType<IconProps>> = {
@@ -107,10 +109,14 @@ function SignupForm({
       email: '',
       phone: '',
       password: '',
+      confirmPassword: '',
       website: '',
     },
   });
-  const industry = useWatch({ control, name: 'industry' });
+  const [industry, password, confirmPassword] = useWatch({
+    control,
+    name: ['industry', 'password', 'confirmPassword'],
+  });
   const picked = industries.find((i) => i.value === industry);
 
   const onSubmit = handleSubmit(async (values) => {
@@ -256,13 +262,19 @@ function SignupForm({
               {...register('phone')}
             />
           </div>
-          <TextField
+          <NewPasswordField
             label="Password"
-            type="password"
-            autoComplete="new-password"
-            hint="At least 8 characters."
+            typed={password}
             error={errors.password?.message}
             {...register('password')}
+          />
+          {/* Checked here only: the API gets just the password. */}
+          <ConfirmPasswordField
+            label="Confirm password"
+            password={password}
+            typed={confirmPassword}
+            error={errors.confirmPassword?.message}
+            {...register('confirmPassword')}
           />
           {/* Honeypot: hidden from people and screen readers; bots fill it in. */}
           <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
@@ -288,13 +300,14 @@ function SignupForm({
 
 function CheckEmail({ email, needsApproval }: { email: string; needsApproval: boolean }) {
   const [sending, setSending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [result, setResult] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const resend = async () => {
     setSending(true);
+    setResult(null);
     try {
-      setMessage(await resendVerification(email));
+      setResult({ tone: 'info', text: await resendVerification(email) });
     } catch (error) {
-      setMessage(toApiError(error).message);
+      setResult({ tone: 'error', text: resendErrorMessage(toApiError(error)) });
     } finally {
       setSending(false);
     }
@@ -317,9 +330,9 @@ function CheckEmail({ email, needsApproval }: { email: string; needsApproval: bo
           </p>
         </div>
       </div>
-      {message && (
+      {result && (
         <div className="mt-4">
-          <Alert tone="info">{message}</Alert>
+          <Alert tone={result.tone}>{result.text}</Alert>
         </div>
       )}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">

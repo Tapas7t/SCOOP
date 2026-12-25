@@ -45,6 +45,8 @@ interface Case {
   attach?: boolean;
 }
 
+/** The current year: report periods may not be in the future. */
+const YEAR = String(new Date().getUTCFullYear());
 const future = () => new Date(Date.now() + 86_400_000).toISOString();
 const CASES: Case[] = [
   // Leads
@@ -200,6 +202,14 @@ const CASES: Case[] = [
   },
   {
     method: 'POST',
+    route: '/imports/:id/check',
+    url: () => `/imports/${ids.importId}/check`,
+    body: () => ({ mapping: { name: 'Name', phone: 'Phone' } }),
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'POST',
     route: '/imports/:id/confirm',
     url: () => `/imports/${ids.importId}/confirm`,
     body: () => ({
@@ -258,7 +268,7 @@ const CASES: Case[] = [
       name: 'B temp member',
       phone: '+919700000077',
       role: 'agent',
-      temporaryPassword: 'temp-pass-b1',
+      temporaryPassword: 'Temp-pass-b1',
     }),
     who: 'adminB',
     expect: 'own',
@@ -321,6 +331,63 @@ const CASES: Case[] = [
     expect: 'denied',
   },
   { method: 'GET', route: '/reports/me', url: () => '/reports/me', who: 'agentB', expect: 'own' },
+  {
+    method: 'GET',
+    route: '/reports/periods',
+    url: () => `/reports/periods?granularity=year&from=${YEAR}&to=${YEAR}`,
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
+    method: 'GET',
+    route: '/reports/periods',
+    url: () => `/reports/periods?granularity=year&from=${YEAR}&to=${YEAR}&agentId=${agentA.id}`,
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'GET',
+    route: '/reports/period-detail',
+    url: () => `/reports/period-detail?period=${YEAR}`,
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
+    method: 'GET',
+    route: '/reports/period-detail',
+    url: () => `/reports/period-detail?period=${YEAR}&agentId=${agentA.id}`,
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'GET',
+    route: '/reports/trends',
+    url: () => `/reports/trends?granularity=month&from=${YEAR}-01-01&to=${YEAR}-12-31`,
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
+    method: 'GET',
+    route: '/reports/trends',
+    url: () =>
+      `/reports/trends?granularity=month&from=${YEAR}-01-01&to=${YEAR}-12-31&agentId=${agentA.id}`,
+    who: 'adminB',
+    expect: 'denied',
+  },
+  {
+    method: 'GET',
+    route: '/reports/export.csv',
+    url: () => `/reports/export.csv?report=agents&period=${YEAR}`,
+    who: 'adminB',
+    expect: 'own',
+  },
+  {
+    method: 'GET',
+    route: '/reports/export.csv',
+    url: () => `/reports/export.csv?report=agents&period=${YEAR}&agentId=${agentA.id}`,
+    who: 'adminB',
+    expect: 'denied',
+  },
   // The signed-in user's own records
   { method: 'GET', route: '/users/me', url: () => '/users/me', who: 'agentB', expect: 'own' },
   {
@@ -328,7 +395,7 @@ const CASES: Case[] = [
     method: 'POST',
     route: '/auth/change-password',
     url: () => '/auth/change-password',
-    body: () => ({ currentPassword: 'agent-b-pass-1', newPassword: 'agent-b-pass-2' }),
+    body: () => ({ currentPassword: 'agent-b-pass-1', newPassword: 'Agent-b-pass-2' }),
     who: 'agentB',
     expect: 'own',
   },
@@ -393,8 +460,13 @@ const NOT_TENANT_SCOPED: Record<string, string> = {
   'POST /auth/verify-email': 'public, token in body (signup.test.ts)',
   'POST /auth/resend-verification': 'public, generic answer (signup.test.ts)',
   'POST /platform/auth/login': 'platform owner, separate secret (platform.test.ts)',
+  'POST /platform/auth/session': 'platform owner only, own cookie (platformSession.test.ts)',
+  'POST /platform/auth/logout': 'platform owner only (platformSecurity.test.ts)',
   'GET /platform/tenants': 'platform owner only; tenant tokens are refused (platform.test.ts)',
   'POST /platform/tenants': 'platform owner only (platform.test.ts)',
+  'GET /platform/tenants/:id': 'platform owner only (invitations.test.ts)',
+  'POST /platform/tenants/:id/admins/:userId/resend-invite':
+    'platform owner only (invitations.test.ts)',
   'PATCH /platform/tenants/:id': 'platform owner only (platform.test.ts)',
   'POST /platform/tenants/:id/approve': 'platform owner only (signup.test.ts)',
   'POST /platform/tenants/:id/reject': 'platform owner only (signup.test.ts)',
@@ -434,6 +506,7 @@ beforeAll(async () => {
       fileSize: 10,
       headers: ['Name', 'Phone'],
       totalRows: 1,
+      fileChunks: 1,
     });
     const session = await Session.create({
       userId: agentA.user._id,
@@ -535,7 +608,15 @@ describe('tenant isolation: another business token on every endpoint', () => {
     expect(agent).toMatchObject({ role: 'agent', status: 'active' });
     const note = await Notification.collection.findOne({ title: 'Secret notification A' });
     expect(note?.readAt ?? null).toBeNull();
-    expect(await Session.collection.countDocuments({ userId: agentA.user._id })).toBe(1);
+    // Both of agentA's sessions survive: the one under attack and their own sign-in.
+    const { Types } = await import('mongoose');
+    expect(
+      await Session.collection.countDocuments({
+        userId: agentA.user._id,
+        _id: { $in: [new Types.ObjectId(ids.session), new Types.ObjectId(agentA.sessionId)] },
+      }),
+    ).toBe(2);
+    expect(await Session.collection.countDocuments({ userId: agentA.user._id })).toBe(2);
     const tenant = await Tenant.findById(tenantA.id).orFail();
     expect(tenant.status).toBe('active');
     expect(tenant.settings?.openLeadCap ?? null).toBeNull();

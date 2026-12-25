@@ -88,6 +88,19 @@ describe('CORS', () => {
     expect(res.headers['access-control-allow-credentials']).toBe('true');
   });
 
+  it('lets the allowed origin read download file names, and nothing else changes', async () => {
+    const res = await request(makeApp()).get('/health').set('Origin', ALLOWED_ORIGIN);
+    const exposed = (res.headers['access-control-expose-headers'] ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase());
+    expect(exposed).toEqual(
+      expect.arrayContaining(['content-disposition', 'x-request-id', 'retry-after']),
+    );
+    const blocked = await request(makeApp()).get('/health').set('Origin', 'https://evil.example');
+    expect(blocked.status).toBe(403);
+    expect(blocked.headers['access-control-expose-headers']).toBeUndefined();
+  });
+
   it('answers a preflight from the allowed origin', async () => {
     const res = await request(makeApp())
       .options('/api/v1/leads')

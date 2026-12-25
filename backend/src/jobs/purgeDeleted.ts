@@ -4,7 +4,14 @@
 //   2. Leads soft-deleted more than 30 days ago, with their activities and follow-ups.
 // Uses the raw collections: this is system work across businesses, and must not be blocked or
 // reshaped by the tenantScope plugin. Each step is idempotent, so a failed run just retries.
+//
+// Platform-owner audit entries are kept (audit M3): they record what the platform did to the
+// business (approve, suspend, restore…), hold ids and flags only, never personal data
+// (auditLog.model.ts), and are the platform's own record, not the business's data. The
+// business's own entries (its admins' actions) are purged with it. A final system entry
+// records the purge itself.
 import mongoose, { Types } from 'mongoose';
+import { AuditLog } from '../modules/audit/auditLog.model.js';
 import { Activity } from '../modules/leads/activity.model.js';
 import { FollowUp } from '../modules/followUps/followUp.model.js';
 import { Lead } from '../modules/leads/lead.model.js';
@@ -31,10 +38,26 @@ export async function purgeDeletedBusinesses(now = new Date()): Promise<number> 
     const tenantId = new Types.ObjectId(String(_id));
     let documents = 0;
     for (const model of tenantCollections()) {
-      const result = await model.collection.deleteMany({ tenantId });
+      const filter =
+        model.collection.collectionName === AuditLog.collection.collectionName
+          ? { tenantId, actorType: { $ne: 'platform' } }
+          : { tenantId };
+      const result = await model.collection.deleteMany(filter);
       documents += result.deletedCount;
     }
-    await Tenant.collection.deleteOne({ _id: tenantId, status: 'deleted' });
+    const removed = await Tenant.collection.deleteOne({ _id: tenantId, status: 'deleted' });
+    if (removed.deletedCount === 1) {
+      await AuditLog.collection.insertOne({
+        tenantId,
+        actorType: 'system',
+        actorId: null,
+        action: 'tenant.purge',
+        target: { type: 'tenant', id: tenantId },
+        meta: { documents, purgeAfterDays: PURGE_AFTER_DAYS },
+        ip: null,
+        createdAt: new Date(),
+      });
+    }
     logger.info('Deleted business purged', { tenantId: tenantId.toString(), documents });
   }
   return due.length;

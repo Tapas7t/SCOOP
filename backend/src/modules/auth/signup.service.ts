@@ -3,17 +3,20 @@
 //   POST /auth/signup → a 'pending' business and its owner (an active admin whose email is not
 //   yet verified) → verification email (24 h, single use) → POST /auth/verify-email. Then, by
 //   the platform signupMode: 'approval' waits for the platform owner; 'open' activates the
-//   business at once. 'closed' refuses new signups.
+//   business at once. 'closed' refuses new signups. A business rejected before its owner
+//   confirmed can still be confirmed, and then waits for a new decision.
 //
 // The response never says whether an email or phone is already registered: in that case the
 // person gets an email at the address they typed instead (signupExistsEmail).
 import type { Types } from 'mongoose';
 import { runWithTenant, type TenantContext, withoutTenantScope } from '../../db/tenantContext.js';
+import { inTransaction } from '../../db/transaction.js';
 import type { Mailer, MailMessage } from '../../services/mailer.js';
 import { signupExistsEmail, verifyEmailEmail } from '../../services/emailTemplates.js';
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../utils/logger.js';
 import { normalisePhoneField } from '../../utils/phone.js';
+import { recordUserAudit } from '../audit/audit.service.js';
 import { getSignupMode } from '../platform/platformSettings.model.js';
 import { uniqueSlug } from '../platform/platform.service.js';
 import { INDUSTRY_PRESETS } from '../tenants/industries.js';
@@ -24,6 +27,9 @@ import type { SignupBody } from './auth.schemas.js';
 import { EMAIL_VERIFICATION_TTL_HOURS, EmailVerification } from './emailVerification.model.js';
 import { hashPassword } from './password.js';
 import { generateToken, hashToken } from './tokens.js';
+
+/** Shortest time between two links for a rejected business. */
+const REJECTED_RESEND_COOLDOWN_MS = 60_000;
 
 const linkInvalid = () =>
   new AppError(400, 'INVALID_REQUEST', 'This link is invalid or has expired');
@@ -55,16 +61,45 @@ export function createSignupService(deps: { config: AuthConfig; mailer: Mailer }
     }
   }
 
-  /** New single-use link; replaces any earlier one. Runs in the owner's tenant context. */
+  /**
+   * New single-use link; replaces any earlier one. Runs in the owner's tenant context. Does
+   * nothing if the business can't be confirmed any more (decided or confirmed meanwhile).
+   */
   async function sendVerification(owner: UserDocument, tenant: TenantDocument): Promise<void> {
     if (!owner.email) return;
     const token = generateToken();
-    await EmailVerification.deleteMany({ userId: owner._id });
-    await EmailVerification.create({
-      userId: owner._id,
-      tokenHash: hashToken(token),
-      expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_TTL_HOURS * 3_600_000),
+    const issued = await inTransaction(async () => {
+      // Writing the business first makes concurrent links, decisions and confirmations of the
+      // same signup take turns, so exactly one link is ever valid.
+      const current = await Tenant.findOneAndUpdate(
+        {
+          _id: tenant._id,
+          status: { $in: ['pending', 'rejected'] },
+          'signup.ownerUserId': owner._id,
+          'signup.emailVerifiedAt': null,
+        },
+        { $set: { updatedAt: new Date() } },
+      );
+      if (!current) return false;
+      // Rejecting deletes every link, so one found here was asked for after the rejection.
+      if (
+        current.status === 'rejected' &&
+        (await EmailVerification.exists({
+          userId: owner._id,
+          createdAt: { $gt: new Date(Date.now() - REJECTED_RESEND_COOLDOWN_MS) },
+        }))
+      ) {
+        return false;
+      }
+      await EmailVerification.deleteMany({ userId: owner._id });
+      await EmailVerification.create({
+        userId: owner._id,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_TTL_HOURS * 3_600_000),
+      });
+      return true;
     });
+    if (!issued) return;
     await sendSafely(
       verifyEmailEmail({
         to: owner.email,
@@ -159,37 +194,61 @@ export function createSignupService(deps: { config: AuthConfig; mailer: Mailer }
   /**
    * Opens a verification link (single use). Returns the business's status afterwards:
    * 'active' when signupMode is 'open', otherwise 'pending' (waiting for the platform owner).
+   *
+   * A business rejected before its owner confirmed goes back to the approval queue, once: its
+   * email is confirmed from then on, so a second rejection stands. It never opens by itself,
+   * even when signupMode is 'open'. The earlier decision stays on the signup and in the log.
    */
   async function verifyEmail(token: string): Promise<{ status: 'pending' | 'active' }> {
-    const record = await withoutTenantScope('verify email: consume token by hash', () =>
-      EmailVerification.findOneAndDelete({
-        tokenHash: hashToken(token),
-        expiresAt: { $gt: new Date() },
-      }),
-    );
-    if (!record) throw linkInvalid();
-    const tenant = await Tenant.findById(record.tenantId);
-    if (!tenant || (tenant.status !== 'pending' && tenant.status !== 'active')) {
-      throw linkInvalid();
-    }
-    await runWithTenant(systemContext(tenant._id), () =>
-      User.updateOne({ _id: record.userId }, { $set: { emailVerified: true } }),
-    );
-    if (tenant.status === 'pending') {
-      const now = new Date();
-      tenant.set('signup.emailVerifiedAt', now);
-      if ((await getSignupMode()) === 'open') {
-        tenant.status = 'active';
-        tenant.set('signup.decidedAt', now);
+    const open = (await getSignupMode()) === 'open';
+    return inTransaction(async () => {
+      const record = await withoutTenantScope('verify email: consume token by hash', () =>
+        EmailVerification.findOneAndDelete({
+          tokenHash: hashToken(token),
+          expiresAt: { $gt: new Date() },
+        }),
+      );
+      if (!record) throw linkInvalid();
+      const tenant = await Tenant.findById(record.tenantId);
+      if (!tenant || !['pending', 'rejected', 'active'].includes(tenant.status)) {
+        throw linkInvalid();
       }
-      await tenant.save();
-    }
-    return { status: tenant.status === 'active' ? 'active' : 'pending' };
+      const before = tenant.status;
+      if (before !== 'active') {
+        const now = new Date();
+        const activate = before === 'pending' && open && !tenant.signup?.decidedAt;
+        const saved = await Tenant.updateOne(
+          { _id: tenant._id, status: before },
+          {
+            $set: {
+              status: activate ? 'active' : 'pending',
+              'signup.emailVerifiedAt': now,
+              ...(activate ? { 'signup.decidedAt': now } : {}),
+            },
+          },
+        );
+        if (saved.matchedCount === 0) throw linkInvalid();
+        tenant.status = activate ? 'active' : 'pending';
+      }
+      await runWithTenant(systemContext(tenant._id), async () => {
+        await User.updateOne({ _id: record.userId }, { $set: { emailVerified: true } });
+        if (before === 'rejected') {
+          await recordUserAudit({
+            actorId: record.userId.toString(),
+            action: 'tenant.signup_reopened',
+            target: { type: 'tenant', id: tenant._id },
+            meta: { previousStatus: before },
+          });
+        }
+      });
+      return { status: tenant.status === 'active' ? 'active' : 'pending' };
+    });
   }
 
   /**
-   * A new link for a signed-up owner who hasn't verified yet. Does nothing otherwise; callers
-   * respond the same either way and don't await it.
+   * A new link for a signed-up owner who hasn't verified yet, including one whose business was
+   * rejected meanwhile. Does nothing otherwise; callers respond the same either way and don't
+   * await it.
    */
   async function resendVerification(email: string): Promise<void> {
     const owner = await withoutTenantScope('resend verification: find user by email', () =>
@@ -197,7 +256,7 @@ export function createSignupService(deps: { config: AuthConfig; mailer: Mailer }
     );
     if (!owner) return;
     const tenant = await Tenant.findById(owner.tenantId);
-    if (tenant?.status !== 'pending') return;
+    if (!tenant) return;
     await runWithTenant(systemContext(tenant._id), () => sendVerification(owner, tenant));
   }
 

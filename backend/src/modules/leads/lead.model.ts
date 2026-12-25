@@ -36,6 +36,22 @@ const leadSchema = new Schema(
     // admin's call on an agent's lead counts for that agent. No default on purpose: leads first
     // contacted before this existed have none, and reports fall back to assignedTo.
     firstContactOwner: { type: Schema.Types.ObjectId, ref: 'User' },
+    // Response time, recorded once with the first contact so it never changes later (a
+    // reassignment overwrites assignedAt; a settings change moves working hours). None of these
+    // has a default: leads first contacted before they existed have none ("not recorded").
+    //   firstContactAssignedAt: the start of the assignment in force at the first contact
+    //     (null: nobody owned the lead then).
+    //   firstContactResponseMs: WORKING milliseconds from that assignment to the first contact,
+    //     with the business's working hours and time zone at that moment.
+    //   firstContactSlaDueAt / firstContactSlaMet: that assignment's first-contact SLA (null:
+    //     no SLA applied: unassigned, do-not-call, or the lead was no longer New).
+    firstContactAssignedAt: { type: Date },
+    firstContactResponseMs: { type: Number, min: 0 },
+    firstContactSlaDueAt: { type: Date },
+    firstContactSlaMet: { type: Boolean },
+    // When the lead first reached Qualified; never cleared (reports' "reached Qualified" stage).
+    // Absent on leads qualified before it existed: reports then fall back to their history.
+    reachedQualifiedAt: { type: Date },
     lastActivityAt: { type: Date, default: null },
     nextFollowUpAt: { type: Date, default: null },
     // When the lead was last marked Won or Lost; cleared when it is reopened.

@@ -10,32 +10,34 @@ import { SelectField } from '../../../components/ui/SelectField';
 import { TextField } from '../../../components/ui/TextField';
 import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
+import { optionalPhoneField } from '../../../lib/phone';
 import { useAuth } from '../../auth/authContext';
 import { useActiveAgents } from '../../team/api';
 import { useCreateLead, useUpdateLead } from '../api';
 import type { Lead } from '../types';
 
-const leadSchema = z
-  .object({
-    name: z.string().trim().min(1, 'Enter a name').max(120, 'Use at most 120 characters'),
-    phone: z.string().trim().max(32, 'Too long'),
-    email: z
-      .string()
-      .trim()
-      .max(254)
-      .refine((v) => v === '' || z.email().safeParse(v).success, {
-        error: 'Enter a valid email address',
-      }),
-    city: z.string().trim().max(100, 'Use at most 100 characters'),
-    source: z.string().trim().max(60, 'Use at most 60 characters'),
-    doNotCall: z.boolean(),
-    assignedTo: z.string(),
-  })
-  .refine((v) => v.phone !== '' || v.email !== '', {
-    path: ['phone'],
-    error: 'Enter a phone number or an email',
-  });
-type LeadValues = z.input<typeof leadSchema>;
+const leadSchema = (country: string, savedPhone: string | null) =>
+  z
+    .object({
+      name: z.string().trim().min(1, 'Enter a name').max(120, 'Use at most 120 characters'),
+      phone: optionalPhoneField(country, savedPhone),
+      email: z
+        .string()
+        .trim()
+        .max(254)
+        .refine((v) => v === '' || z.email().safeParse(v).success, {
+          error: 'Enter a valid email address',
+        }),
+      city: z.string().trim().max(100, 'Use at most 100 characters'),
+      source: z.string().trim().max(60, 'Use at most 60 characters'),
+      doNotCall: z.boolean(),
+      assignedTo: z.string(),
+    })
+    .refine((v) => v.phone !== '' || v.email !== '', {
+      path: ['phone'],
+      error: 'Enter a phone number or an email',
+    });
+type LeadValues = z.input<ReturnType<typeof leadSchema>>;
 const FIELDS = ['name', 'phone', 'email', 'city', 'source', 'assignedTo'] as const;
 
 const orNull = (value: string) => (value.trim() === '' ? null : value.trim());
@@ -56,6 +58,7 @@ export function LeadFormDialog({
   const { state } = useAuth();
   const isAdmin = state.status === 'authenticated' && state.user.role === 'admin';
   const sources = state.status === 'authenticated' ? state.user.tenant.leadSources : [];
+  const country = state.status === 'authenticated' ? state.user.tenant.country : 'IN';
   const navigate = useNavigate();
   const create = useCreateLead();
   const update = useUpdateLead();
@@ -69,7 +72,7 @@ export function LeadFormDialog({
     setError,
     formState: { errors, isSubmitting },
   } = useForm<LeadValues>({
-    resolver: zodResolver(leadSchema),
+    resolver: zodResolver(leadSchema(country, lead?.phoneE164 ?? null)),
     defaultValues: {
       name: lead?.name ?? '',
       phone: lead?.phoneE164 ?? '',
@@ -204,7 +207,7 @@ export function LeadFormDialog({
             ))}
           </SelectField>
         )}
-        <label className="flex items-start gap-3 text-sm">
+        <label className="flex items-start gap-3 text-sm max-md:min-h-11">
           <input type="checkbox" className="mt-0.5 size-4" {...register('doNotCall')} />
           <span>
             <span className="font-medium text-gray-900">Do not call</span>

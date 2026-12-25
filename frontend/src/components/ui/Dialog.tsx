@@ -65,7 +65,7 @@ export function Dialog({
             data-dialog-close
             onClick={onClose}
             aria-label="Close"
-            className="-m-1 rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+            className="-m-1 rounded-lg p-1.5 max-md:-m-2.5 max-md:p-3 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
           >
             <CloseIcon />
           </button>

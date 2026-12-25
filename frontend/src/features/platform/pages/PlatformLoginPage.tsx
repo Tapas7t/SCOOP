@@ -4,6 +4,8 @@ import { useForm } from 'react-hook-form';
 import { Link, Navigate } from 'react-router';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
+import { PasswordField } from '../../../components/ui/PasswordField';
+import { FullPageSpinner } from '../../../components/ui/Spinner';
 import { TextField } from '../../../components/ui/TextField';
 import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
@@ -33,7 +35,7 @@ function platformErrorMessage(error: ReturnType<typeof toApiError>): string {
 
 /** Platform owner sign-in: email, password and an authenticator code (TOTP). */
 export function PlatformLoginPage() {
-  const { admin, notice, login } = usePlatformAuth();
+  const { status, notice, login } = usePlatformAuth();
   const [formError, setFormError] = useState<string | null>(null);
   const {
     register,
@@ -45,7 +47,8 @@ export function PlatformLoginPage() {
     mode: 'onTouched',
   });
 
-  if (admin !== null) return <Navigate to="/platform" replace />;
+  if (status === 'loading') return <FullPageSpinner label="Loading your session" />;
+  if (status === 'signedIn') return <Navigate to="/platform" replace />;
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
@@ -84,9 +87,8 @@ export function PlatformLoginPage() {
           error={errors.email?.message}
           {...register('email')}
         />
-        <TextField
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="current-password"
           error={errors.password?.message}
           {...register('password')}

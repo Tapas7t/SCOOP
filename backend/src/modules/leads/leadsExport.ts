@@ -43,7 +43,10 @@ function localTime(timeZone: string) {
   return (at: Date | null | undefined) => (at ? format.format(at).replace(', ', ' ') : '');
 }
 
-/** Writes the CSV to `res`; returns how many leads were written. */
+/**
+ * Writes the CSV to `res`; returns how many leads were written. Leaves the response open: the
+ * caller ends it once the export is audited, so a finished download always has its audit entry.
+ */
 export async function exportLeadsCsv(
   query: ExportLeadsQuery,
   actor: Actor & { tenantId: string },
@@ -98,6 +101,5 @@ export async function exportLeadsCsv(
     // Respect back-pressure from slow clients.
     if (!res.write(line)) await new Promise((resolve) => res.once('drain', resolve));
   }
-  res.end();
   return { count, fileName };
 }

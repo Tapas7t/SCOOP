@@ -3,8 +3,10 @@
 import type { Request, RequestHandler } from 'express';
 import type { AuthContext, RequestMeta } from '../modules/auth/auth.service.js';
 import { verifyPlatformAccessToken, verifyTenantAccessToken } from '../modules/auth/tokens.js';
+import { PlatformAdmin } from '../modules/platform/platformAdmin.model.js';
 import type { UserRole } from '../modules/users/user.roles.js';
 import { AppError } from '../utils/AppError.js';
+import { logger } from '../utils/logger.js';
 
 function bearerToken(req: Request): string {
   const header = req.get('authorization');
@@ -28,11 +30,30 @@ export function requireAuth(accessTokenSecret: string): RequestHandler {
   };
 }
 
-/** Verifies a PLATFORM access token. Tenant tokens fail here (different secret and audience). */
+/**
+ * Checks a PLATFORM access token. Tenant tokens fail here (different secret and audience).
+ * The token only says who signed in; the database says whether they may still act. An owner who
+ * was removed or deactivated, or whose tokens were revoked since, is refused at once.
+ */
+export async function checkPlatformToken(token: string, secret: string, requestId?: string) {
+  const claims = verifyPlatformAccessToken(token, secret);
+  const admin = await PlatformAdmin.findById(claims.adminId);
+  if (admin?.status === 'active' && admin.tokenVersion === claims.tokenVersion) {
+    return { ...claims, admin };
+  }
+  logger.warn('Platform access refused', {
+    requestId,
+    adminId: claims.adminId,
+    reason: admin === null ? 'removed' : admin.status !== 'active' ? 'deactivated' : 'revoked',
+  });
+  throw new AppError(401, 'TOKEN_INVALID', 'Access token is invalid');
+}
+
+/** Every platform route except sign-in and session restore: the token from the bearer header. */
 export function requirePlatformAuth(platformTokenSecret: string): RequestHandler {
-  return (req, _res, next) => {
-    const { adminId } = verifyPlatformAccessToken(bearerToken(req), platformTokenSecret);
-    req.platformAdmin = { id: adminId };
+  return async (req, _res, next) => {
+    const claims = await checkPlatformToken(bearerToken(req), platformTokenSecret, req.id);
+    req.platformAdmin = { id: claims.adminId, tokenVersion: claims.tokenVersion };
     next();
   };
 }
@@ -55,11 +76,15 @@ export function getAuth(req: Request): AuthContext {
   return req.auth;
 }
 
-export function getPlatformAdminId(req: Request): string {
+export function getPlatformAdmin(req: Request): { id: string; tokenVersion: number } {
   if (req.platformAdmin === undefined) {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
   }
-  return req.platformAdmin.id;
+  return req.platformAdmin;
+}
+
+export function getPlatformAdminId(req: Request): string {
+  return getPlatformAdmin(req).id;
 }
 
 export function requestMeta(req: Request): RequestMeta {

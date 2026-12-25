@@ -96,6 +96,13 @@ const tenantSchema = new Schema(
       },
     },
 
+    // Public demo business (zero-cost deployment, C8). Set only by `npm run db:seed-demo`, never
+    // through the API. Demo accounts can't invite, change credentials or delete the business,
+    // the leads and imports are capped, and the data is reset nightly (modules/demo).
+    demo: { type: Boolean, default: false },
+    // When the nightly demo reset last claimed this business (one reset at a time, ~daily).
+    demoResetAt: { type: Date, default: null },
+
     // Job bookkeeping. rulesLockedUntil: one rules run per business at a time, even across
     // servers (SLA-5). digestSentFor: the local date ("YYYY-MM-DD") of the last daily digest.
     rulesLockedUntil: { type: Date, default: null },

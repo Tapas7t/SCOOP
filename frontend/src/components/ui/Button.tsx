@@ -14,8 +14,9 @@ const BUTTON_VARIANTS: Record<Variant, string> = {
 };
 
 const BUTTON_SIZES: Record<Size, string> = {
-  sm: 'min-h-8 px-3 text-sm',
-  md: 'min-h-10 px-4 text-sm',
+  // On phones every button is at least 44 px high (PRD section 9, tap targets).
+  sm: 'min-h-8 max-md:min-h-11 px-3 text-sm',
+  md: 'min-h-10 max-md:min-h-11 px-4 text-sm',
   lg: 'min-h-12 px-5 text-base',
 };
 

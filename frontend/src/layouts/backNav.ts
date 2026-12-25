@@ -11,6 +11,7 @@ interface PageRule {
 const ADMIN_PAGES = [
   '/admin',
   '/admin/leads',
+  '/admin/reports',
   '/admin/team',
   '/admin/team/:id',
   '/admin/imports',
@@ -22,9 +23,16 @@ const AGENT_PAGES = ['/agent', '/agent/follow-ups', '/agent/leads/:id', '/agent/
 /** Checked in order; the first pattern that matches the current path wins. */
 const RULES: [string, PageRule][] = [
   // Admin
-  ['/admin/team/:id', { parents: ['/admin/team', '/admin', '/admin/notifications'] }],
-  // Number drill-downs land on Leads from the Dashboard or an agent's page.
-  ['/admin/leads', { parents: ['/admin', '/admin/team/:id', '/admin/notifications'] }],
+  [
+    '/admin/team/:id',
+    { parents: ['/admin/team', '/admin/reports', '/admin', '/admin/notifications'] },
+  ],
+  // Number drill-downs land on Leads from the Dashboard, Reports, or an agent's page.
+  [
+    '/admin/leads',
+    { parents: ['/admin', '/admin/reports', '/admin/team/:id', '/admin/notifications'] },
+  ],
+  ['/admin/reports', { parents: ['/admin'] }],
   ['/admin/team', { parents: ['/admin'] }],
   ['/admin/imports', { parents: ['/admin', '/admin/notifications'] }],
   ['/admin/settings', { parents: ['/admin'] }],
@@ -40,6 +48,7 @@ const RULES: [string, PageRule][] = [
 const LABELS: [string, string][] = [
   ['/admin', 'Dashboard'],
   ['/admin/leads', 'Leads'],
+  ['/admin/reports', 'Reports'],
   ['/admin/team', 'Team'],
   ['/admin/team/:id', 'Agent'],
   ['/admin/imports', 'Imports'],

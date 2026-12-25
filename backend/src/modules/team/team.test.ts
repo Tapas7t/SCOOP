@@ -7,7 +7,9 @@ import {
   makeMember,
   makeTenant,
   paginationOf,
+  startSession,
   type TestUser,
+  tokenFor,
 } from '../../test/fixtures.js';
 import { startMemoryMongo, stopMemoryMongo } from '../../test/memoryMongo.js';
 import { createTestApp, tokenFromMail } from '../../test/testApp.js';
@@ -85,7 +87,7 @@ describe('POST /team/invites', () => {
     expect(dataOf<{ member: { status: string } }>(res).member.status).toBe('invited');
     const accepted = await request(app)
       .post('/api/v1/auth/accept-invite')
-      .send({ token: tokenFromMail(mails.at(-1)), name: 'New Agent', password: 'agent-pass-1' });
+      .send({ token: tokenFromMail(mails.at(-1)), name: 'New Agent', password: 'Agent-pass-1' });
     expect(accepted.status).toBe(200);
     const audit = await inTenant(tenantA, () => AuditLog.findOne({ action: 'user.invite' }));
     expect(audit).not.toBeNull();
@@ -210,8 +212,15 @@ describe('PATCH /team/:id', () => {
       .set(first.headers)
       .send({ role: 'agent' });
     expect(res.status).toBe(200);
-    // The demoted admin's still-valid token now acts with the agent role.
-    const asDemoted = await request(app).get('/api/v1/team').set(second.headers);
+    // A role change ends the demoted admin's sessions, so their old token stops at once (M1)...
+    const oldToken = await request(app).get('/api/v1/team').set(second.headers);
+    expect(oldToken.status).toBe(401);
+    expect(errorOf(oldToken).code).toBe('TOKEN_EXPIRED');
+    // ...and once signed in again, they act with the agent role.
+    const again = {
+      Authorization: `Bearer ${tokenFor(second.user, await startSession(second.user))}`,
+    };
+    const asDemoted = await request(app).get('/api/v1/team').set(again);
     expect(asDemoted.status).toBe(403);
     // And now the remaining admin is the last one.
     const self = await request(app)

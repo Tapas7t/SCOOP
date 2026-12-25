@@ -1,7 +1,14 @@
 import { createContext, useContext } from 'react';
 import type { PlatformAdmin } from './types';
 
+/**
+ * loading: checking for a session after a page load. unavailable: it couldn't be checked (no
+ * connection, a server error), so it may still be valid.
+ */
+export type PlatformAuthStatus = 'loading' | 'unavailable' | 'signedOut' | 'signedIn';
+
 export interface PlatformAuthValue {
+  status: PlatformAuthStatus;
   admin: PlatformAdmin | null;
   /** e.g. "Session expired, please log in again" after a 401. */
   notice: string | null;

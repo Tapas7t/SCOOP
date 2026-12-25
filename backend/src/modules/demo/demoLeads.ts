@@ -1,11 +1,11 @@
-// Demo leads for `npm run db:seed`: ~30 per business, spread across agents and every status,
-// with a matching activity timeline. Must run inside runWithTenant() for that business.
+// Demo leads for `npm run db:seed` and the public demo (db:seed-demo, nightly reset): ~30 per
+// business, spread across agents and every status, with a matching activity timeline. Must run inside runWithTenant() for that business.
 // Idempotent: skipped when the business already has leads in its demo phone range.
 import type { Types } from 'mongoose';
-import { Activity } from '../src/modules/leads/activity.model.js';
-import { Lead } from '../src/modules/leads/lead.model.js';
-import type { LeadStatus } from '../src/modules/leads/lead.rules.js';
-import { DEFAULT_LOST_REASONS } from '../src/modules/tenants/tenant.model.js';
+import { Activity } from '../leads/activity.model.js';
+import { Lead } from '../leads/lead.model.js';
+import type { LeadStatus } from '../leads/lead.rules.js';
+import { DEFAULT_LOST_REASONS } from '../tenants/tenant.model.js';
 
 const FIRST = [
   'Aarav',

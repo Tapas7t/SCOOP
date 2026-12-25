@@ -20,6 +20,7 @@ import {
   updateMemberBody,
 } from './team.schemas.js';
 import type { TeamService } from './team.service.js';
+import { DEMO_REFUSALS, demoBlocked } from '../demo/demoPolicy.js';
 
 export function createTeamRouter(deps: { team: TeamService; accessTokenSecret: string }): Router {
   const { team } = deps;
@@ -46,33 +47,49 @@ export function createTeamRouter(deps: { team: TeamService; accessTokenSecret: s
     },
   );
 
-  router.post('/invites', validate({ body: inviteBody }), async (req, res) => {
-    const result = await team.invite(req.body as InviteBody, getAuth(req), requestMeta(req).ip);
-    res.status(result.resent ? 200 : 201).json({ success: true, data: result });
-  });
+  router.post(
+    '/invites',
+    demoBlocked(DEMO_REFUSALS.invite),
+    validate({ body: inviteBody }),
+    async (req, res) => {
+      const result = await team.invite(req.body as InviteBody, getAuth(req), requestMeta(req).ip);
+      res.status(result.resent ? 200 : 201).json({ success: true, data: result });
+    },
+  );
 
-  router.post('/members', validate({ body: createMemberBody }), async (req, res) => {
-    const member = await team.createWithPassword(
-      req.body as CreateMemberBody,
-      getAuth(req),
-      requestMeta(req).ip,
-    );
-    res.status(201).json({ success: true, data: member });
-  });
+  router.post(
+    '/members',
+    demoBlocked(DEMO_REFUSALS.addMember),
+    validate({ body: createMemberBody }),
+    async (req, res) => {
+      const member = await team.createWithPassword(
+        req.body as CreateMemberBody,
+        getAuth(req),
+        requestMeta(req).ip,
+      );
+      res.status(201).json({ success: true, data: member });
+    },
+  );
 
-  router.patch('/:id', validate({ params: idParams, body: updateMemberBody }), async (req, res) => {
-    const { id } = req.params as IdParams;
-    const member = await team.update(
-      id,
-      req.body as UpdateMemberBody,
-      getAuth(req),
-      requestMeta(req).ip,
-    );
-    res.status(200).json({ success: true, data: member });
-  });
+  router.patch(
+    '/:id',
+    demoBlocked(DEMO_REFUSALS.editMember, ['name', 'email', 'phone', 'role']),
+    validate({ params: idParams, body: updateMemberBody }),
+    async (req, res) => {
+      const { id } = req.params as IdParams;
+      const member = await team.update(
+        id,
+        req.body as UpdateMemberBody,
+        getAuth(req),
+        requestMeta(req).ip,
+      );
+      res.status(200).json({ success: true, data: member });
+    },
+  );
 
   router.post(
     '/:id/deactivate',
+    demoBlocked(DEMO_REFUSALS.deactivate),
     validate({ params: idParams, body: deactivateBody }),
     async (req, res) => {
       const { id } = req.params as IdParams;

@@ -42,7 +42,23 @@ const tenantClaimsSchema = z.object({
   typ: z.literal('tenant'),
 });
 
-const platformClaimsSchema = z.object({ sub: objectId, typ: z.literal('platform') });
+export interface PlatformTokenClaims {
+  adminId: string;
+  /** PlatformAdmin.tokenVersion when the token was issued; a later version revokes it. */
+  tokenVersion: number;
+}
+
+export interface VerifiedPlatformToken extends PlatformTokenClaims {
+  expiresAt: Date;
+}
+
+// `ver` is required: tokens from before it existed are refused, and the owner signs in again.
+const platformClaimsSchema = z.object({
+  sub: objectId,
+  typ: z.literal('platform'),
+  ver: z.number().int().min(0),
+  exp: z.number(),
+});
 
 export function signTenantAccessToken(
   claims: TenantTokenClaims,
@@ -62,13 +78,17 @@ export function signTenantAccessToken(
   );
 }
 
-export function signPlatformAccessToken(adminId: string, secret: string, ttlSeconds: number) {
-  return jwt.sign({ typ: 'platform' }, secret, {
+export function signPlatformAccessToken(
+  claims: PlatformTokenClaims,
+  secret: string,
+  ttlSeconds: number,
+): string {
+  return jwt.sign({ typ: 'platform', ver: claims.tokenVersion }, secret, {
     algorithm: 'HS256',
     expiresIn: ttlSeconds,
     audience: PLATFORM_AUDIENCE,
     issuer: ISSUER,
-    subject: adminId,
+    subject: claims.adminId,
   });
 }
 
@@ -79,10 +99,11 @@ export function verifyTenantAccessToken(token: string, secret: string): TenantTo
   return { sub, tenantId, role, sid };
 }
 
-export function verifyPlatformAccessToken(token: string, secret: string): { adminId: string } {
+export function verifyPlatformAccessToken(token: string, secret: string): VerifiedPlatformToken {
   const parsed = platformClaimsSchema.safeParse(verifyJwt(token, secret, PLATFORM_AUDIENCE));
   if (!parsed.success) throw tokenInvalid();
-  return { adminId: parsed.data.sub };
+  const { sub, ver, exp } = parsed.data;
+  return { adminId: sub, tokenVersion: ver, expiresAt: new Date(exp * 1000) };
 }
 
 function verifyJwt(token: string, secret: string, audience: string): unknown {

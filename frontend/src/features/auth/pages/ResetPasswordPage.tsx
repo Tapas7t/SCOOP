@@ -1,16 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { Link, Navigate } from 'react-router';
 import { BackLink } from '../../../components/ui/BackLink';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
-import { TextField } from '../../../components/ui/TextField';
 import { toApiError } from '../../../lib/api/errors';
 import { applyServerFieldErrors } from '../../../lib/forms';
 import { resetPassword } from '../api';
 import { AuthCard } from '../AuthCard';
 import { useAuth } from '../authContext';
+import { ConfirmPasswordField, NewPasswordField } from '../NewPasswordFields';
 import { type SetPasswordValues, setPasswordSchema } from '../schemas';
 import { useHashToken } from '../useHashToken';
 
@@ -25,8 +25,14 @@ export function ResetPasswordPage() {
     register,
     handleSubmit,
     setError,
+    control,
     formState: { errors, isSubmitting },
-  } = useForm<SetPasswordValues>({ resolver: zodResolver(setPasswordSchema), mode: 'onTouched' });
+  } = useForm<SetPasswordValues>({
+    resolver: zodResolver(setPasswordSchema),
+    mode: 'onTouched',
+    defaultValues: { password: '', confirmPassword: '' },
+  });
+  const [password, confirmPassword] = useWatch({ control, name: ['password', 'confirmPassword'] });
 
   if (done) {
     return (
@@ -76,18 +82,16 @@ export function ResetPasswordPage() {
     <AuthCard title="Choose a new password" subtitle="You'll be signed out of other devices.">
       <form onSubmit={(event) => void onSubmit(event)} noValidate className="space-y-4">
         {formError && <Alert tone="error">{formError}</Alert>}
-        <TextField
+        <NewPasswordField
           label="New password"
-          type="password"
-          autoComplete="new-password"
-          hint="At least 8 characters."
+          typed={password}
           error={errors.password?.message}
           {...register('password')}
         />
-        <TextField
+        <ConfirmPasswordField
           label="Confirm password"
-          type="password"
-          autoComplete="new-password"
+          password={password}
+          typed={confirmPassword}
           error={errors.confirmPassword?.message}
           {...register('confirmPassword')}
         />

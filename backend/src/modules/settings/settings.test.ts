@@ -156,9 +156,14 @@ describe('POST /settings/delete-business (SET-4)', () => {
     // 30 days on: every document of that business is gone, other businesses keep theirs.
     expect(await purgeDeletedBusinesses(new Date(deletedAt.getTime() + 30 * 86_400_000))).toBe(1);
     expect(await Tenant.collection.countDocuments({ _id: doomed._id })).toBe(0);
-    for (const model of [Lead, Activity, User, AuditLog]) {
+    for (const model of [Lead, Activity, User]) {
       expect(await model.collection.countDocuments({ tenantId: doomed._id })).toBe(0);
     }
+    // The business's own audit entries go too; only the purge's own system record remains.
+    const audit = await AuditLog.collection.find({ tenantId: doomed._id }).toArray();
+    expect(audit.map((a) => `${String(a.actorType)} ${String(a.action)}`)).toEqual([
+      'system tenant.purge',
+    ]);
     expect(await Lead.collection.countDocuments({ _id: keep._id })).toBe(1);
   });
 

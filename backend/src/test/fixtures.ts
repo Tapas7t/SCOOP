@@ -1,9 +1,17 @@
 // Test fixtures for tenant features: businesses, users and access tokens without going
-// through login (tenantContext still checks the user and business in the database).
+// through login (tenantContext still checks the user, the business and the token's session in
+// the database, so every fixture token belongs to a real, live session).
+import { PlatformAdmin } from '../modules/platform/platformAdmin.model.js';
 import { Types } from 'mongoose';
 import type request from 'supertest';
 import { runWithTenant } from '../db/tenantContext.js';
-import { signTenantAccessToken } from '../modules/auth/tokens.js';
+import { Session } from '../modules/auth/session.model.js';
+import {
+  signPlatformAccessToken,
+  generateToken,
+  hashToken,
+  signTenantAccessToken,
+} from '../modules/auth/tokens.js';
 import { Tenant, type TenantDocument } from '../modules/tenants/tenant.model.js';
 import { User, type UserDocument } from '../modules/users/user.model.js';
 import type { UserRole } from '../modules/users/user.roles.js';
@@ -14,18 +22,30 @@ export interface TestUser {
   id: string;
   token: string;
   headers: { Authorization: string };
+  /** The sign-in session the token belongs to. */
+  sessionId: string;
 }
 
-export function tokenFor(user: UserDocument): string {
+/** A live sign-in session for `user` (as login creates), returning its id. */
+export async function startSession(user: UserDocument): Promise<string> {
+  const session = await runWithTenant(
+    { tenantId: user.tenantId.toString(), userId: null, role: 'system' },
+    () =>
+      Session.create({
+        userId: user._id,
+        refreshTokenHash: hashToken(generateToken()),
+        expiresAt: new Date(Date.now() + TEST_AUTH_CONFIG.refreshTokenTtlMs),
+      }),
+  );
+  return session.id;
+}
+
+/** An access token for `user` in the given session (as login and refresh sign them). */
+export function tokenFor(user: UserDocument, sessionId: string, ttlSeconds = 900): string {
   return signTenantAccessToken(
-    {
-      sub: user.id,
-      tenantId: user.tenantId.toString(),
-      role: user.role,
-      sid: new Types.ObjectId().toString(),
-    },
+    { sub: user.id, tenantId: user.tenantId.toString(), role: user.role, sid: sessionId },
     TEST_AUTH_CONFIG.accessTokenSecret,
-    900,
+    ttlSeconds,
   );
 }
 
@@ -43,8 +63,9 @@ export async function makeMember(
   const user = await runWithTenant({ tenantId: tenant.id, userId: null, role: 'system' }, () =>
     User.create({ name: email.split('@')[0] ?? 'User', email, role, status }),
   );
-  const token = tokenFor(user);
-  return { user, id: user.id, token, headers: { Authorization: `Bearer ${token}` } };
+  const sessionId = await startSession(user);
+  const token = tokenFor(user, sessionId);
+  return { user, id: user.id, token, headers: { Authorization: `Bearer ${token}` }, sessionId };
 }
 
 /** Run model calls as the system inside a tenant (for assertions). */
@@ -67,4 +88,15 @@ export function errorOf(res: request.Response): {
 
 export function paginationOf(res: request.Response): Record<string, unknown> {
   return (res.body as { pagination: Record<string, unknown> }).pagination;
+}
+
+/** A platform owner and an access token for them (sign-in itself: platform.test.ts). */
+export async function makePlatformOwner(email: string) {
+  const admin = await PlatformAdmin.create({ email, name: 'Owner', passwordHash: 'not-a-hash' });
+  const token = signPlatformAccessToken(
+    { adminId: admin.id, tokenVersion: admin.tokenVersion },
+    TEST_AUTH_CONFIG.platformTokenSecret,
+    900,
+  );
+  return { id: admin.id, email, token };
 }

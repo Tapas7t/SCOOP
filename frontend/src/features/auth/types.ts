@@ -14,6 +14,8 @@ export interface TenantSummary {
   industry?: Industry;
   /** PRD SET-6: whether Won asks for an amount, and what the amount is called. */
   dealValue?: DealValueSettings;
+  /** A public demo business (zero-cost deployment, C8): data resets nightly. */
+  demo?: boolean;
 }
 
 export type Industry = 'real_estate' | 'education' | 'insurance' | 'finance' | 'other';
