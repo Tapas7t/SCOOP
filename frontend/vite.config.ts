@@ -94,6 +94,9 @@ export default defineConfig(({ command, mode }) => {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],
       env: { VITE_API_BASE_URL: 'http://api.test' },
+      // Page tests take 1-2 s alone, but over Vitest's default 5 s when every CPU core runs a
+      // jsdom worker. This limit only catches a test that hangs; assertions wait as before.
+      testTimeout: 20_000,
     },
   };
 });
