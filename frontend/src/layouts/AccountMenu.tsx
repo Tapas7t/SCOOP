@@ -96,7 +96,7 @@ export function AccountMenu({
   };
 
   const itemClass =
-    'flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium text-gray-700 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-900 focus-visible:bg-gray-100 focus-visible:outline-none';
+    'flex min-h-10 max-md:min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-gray-700 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-900 focus-visible:bg-gray-100 focus-visible:outline-none';
 
   const collapsed = placement === 'right';
   return (
@@ -140,7 +140,7 @@ export function AccountMenu({
           onClick={() => {
             setOpen((o) => !o);
           }}
-          className="cursor-pointer rounded-full p-1 hover:bg-gray-100"
+          className="cursor-pointer rounded-full p-1 max-md:p-1.5 hover:bg-gray-100"
         >
           <Avatar name={user.name} size="sm" />
         </button>

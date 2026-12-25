@@ -1,4 +1,4 @@
-/** An on/off switch with a visible label (role="switch"). */
+/** An on/off switch with a visible label (role="switch"). On phones its tap area is 44 px high (::before). */
 export function Switch({
   checked,
   onChange,
@@ -23,7 +23,7 @@ export function Switch({
       onClick={() => {
         onChange(!checked);
       }}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:opacity-60 motion-reduce:transition-none ${
+      className={`relative inline-flex h-7 w-12 shrink-0 max-md:before:absolute max-md:before:-inset-y-2 max-md:before:inset-x-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:opacity-60 motion-reduce:transition-none ${
         checked ? on : 'bg-gray-300'
       }`}
     >

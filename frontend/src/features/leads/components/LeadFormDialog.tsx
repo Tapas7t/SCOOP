@@ -207,7 +207,7 @@ export function LeadFormDialog({
             ))}
           </SelectField>
         )}
-        <label className="flex items-start gap-3 text-sm">
+        <label className="flex items-start gap-3 text-sm max-md:min-h-11">
           <input type="checkbox" className="mt-0.5 size-4" {...register('doNotCall')} />
           <span>
             <span className="font-medium text-gray-900">Do not call</span>

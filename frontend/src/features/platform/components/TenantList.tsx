@@ -12,7 +12,7 @@ import { TableShell, TD, TH } from '../../../components/ui/Table';
 import { toApiError } from '../../../lib/api/errors';
 import { INDUSTRY_LABELS } from '../../auth/industries';
 import { useDebounced } from '../../leads/useDebounced';
-import { type DecisionInput, type DecisionOutcome, useTenantDecision } from '../decisions';
+import { type DecisionInput, useDecisionNotice, useTenantDecision } from '../decisions';
 import { useTenants, useUpdateTenantStatus } from '../queries';
 import type { TenantListItem, TenantStatus } from '../types';
 import { FirstAdmin } from './TenantAdmins';
@@ -151,7 +151,7 @@ export function TenantList({
   const search = typed === '' ? '' : debounced; // clearing applies at once
   // Kept here, not in the row: an approved business leaves the "Rejected" list.
   const { decide, deciding } = useTenantDecision();
-  const [notice, setNotice] = useState<DecisionOutcome | null>(null);
+  const [notice, setNotice] = useDecisionNotice();
   const approve = (tenant: TenantListItem) => {
     setNotice(null);
     void decide({ tenant, decision: 'approve' }).then((outcome) => {

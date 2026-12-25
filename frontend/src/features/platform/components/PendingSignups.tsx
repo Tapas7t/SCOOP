@@ -10,7 +10,12 @@ import { TextAreaField } from '../../../components/ui/TextAreaField';
 import { toApiError } from '../../../lib/api/errors';
 import { formatPhone, formatRelative } from '../../../lib/format';
 import { INDUSTRY_LABELS } from '../../auth/industries';
-import { type DecisionInput, type DecisionOutcome, useTenantDecision } from '../decisions';
+import {
+  type DecisionInput,
+  type DecisionOutcome,
+  useDecisionNotice,
+  useTenantDecision,
+} from '../decisions';
 import { usePendingTenants } from '../queries';
 import type { TenantListItem } from '../types';
 
@@ -18,7 +23,7 @@ export function PendingSignups() {
   const pending = usePendingTenants();
   const { decide, deciding } = useTenantDecision();
   const [rejecting, setRejecting] = useState<TenantListItem | null>(null);
-  const [notice, setNotice] = useState<DecisionOutcome | null>(null);
+  const [notice, setNotice] = useDecisionNotice();
   // Decided ones leave at once, before the list is fetched again.
   const rows = (pending.data?.data ?? []).filter((t) => t.status === 'pending');
   const loadError = pending.error ? toApiError(pending.error).message : null;

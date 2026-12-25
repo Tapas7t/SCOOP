@@ -21,7 +21,11 @@ export function AgentLayout() {
     <div className="min-h-dvh pb-20 md:pb-0">
       <header className="sticky top-0 z-20 border-b border-gray-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-3xl items-center justify-between gap-3 px-4">
-          <Link to="/agent" aria-label="Scoop, my leads" className="flex items-center gap-2">
+          <Link
+            to="/agent"
+            aria-label="Scoop, my leads"
+            className="flex items-center gap-2 max-md:min-h-11 max-md:min-w-11"
+          >
             <Logo variant="mark" height={28} decorative />
             <span className="hidden text-base font-bold tracking-tight text-brand-700 sm:inline">
               Scoop

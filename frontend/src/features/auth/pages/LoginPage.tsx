@@ -149,7 +149,7 @@ export function LoginPage() {
         <div className="flex justify-end">
           <Link
             to="/forgot-password"
-            className="text-sm font-medium text-brand-600 hover:text-brand-700"
+            className="text-sm font-medium text-brand-600 hover:text-brand-700 max-md:-my-3 max-md:py-3"
           >
             Forgot password?
           </Link>

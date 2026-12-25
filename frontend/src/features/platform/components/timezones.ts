@@ -63,7 +63,7 @@ const RENAMED: Record<string, string> = {
 const FORMER_NAMES = new Map(Object.entries(RENAMED).map(([old, now]) => [now, old]));
 
 /** One name per zone, whichever of its names is given; the current one if the browser knows it. */
-function currentName(id: string): string {
+export function currentName(id: string): string {
   let known: string;
   try {
     known = new Intl.DateTimeFormat('en', { timeZone: id }).resolvedOptions().timeZone;

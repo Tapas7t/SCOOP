@@ -290,3 +290,18 @@ describe('business list', () => {
     }
   });
 });
+
+describe('A newer decision', () => {
+  it('replaces the queue’s “rejected” message when the business is approved from the drawer', async () => {
+    const { user } = serve([signup('t1', 'Vista Homes')]);
+    await user.click(await screen.findByRole('button', { name: 'Reject Vista Homes' }));
+    const dialog = within(await screen.findByRole('alertdialog'));
+    await user.click(dialog.getByRole('button', { name: 'Reject business' }));
+    expect(await screen.findByText(/Vista Homes is rejected/)).toBeInTheDocument();
+
+    const drawer = await openDetails(user, 'Vista Homes');
+    await user.click(await drawer.findByRole('button', { name: /^Approve/ }));
+    expect(await screen.findByText(/Vista Homes is approved/)).toBeInTheDocument();
+    expect(screen.queryByText(/Vista Homes is rejected/)).not.toBeInTheDocument();
+  });
+});

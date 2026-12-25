@@ -4,7 +4,7 @@ import { ConfirmDialog } from '../components/ui/Dialog';
 
 /** Red, so leaving Scoop never looks like an ordinary menu item. */
 export const LOGOUT_CLASSES =
-  'flex min-h-10 cursor-pointer items-center gap-3 rounded-lg px-3 text-sm font-semibold text-status-lost-text transition-colors duration-150 hover:bg-status-lost-soft focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-status-lost';
+  'flex min-h-10 max-md:min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 text-sm font-semibold text-status-lost-text transition-colors duration-150 hover:bg-status-lost-soft focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-status-lost';
 
 /** The "Log out of Scoop?" confirm. Kept apart from its button so a menu can close under it. */
 export function LogoutDialog({

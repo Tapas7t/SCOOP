@@ -239,7 +239,7 @@ function NoteAction({
       type="button"
       aria-label={srLabel}
       onClick={onClick}
-      className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-600 ${
+      className={`inline-flex min-h-8 max-md:min-h-11 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-600 ${
         danger
           ? 'text-gray-500 hover:bg-red-50 hover:text-status-lost-text'
           : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900'

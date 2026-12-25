@@ -52,7 +52,7 @@ export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right'
         onClick={() => {
           setOpen((v) => !v);
         }}
-        className="relative rounded-lg p-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+        className="relative rounded-lg p-2 max-md:p-3 text-gray-600 hover:bg-gray-100 hover:text-gray-900"
       >
         <BellIcon />
         {unread > 0 && (
@@ -75,7 +75,7 @@ export function NotificationBell({ align = 'right' }: { align?: 'left' | 'right'
             {unread > 0 && (
               <button
                 type="button"
-                className="text-xs font-medium text-brand-700 hover:underline"
+                className="text-xs font-medium text-brand-700 hover:underline max-md:min-h-11"
                 onClick={() => {
                   markRead.mutate({ all: true });
                 }}

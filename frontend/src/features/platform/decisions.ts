@@ -4,7 +4,7 @@
 // Call the hook in a component that outlives the decided row: the row leaves the queue as soon
 // as it is decided, and a message or dialog kept inside it would vanish with it.
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { toApiError } from '../../lib/api/errors';
 import { approveTenant, rejectTenant } from './api';
 import { applyDecision, tenantsKey } from './queries';
@@ -21,6 +21,31 @@ export interface DecisionOutcome {
   canRetry: boolean;
 }
 
+// The queue, the business list and the drawer each show their own result. A newer decision made in
+// any of them hides the older ones, so "X is rejected" can't stay on screen after X is approved.
+let latestDecision = 0;
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+const startDecision = () => {
+  latestDecision += 1;
+  for (const listener of listeners) listener();
+};
+
+/** The last result to show here, until a newer decision is made anywhere on the page. */
+export function useDecisionNotice() {
+  const latest = useSyncExternalStore(subscribe, () => latestDecision);
+  const [shown, setShown] = useState<{ outcome: DecisionOutcome; decision: number } | null>(null);
+  const setNotice = (outcome: DecisionOutcome | null) => {
+    setShown(outcome && { outcome, decision: latestDecision });
+  };
+  return [shown?.decision === latest ? shown.outcome : null, setNotice] as const;
+}
+
 export function useTenantDecision() {
   const queryClient = useQueryClient();
   const busy = useRef(false);
@@ -31,6 +56,7 @@ export function useTenantDecision() {
     // A ref, not the state: a double click arrives before the disabled button is drawn.
     if (busy.current) return null;
     busy.current = true;
+    startDecision();
     setDeciding(input);
     const { tenant } = input;
     try {
